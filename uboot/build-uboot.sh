@@ -102,10 +102,10 @@ make -C "$SRC" $MAKE_COMMON HOSTCC="gcc -fcommon" olddefconfig
 echo "Verifying key Kconfig symbols..."
 grep -E '^(CONFIG_SPL_KERNEL_BOOT|CONFIG_SPL_AB|CONFIG_SPL_GZIP|CONFIG_DM_CHARGE_DISPLAY|CONFIG_BOOTDELAY|# CONFIG_DEBUG_UART)' "$SRC/.config" || true
 
-echo "Building U-Boot, SPL & host mkimage/dumpimage (ARCH=arm CROSS_COMPILE=$CROSS_COMPILE)..."
+echo "Building U-Boot & SPL (ARCH=arm CROSS_COMPILE=$CROSS_COMPILE)..."
 NPROC="$(nproc 2>/dev/null || echo 4)"
 # shellcheck disable=SC2086
-make -C "$SRC" -j"$NPROC" $MAKE_COMMON HOSTCC="gcc -fcommon" u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin tools
+make -C "$SRC" -j"$NPROC" $MAKE_COMMON HOSTCC="gcc -fcommon" u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin
 
 # Fetch & verify pinned rockchip-linux/rkbin (DDR v1.07, BL31 v1.21, BL32 v1.07).
 if [ ! -s "$RKBIN_CACHE" ]; then
@@ -131,35 +131,32 @@ elif [ -f "$SRC/third_party/rkbin/rk3562_ddr_920MHz_v1.07.bin" ]; then
   sed -i 's|bin/rk35/rk3562_ddr_[^[:space:]]*\.bin|bin/custom/rk3562_ddr.bin|g' "$LOADER_INI"
 fi
 
-# Inject our freshly compiled SPL (Standard or Falcon) into RK3562MINIALL.ini.
-mkdir -p "$RKBIN/bin/custom"
-cp -f "$SRC/spl/u-boot-spl.bin" "$RKBIN/bin/custom/rk3562_spl_baseos.bin"
-sed -i 's|^FlashBoot=.*|FlashBoot=bin/custom/rk3562_spl_baseos.bin|' "$LOADER_INI"
+# Seed .cc so make.sh (invoked by scripts/fit.sh) uses our CROSS_COMPILE instead of ../prebuilts/.
+printf '%s\n' "$CROSS_COMPILE" > "$SRC/.cc"
 
-echo "Packaging idblock.img + MaskROM loader via rkbin/tools/boot_merger..."
+echo "Packaging idblock.img, MaskROM loader & 4 MiB dual-copy FIT uboot.img..."
 (
-  cd "$RKBIN"
-  ./tools/boot_merger "$LOADER_INI"
+  cd "$SRC"
+  ./scripts/fit.sh --ini-trust "$TRUST_INI" --ini-loader "$LOADER_INI" --spl-new --chip RK3562
 )
-IDBLOCK="$RKBIN/idblock.img"
-LOADER_BIN="$(find "$RKBIN" -maxdepth 1 -type f -name 'rk3562*loader*.bin' -print -quit)"
-[ -s "$IDBLOCK" ] || { echo "build-uboot: idblock.img was not generated" >&2; exit 1; }
+
+IDBLOCK=""
+for cand in "$RKBIN/idblock.img" "$SRC/idblock.img"; do
+  if [ -s "$cand" ]; then
+    IDBLOCK="$cand"
+    break
+  fi
+done
+LOADER_BIN="$(find "$SRC" "$RKBIN" -maxdepth 1 -type f -name 'rk3562*loader*.bin' -print -quit)"
+[ -n "$IDBLOCK" ] || { echo "build-uboot: idblock.img was not generated" >&2; exit 1; }
 [ -s "$LOADER_BIN" ] || { echo "build-uboot: rk3562 loader binary was not generated" >&2; exit 1; }
+[ -s "$SRC/uboot.img" ] || { echo "build-uboot: uboot.img was not generated" >&2; exit 1; }
 
 IDBLOCK_SIZE="$(wc -c < "$IDBLOCK")"
 if [ "$IDBLOCK_SIZE" -gt $((512 * 1024)) ]; then
   echo "build-uboot: idblock.img exceeds 512 KiB redundant slot ($IDBLOCK_SIZE bytes)" >&2
   exit 1
 fi
-
-echo "Packaging 4 MiB dual-copy FIT uboot.img (BL31 + OP-TEE + U-Boot + DTB)..."
-(
-  cd "$SRC"
-  export RKBIN
-  export RKBIN_TOOLS="$RKBIN/tools"
-  ./scripts/fit.sh --ini-trust "$TRUST_INI" --chip RK3562
-)
-[ -s "$SRC/uboot.img" ] || { echo "build-uboot: uboot.img was not generated" >&2; exit 1; }
 
 UBOOT_IMG_SIZE="$(wc -c < "$SRC/uboot.img")"
 if [ "$UBOOT_IMG_SIZE" -ne $((4 * 1024 * 1024)) ]; then
