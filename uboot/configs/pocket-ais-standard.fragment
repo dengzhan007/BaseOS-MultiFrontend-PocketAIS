@@ -1,0 +1,10 @@
+# Stage 1: Standard Edition (TF-card only) U-Boot Kconfig fragment
+# Applied on top of rk3562_pocket_ais_defconfig.
+# Cuts serial debug overhead while keeping charging display and A/B support.
+# CONFIG_DEBUG_UART is not set
+CONFIG_BOOTDELAY=0
+CONFIG_SYS_CONSOLE_INFO_QUIET=y
+CONFIG_DM_CHARGE_DISPLAY=y
+CONFIG_CHARGE_ANIMATION=y
+CONFIG_SPL_AB=y
+CONFIG_SPL_GZIP=y

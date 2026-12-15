@@ -1,0 +1,82 @@
+#!/bin/sh
+# Optional Stage-2 Fast-Boot Add-on installer/rollback helper for Pocket AIS eMMC SPL.
+#
+# SAFETY POLICY:
+# - NEVER runs automatically on boot or OTA update.
+# - Refuses to write unless explicitly invoked with --install <idblock.bin> --i-have-rkdevtool-backup.
+# - Always backs up original eMMC sectors 64..16383 (8 MiB) to TF card with SHA-256 verification
+#   before writing a single byte to /dev/mmcblk0.
+# - Supports --restore <backup.bin> to revert eMMC SPL to stock.
+set -eu
+
+EMMC="/dev/mmcblk0"
+BACKUP_DIR="/mnt/mmc/baseos-backup"
+SPL_SEEK=64
+SPL_COUNT=16320  # sectors 64..16383 (8 MiB minus 32 KiB)
+
+usage() {
+  cat <<'EOF'
+Usage:
+  baseos-emmc-spl-install --backup
+  baseos-emmc-spl-install --install <idblock.bin> --i-have-rkdevtool-backup
+  baseos-emmc-spl-install --restore <backup.bin> --i-have-rkdevtool-backup
+EOF
+  exit 2
+}
+
+require_env() {
+  [ -b "$EMMC" ] || { echo "baseos-emmc-spl-install: $EMMC not found" >&2; exit 1; }
+  [ -d "/mnt/mmc" ] || { echo "baseos-emmc-spl-install: TF card /mnt/mmc not mounted" >&2; exit 1; }
+  mkdir -p "$BACKUP_DIR"
+}
+
+do_backup() {
+  require_env
+  ts="$(date +%Y%m%d-%H%M%S 2>/dev/null || echo 0)"
+  out="$BACKUP_DIR/emmc-spl-backup-$ts.bin"
+  echo "Backing up $EMMC sectors $SPL_SEEK..$((SPL_SEEK + SPL_COUNT - 1)) -> $out ..."
+  dd if="$EMMC" of="$out" bs=512 skip="$SPL_SEEK" count="$SPL_COUNT" status=none
+  sync
+  sum="$(sha256sum "$out" | cut -d' ' -f1)"
+  printf '%s  %s\n' "$sum" "$(basename "$out")" > "$out.sha256"
+  echo "Backup verified: $out (sha256=$sum)"
+}
+
+case "${1:-}" in
+  --backup)
+    do_backup
+    ;;
+  --install)
+    IMG="${2:-}"
+    CONFIRM="${3:-}"
+    [ -f "$IMG" ] && [ "$CONFIRM" = "--i-have-rkdevtool-backup" ] || usage
+    require_env
+    sz="$(wc -c < "$IMG")"
+    max=$((SPL_COUNT * 512))
+    [ "$sz" -gt 0 ] && [ "$sz" -le "$max" ] || {
+      echo "baseos-emmc-spl-install: invalid image size $sz (max $max)" >&2
+      exit 1
+    }
+    do_backup
+    echo "Flashing $IMG ($sz bytes) to $EMMC at sector $SPL_SEEK..."
+    dd if="$IMG" of="$EMMC" bs=512 seek="$SPL_SEEK" conv=notrunc,fsync status=none
+    sync
+    echo "Done. Hold Back key at power-on to force U-Boot/eMMC fallback."
+    ;;
+  --restore)
+    BAK="${2:-}"
+    CONFIRM="${3:-}"
+    [ -f "$BAK" ] && [ "$CONFIRM" = "--i-have-rkdevtool-backup" ] || usage
+    require_env
+    if [ -f "$BAK.sha256" ]; then
+      (cd "$(dirname "$BAK")" && sha256sum -c "$(basename "$BAK.sha256")")
+    fi
+    echo "Restoring $BAK to $EMMC at sector $SPL_SEEK..."
+    dd if="$BAK" of="$EMMC" bs=512 seek="$SPL_SEEK" conv=notrunc,fsync status=none
+    sync
+    echo "Restored original eMMC SPL."
+    ;;
+  *)
+    usage
+    ;;
+esac

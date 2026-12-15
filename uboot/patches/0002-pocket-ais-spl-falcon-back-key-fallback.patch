@@ -1,0 +1,53 @@
+From: BaseOS-MultiFrontend-PocketAIS <noreply@github.com>
+Subject: [PATCH 2/2] pocket-ais: SPL Falcon Mode Back-key fallback to U-Boot Proper
+
+When CONFIG_SPL_KERNEL_BOOT (Rockchip Falcon Mode) is enabled for the optional
+Pocket AIS Fast-Boot Add-on, check GPIO2_A0 (Back key, active-low) inside
+spl_next_stage(). Holding Back at power-on forces fallback to U-Boot Proper so
+the user can always switch to the stock eMMC OS without reflashing SPL.
+
+---
+ arch/arm/mach-rockchip/spl.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-rockchip/spl.c b/arch/arm/mach-rockchip/spl.c
+index 1111111..2222222 100644
+--- a/arch/arm/mach-rockchip/spl.c
++++ b/arch/arm/mach-rockchip/spl.c
+@@ -387,6 +387,12 @@ static int spl_rockchip_dnl_key_pressed(void)
+ #endif
+ }
+ 
++static int spl_pocket_ais_back_key_pressed(void)
++{
++	/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, active-low). */
++	return (readl((void *)0xff630070UL) & BIT(0)) == 0;
++}
++
+ #ifdef CONFIG_SPL_DM_FUEL_GAUGE
+ bool spl_is_low_power(void)
+ {
+@@ -409,7 +415,7 @@ bool spl_is_low_power(void)
+ 
+ void spl_next_stage(struct spl_image_info *spl)
+ {
+-	const char *reason[] = { "Recovery key", "Ctrl+c", "LowPwr", "Other" };
++	const char *reason[] = { "Recovery key", "Ctrl+c", "LowPwr", "Other", "Back key" };
+ 	uint32_t reg_boot_mode;
+ 	int i = 0;
+ 
+@@ -419,6 +425,12 @@ void spl_next_stage(struct spl_image_info *spl)
+ 		goto out;
+ 	}
+ 
++	if (spl_pocket_ais_back_key_pressed()) {
++		i = 4;
++		spl->next_stage = SPL_NEXT_STAGE_UBOOT;
++		goto out;
++	}
++
+ 	if (gd->console_evt == 0x03) {
+ 		i = 1;
+ 		spl->next_stage = SPL_NEXT_STAGE_UBOOT;
+-- 
+2.43.0

@@ -1,0 +1,6 @@
+# Stage 2: Optional eMMC Fast-Boot Add-on (Rockchip SPL Falcon Mode)
+# Applied on top of rk3562_pocket_ais_defconfig + pocket-ais-standard.fragment.
+CONFIG_SPL_KERNEL_BOOT=y
+CONFIG_SPL_AB=y
+CONFIG_SPL_GZIP=y
+CONFIG_SPL_LOAD_FIT=y

@@ -1,0 +1,49 @@
+name: Build RK3562 U-Boot & SPL (Standard + Falcon)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'uboot/**'
+      - '.github/workflows/build-uboot-rk3562.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'uboot/**'
+      - '.github/workflows/build-uboot-rk3562.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-uboot:
+    name: Compile U-Boot & SPL (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ standard, falcon ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM64 U-Boot cross-compilation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu bc bison flex libssl-dev \
+            device-tree-compiler python3 python3-pyelftools swig \
+            libpython3-dev make git
+
+      - name: Build RK3562 U-Boot & SPL (${{ matrix.mode }})
+        run: |
+          chmod +x uboot/build-uboot.sh
+          ./uboot/build-uboot.sh "${{ matrix.mode }}"
+
+      - name: Upload compiled U-Boot & SPL (${{ matrix.mode }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: rk3562-uboot-${{ matrix.mode }}-${{ github.run_number }}
+          path: work/pocket-ais/uboot-${{ matrix.mode }}/*
+          if-no-files-found: error
+          retention-days: 14
