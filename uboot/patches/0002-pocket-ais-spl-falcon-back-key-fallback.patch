@@ -1,17 +1,5 @@
-From: BaseOS-MultiFrontend-PocketAIS <noreply@github.com>
-Subject: [PATCH 2/2] pocket-ais: SPL Falcon Mode Back-key fallback to U-Boot Proper
-
-When CONFIG_SPL_KERNEL_BOOT (Rockchip Falcon Mode) is enabled for the optional
-Pocket AIS Fast-Boot Add-on, check GPIO2_A0 (Back key, active-low) inside
-spl_next_stage(). Holding Back at power-on forces fallback to U-Boot Proper so
-the user can always switch to the stock eMMC OS without reflashing SPL.
-
----
- arch/arm/mach-rockchip/spl.c | 14 +++++++++++++-
- 1 file changed, 13 insertions(+), 1 deletion(-)
-
 diff --git a/arch/arm/mach-rockchip/spl.c b/arch/arm/mach-rockchip/spl.c
-index 1111111..2222222 100644
+index e770c57..1a70d81 100644
 --- a/arch/arm/mach-rockchip/spl.c
 +++ b/arch/arm/mach-rockchip/spl.c
 @@ -387,6 +387,12 @@ static int spl_rockchip_dnl_key_pressed(void)
@@ -20,7 +8,7 @@ index 1111111..2222222 100644
  
 +static int spl_pocket_ais_back_key_pressed(void)
 +{
-+	/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, active-low). */
++	/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, bit 0, active-low). */
 +	return (readl((void *)0xff630070UL) & BIT(0)) == 0;
 +}
 +
@@ -49,5 +37,3 @@ index 1111111..2222222 100644
  	if (gd->console_evt == 0x03) {
  		i = 1;
  		spl->next_stage = SPL_NEXT_STAGE_UBOOT;
--- 
-2.43.0

@@ -1,24 +1,8 @@
-From: BaseOS-MultiFrontend-PocketAIS <noreply@github.com>
-Subject: [PATCH 1/2] pocket-ais: Back key (GPIO2_A0) eMMC dual-boot and fast boot_targets
-
-On AISLPC Pocket AIS (RK3562), the Back key (/play_joystick/sw7, BTN_FN) is
-wired to GPIO2_A0 (gpio2 @ 0xff630000, ROCKCHIP_GPIO_V2 ext_port @ 0x70,
-bit 0, active-low).
-
-In rk_board_late_init():
-- If GPIO2_A0 is held low at boot, force boot_targets="mmc0" (stock eMMC OS).
-- Otherwise, restrict boot_targets="mmc1 mmc0" (TF card BaseOS first, eMMC
-  fallback) so U-Boot skips MTD/USB/PXE/DHCP scans on cold boot.
-
----
- board/rockchip/evb_rk3562/evb_rk3562.c | 25 +++++++++++++++++++++++++
- 1 file changed, 25 insertions(+)
-
 diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
-index 1111111..2222222 100644
+index 96ae859..ba27e4b 100644
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,10 +5,35 @@
+@@ -5,11 +5,37 @@
   */
  
  #include <common.h>
@@ -56,5 +40,3 @@ index 1111111..2222222 100644
  #if defined(CONFIG_USB_DWC3_GADGET) && !defined(CONFIG_DM_USB_GADGET)
  static struct dwc3_device dwc3_device_data = {
  	.maximum_speed = USB_SPEED_HIGH,
--- 
-2.43.0
