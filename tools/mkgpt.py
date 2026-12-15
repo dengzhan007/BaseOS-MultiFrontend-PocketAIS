@@ -16,7 +16,8 @@ Layout (512-byte sectors, 8 GPT entries at LBA 2..3, U-Boot at LBA 64..32767):
     LBA total-1      Backup GPT header
 
 p1..p3 carry GPT attribute bits 62 (hidden) and 63 (no drive letter) so Windows
-and macOS mount only p4 (BASEOS-AIS).
+and macOS mount only p4 (BASEOS-AIS). p1 additionally sets bit 2 (legacy_boot)
+so Rockchip U-Boot (`part list mmc 1 -bootable`) detects BASEOS_BOOT on TF card.
 
 Matches tools/gptslot.c (IDX_BOOT=0, IDX_ROOTFS=1, IDX_AFTER=2) and
 tools/gptgrow.c (8 entries, backup at total-3..-1, last_usable=total-4).
@@ -46,6 +47,8 @@ PART_GUIDS = {
     "BASEOS-AIS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
 }
 
+# Bit 2 "legacy BIOS bootable" (required by Rockchip U-Boot distro_bootcmd).
+LEGACY_BOOT_ATTRIBUTE = 0x0000000000000004
 # Bit 62 "hidden" + bit 63 "no drive letter".
 HIDDEN_ATTRIBUTES = 0xC000000000000000
 
@@ -54,12 +57,12 @@ def die(msg: str) -> None:
     sys.exit(f"mkgpt: {msg}")
 
 
-def make_entry(name: str, start: int, end: int, hidden: bool) -> bytes:
+def make_entry(name: str, start: int, end: int, attrs: int) -> bytes:
     type_guid, uniq_guid = PART_GUIDS[name]
     entry = bytearray(ENTRY_SIZE)
     entry[0:16] = type_guid.bytes_le
     entry[16:32] = uniq_guid.bytes_le
-    struct.pack_into("<QQQ", entry, 32, start, end, HIDDEN_ATTRIBUTES if hidden else 0)
+    struct.pack_into("<QQQ", entry, 32, start, end, attrs)
     encoded = name.encode("utf-16-le")
     entry[56 : 56 + len(encoded)] = encoded
     return bytes(entry)
@@ -131,13 +134,13 @@ def main() -> int:
         die("image too small for requested partition sizes")
 
     partitions = [
-        ("boot", boot_start, boot_end, True),
-        ("rootfs", slot_a_start, slot_a_end, True),
-        ("userdata", userdata_start, userdata_end, True),
-        ("BASEOS-AIS", baseos_start, baseos_end, False),
+        ("boot", boot_start, boot_end, HIDDEN_ATTRIBUTES | LEGACY_BOOT_ATTRIBUTE),
+        ("rootfs", slot_a_start, slot_a_end, HIDDEN_ATTRIBUTES),
+        ("userdata", userdata_start, userdata_end, HIDDEN_ATTRIBUTES),
+        ("BASEOS-AIS", baseos_start, baseos_end, 0),
     ]
 
-    entries = [make_entry(n, s, e, h) for (n, s, e, h) in partitions]
+    entries = [make_entry(n, s, e, a) for (n, s, e, a) in partitions]
     while len(entries) < NUM_ENTRIES:
         entries.append(bytes(ENTRY_SIZE))
 
