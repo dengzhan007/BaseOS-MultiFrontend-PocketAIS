@@ -28,9 +28,9 @@ fi
 /bin/mkdir -p /var/lib /var/log /var/tmp /var/lib/alsa /var/empty
 /bin/ln -s /run /var/run
 
-# Persistent /data partition on TF card (/dev/mmcblk1p4), mounted ro before first frame.
+# Persistent /data partition on TF card (/dev/mmcblk1p3), mounted ro before first frame.
 [ -d /data ] || /bin/mkdir -p /data
-if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p4 /data 2>/dev/null; then
+if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p3 /data 2>/dev/null; then
 	/bin/mount -t tmpfs tmpfs /data
 fi
 

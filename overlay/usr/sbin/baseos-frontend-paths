@@ -1,0 +1,768 @@
+#!/bin/sh
+# BaseOS-owned path maps for frontends that expect card-root directory names.
+# Maps are generated once under .baseos/frontend-paths and remain user-editable.
+set -eu
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+
+log() {
+  printf '%s\n' "baseos-frontend-paths: $*" 2>/dev/null > /dev/kmsg || :
+}
+
+valid_id() {
+  case "$1" in
+    ''|.*|-*|_*|*[!A-Za-z0-9._-]*|*'--'*) return 1 ;;
+    *) [ "${#1}" -le 48 ] ;;
+  esac
+}
+
+valid_target() {
+  # Keep spaces in legitimate frontend directory names, but reject path
+  # separators, traversal, and shell metacharacters without forking grep.
+  case "$1" in
+    ''|.|..|/*|*..*|*[!A-Za-z0-9._\ -]*) return 1 ;;
+  esac
+  [ "${#1}" -le 64 ] || return 1
+}
+
+valid_core_target() {
+  case "$1" in
+    .system/h700/cores|.system/cores|SYSTEM/h700/cores|SYSTEM/cores|System/h700/cores|System/cores)
+      return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+safe_baseos_path() {
+  sbp_root=$1
+  [ ! -L "$sbp_root/.baseos" ] || return 1
+  [ ! -L "$sbp_root/.baseos/frontend-paths" ] || return 1
+}
+
+placeholder_tree() {
+  pt_dir=$1
+  [ -d "$pt_dir" ] && [ ! -L "$pt_dir" ] || return 1
+  for pt_item in "$pt_dir"/* "$pt_dir"/.[!.]* "$pt_dir"/..?*; do
+    [ -e "$pt_item" ] || [ -L "$pt_item" ] || continue
+    [ ! -L "$pt_item" ] || return 1
+    if [ -d "$pt_item" ]; then
+      placeholder_tree "$pt_item" || return 1
+    else
+      [ -f "$pt_item" ] && [ "${pt_item##*/}" = .keep ] || return 1
+    fi
+  done
+  return 0
+}
+
+remove_placeholder_tree() {
+  rpt_dir=$1
+  for rpt_item in "$rpt_dir"/* "$rpt_dir"/.[!.]* "$rpt_dir"/..?*; do
+    [ -e "$rpt_item" ] || [ -L "$rpt_item" ] || continue
+    [ ! -L "$rpt_item" ] || return 1
+    if [ -d "$rpt_item" ]; then
+      remove_placeholder_tree "$rpt_item" || return 1
+      rmdir "$rpt_item" || return 1
+    else
+      [ "${rpt_item##*/}" = .keep ] || return 1
+      rm -f -- "$rpt_item" || return 1
+    fi
+  done
+  return 0
+}
+
+has_core_files() {
+  hcf_dir=$1
+  for hcf_file in "$hcf_dir"/*_libretro.so; do
+    [ -f "$hcf_file" ] && [ ! -L "$hcf_file" ] && return 0
+  done
+  return 1
+}
+
+core_platform() {
+  # The library is keyed to the hardware running this BaseOS image, not the
+  # folder spelling used by an upstream frontend (some bundles say h700).
+  valid_core_target "$1" || return 1
+  printf '%s' h700
+}
+
+copy_core_set() {
+  ccs_root=$1 ccs_source=$2 ccs_dest=$3
+  safe_dir "$ccs_source" || return 0
+  case "$ccs_source" in
+    "$ccs_root"/*)
+      ccs_relative=${ccs_source#"$ccs_root"/}
+      safe_relative_path "$ccs_root" "$ccs_relative" || return 0
+      ;;
+    *) return 0 ;;
+  esac
+  has_core_files "$ccs_source" || return 0
+  [ ! -L "$ccs_dest" ] || return 1
+  mkdir -p "$ccs_dest" || return 1
+  for ccs_file in "$ccs_source"/*_libretro.so; do
+    [ -f "$ccs_file" ] && [ ! -L "$ccs_file" ] || continue
+    ccs_name=${ccs_file##*/}
+    ccs_target=$ccs_dest/$ccs_name
+    [ ! -e "$ccs_target" ] && [ ! -L "$ccs_target" ] || continue
+    ccs_tmp=$ccs_dest/.$ccs_name.baseos-tmp
+    [ ! -L "$ccs_tmp" ] || continue
+    rm -f -- "$ccs_tmp"
+    if cp -p "$ccs_file" "$ccs_tmp"; then
+      if [ ! -e "$ccs_target" ] && [ ! -L "$ccs_target" ]; then
+        mv "$ccs_tmp" "$ccs_target" || rm -f -- "$ccs_tmp"
+      else
+        rm -f -- "$ccs_tmp"
+      fi
+    else
+      rm -f -- "$ccs_tmp"
+    fi
+  done
+  has_core_files "$ccs_dest"
+}
+
+seed_shared_cores() {
+  ssc_root=$1 ssc_program=$2 ssc_core_rel=$3 ssc_platform=$4
+  ssc_shared=$ssc_root/.baseos/shared/cores/$ssc_platform
+  [ ! -L "$ssc_root/.baseos/shared" ] &&
+    [ ! -L "$ssc_root/.baseos/shared/cores" ] &&
+    [ ! -L "$ssc_shared" ] || {
+      log "refusing symlinked shared-core library path"
+      return 1
+    }
+  mkdir -p "$ssc_shared" || return 1
+  # The active frontend is authoritative first. Then collect additional
+  # platform cores from other installed bundles on the same device card.
+  copy_core_set "$ssc_root" "$ssc_program/$ssc_core_rel" "$ssc_shared" || :
+  for ssc_frontend in "$ssc_root/Frontends"/*; do
+    [ -d "$ssc_frontend" ] && [ ! -L "$ssc_frontend" ] || continue
+    for ssc_system in .system SYSTEM System; do
+      for ssc_platform_dir in h700 cores; do
+        if [ "$ssc_platform_dir" = cores ]; then
+          ssc_candidate=$ssc_frontend/$ssc_system/cores
+        else
+          ssc_candidate=$ssc_frontend/$ssc_system/$ssc_platform_dir/cores
+        fi
+        copy_core_set "$ssc_root" "$ssc_candidate" "$ssc_shared" || :
+      done
+    done
+  done
+  has_core_files "$ssc_shared"
+}
+safe_relative_path() {
+  srp_root=$1 srp_rel=$2
+  case "$srp_rel" in
+    ''|/*|*'..'*|*'|'*|*[!A-Za-z0-9._/-]*) return 1 ;;
+  esac
+  case "$srp_rel" in */|*//*) return 1 ;; esac
+  srp_walk=$srp_root
+  old_ifs=$IFS
+  IFS=/
+  set -- $srp_rel
+  IFS=$old_ifs
+  for srp_part do
+    [ -n "$srp_part" ] && [ "$srp_part" != . ] && [ "$srp_part" != .. ] || return 1
+    srp_walk=$srp_walk/$srp_part
+    [ ! -L "$srp_walk" ] || return 1
+  done
+  return 0
+}
+
+read_map_value() {
+  rmv_file=$1 rmv_key=$2 rmv_default=$3
+  rmv_result=$rmv_default
+  [ -r "$rmv_file" ] || { printf '%s' "$rmv_result"; return 0; }
+  while IFS= read -r rmv_line || [ -n "$rmv_line" ]; do
+    case "$rmv_line" in
+      "$rmv_key"=*) rmv_result=${rmv_line#*=} ;;
+    esac
+  done < "$rmv_file"
+  printf '%s' "$rmv_result"
+}
+
+safe_dir() {
+  [ -d "$1" ] && [ ! -L "$1" ]
+}
+
+scan_map() {
+  sm_root=$1 sm_id=$2 sm_program=$3
+  valid_id "$sm_id" || { echo "invalid frontend path-map ID: $sm_id" >&2; return 1; }
+  safe_dir "$sm_root" || { echo "invalid card root: $sm_root" >&2; return 1; }
+  safe_dir "$sm_program" || { echo "invalid frontend program root: $sm_program" >&2; return 1; }
+  safe_baseos_path "$sm_root" || { echo "refusing symlinked BaseOS path-map directory" >&2; return 1; }
+
+  sm_dir=$sm_root/.baseos/frontend-paths
+  sm_map=$sm_dir/$sm_id.conf
+  [ ! -L "$sm_map" ] || { echo "refusing symlinked path map: $sm_map" >&2; return 1; }
+  [ -f "$sm_map" ] && return 0
+
+  sm_games=Games
+  if [ -d "$sm_program/Roms" ] || [ -d "$sm_program/ROMs" ] || [ -d "$sm_program/roms" ] ||
+     [ -d "$sm_program/.system" ] || [ -d "$sm_program/SYSTEM" ] ||
+     [ -d "$sm_program/Tools" ] || [ -d "$sm_program/Emus" ]; then
+    sm_games=Roms
+    [ -d "$sm_program/ROMs" ] && sm_games=ROMs
+    [ -d "$sm_program/roms" ] && sm_games=roms
+  fi
+
+  sm_system=
+  for sm_candidate in .system SYSTEM System; do
+    if [ -d "$sm_program/$sm_candidate" ]; then
+      sm_system=$sm_candidate
+      break
+    fi
+  done
+  sm_tools=
+  [ -d "$sm_program/Tools" ] && sm_tools=Tools
+  [ -d "$sm_program/tools" ] && sm_tools=tools
+  sm_emus=
+  [ -d "$sm_program/Emus" ] && sm_emus=Emus
+  [ -d "$sm_program/emus" ] && sm_emus=emus
+  sm_runtime=
+  for sm_candidate in "$sm_program"/*; do
+    [ -d "$sm_candidate/scripts" ] && [ -f "$sm_candidate/scripts/runtime.sh" ] || continue
+    sm_runtime=${sm_candidate##*/}
+    break
+  done
+  sm_config=
+  # A conventional Config/ directory is profile-private while Games/ and
+  # Saves/ remain shared, independent of the frontend package name.
+  if [ -d "$sm_program/Config" ]; then
+    sm_config=Config
+  elif [ -d "$sm_program/config" ]; then
+    sm_config=config
+  fi
+  sm_saves=Saves
+  [ -d "$sm_program/saves" ] && sm_saves=saves
+  sm_bios=Bios
+  [ -d "$sm_program/BIOS" ] && sm_bios=BIOS
+  sm_cheats=Cheats
+  [ -d "$sm_program/cheats" ] && sm_cheats=cheats
+  sm_overlays=Overlays
+  [ -d "$sm_program/overlays" ] && sm_overlays=overlays
+  sm_shaders=Shaders
+  [ -d "$sm_program/shaders" ] && sm_shaders=shaders
+  # A bundled frontend overlay directory is private by default. Users can
+  # switch share_overlays=yes in the generated map to opt into the shared root.
+  sm_share_overlays=yes
+  if [ -d "$sm_program/$sm_overlays" ] && [ ! -L "$sm_program/$sm_overlays" ]; then
+    sm_share_overlays=no
+  fi
+
+  sm_cores=
+  # Select only a platform directory actually present in this frontend bundle.
+  # The cores/ child itself may be empty or absent because BaseOS supplies the
+  # shared core pack at runtime.
+  if [ -n "$sm_system" ] && [ -d "$sm_program/$sm_system/h700" ]; then
+    sm_cores=$sm_system/h700/cores
+  elif [ -n "$sm_system" ] && [ -d "$sm_program/$sm_system/cores" ]; then
+    sm_cores=$sm_system/cores
+  elif [ -n "$sm_system" ]; then
+    # H700 is this BaseOS target. Declare the directory even when a
+    # frontend does not bundle its own cores; BaseOS can provide the shared set.
+    sm_cores=$sm_system/h700/cores
+  fi
+
+  mkdir -p "$sm_dir"
+  sm_tmp=$sm_map.tmp
+  [ ! -L "$sm_tmp" ] || { echo "refusing symlinked path-map temp file" >&2; return 1; }
+  {
+    printf '%s\n' 'paths_api=1'
+    printf 'frontend_id=%s\n' "$sm_id"
+    printf 'games_target=%s\n' "$sm_games"
+    printf 'saves_target=%s\n' "$sm_saves"
+    printf 'bios_target=%s\n' "$sm_bios"
+    printf 'cheats_target=%s\n' "$sm_cheats"
+    printf 'overlays_target=%s\n' "$sm_overlays"
+    printf 'shaders_target=%s\n' "$sm_shaders"
+    printf '%s\n' 'share_bios=yes' 'share_cheats=yes' "share_overlays=$sm_share_overlays" 'share_shaders=yes' 'share_cores=yes'
+    [ -z "$sm_system" ] || printf 'system_target=%s\n' "$sm_system"
+    [ -z "$sm_tools" ] || printf 'tools_target=%s\n' "$sm_tools"
+    [ -z "$sm_emus" ] || printf 'emus_target=%s\n' "$sm_emus"
+    [ -z "$sm_runtime" ] || printf 'runtime_target=%s\n' "$sm_runtime"
+    [ -z "$sm_config" ] || printf 'config_target=%s\n' "$sm_config"
+    [ -z "$sm_cores" ] || printf 'cores_target=%s\n' "$sm_cores"
+    printf '%s\n' '# Map a frontend-private folder to a shared root (repeat as needed):'
+    printf '%s\n' '# shared_map=media:Overlays' '# shared_map=cheatfiles:Cheats'
+    printf '%s\n' '# BaseOS creates temporary card-root aliases from these paths while this frontend runs.'
+    printf '%s\n' '# Edit target values to change the frontend-facing directory names; rescans preserve this file.'
+  } > "$sm_tmp"
+  if [ -f "$sm_map" ]; then
+    rm -f "$sm_tmp"
+  else
+    mv -f "$sm_tmp" "$sm_map"
+  fi
+  log "generated path map $sm_map"
+}
+
+state_file() {
+  printf '%s' "$1/.baseos/frontend-paths/active"
+}
+
+# A profile-private asset temporarily replaces an empty card-root placeholder.
+# Once its runtime alias is removed, restore the canonical shared root so that
+# the next profile and file managers still have a stable card-level directory.
+restore_shared_asset_root() {
+  rsa_root=$1 rsa_name=$2
+  case "$rsa_name" in
+    Bios|BIOS|bios) mkdir -p "$rsa_root/Bios" ;;
+    Cheats|cheats) mkdir -p "$rsa_root/Cheats" ;;
+    Overlays|overlays) mkdir -p "$rsa_root/Overlays" ;;
+    Shaders|shaders) mkdir -p "$rsa_root/Shaders" ;;
+    *) return 0 ;;
+  esac
+}
+
+is_mountpoint_active() {
+  ima_target=$1
+  [ -r /proc/mounts ] || return 1
+  awk -v t="$ima_target" '$2 == t { found=1; exit } END { exit !found }' /proc/mounts 2>/dev/null
+}
+
+cleanup_aliases() {
+  ca_root=$1
+  safe_dir "$ca_root" || return 1
+  safe_baseos_path "$ca_root" || return 1
+  ca_dir=$ca_root/.baseos/frontend-paths
+  ca_state=$(state_file "$ca_root")
+  [ -f "$ca_state" ] && [ ! -L "$ca_state" ] || return 0
+  # Unmount in LIFO order so nested shared-core mounts (M) detach before their
+  # parent card-root bind mounts (B), and keep only genuinely stuck entries so
+  # a single busy helper from a third-party frontend never wedges future boots.
+  ca_rev=$ca_state.rev.$$
+  ca_rem=$ca_state.rem.$$
+  awk '{ lines[NR] = $0 } END { for (i = NR; i >= 1; i--) print lines[i] }' "$ca_state" > "$ca_rev" 2>/dev/null || cp "$ca_state" "$ca_rev"
+  : > "$ca_rem"
+  ca_failed=no
+  while IFS='|' read -r ca_type ca_name ca_source; do
+    [ -n "$ca_type" ] || continue
+    ca_raw="$ca_type|$ca_name|$ca_source"
+    # Accept the original two-column alias state for cards that were updated
+    # while a previous frontend session still had a map active.
+    if [ -z "$ca_source" ]; then
+      ca_source=$ca_name
+      ca_name=$ca_type
+      ca_type=A
+      ca_raw="A|$ca_name|$ca_source"
+    fi
+    case "$ca_type" in
+      A)
+        valid_target "$ca_name" || continue
+        ca_path=$ca_root/$ca_name
+        if [ -L "$ca_path" ] && [ "$(readlink "$ca_path" 2>/dev/null || :)" = "$ca_source" ]; then
+          rm -f -- "$ca_path"
+          restore_shared_asset_root "$ca_root" "$ca_name" || {
+            log "WARNING: could not restore shared asset root for $ca_name"
+            ca_failed=yes
+          }
+          log "removed temporary alias $ca_path"
+        fi
+        ;;
+      M)
+        case "$ca_name" in "$ca_root"/*) ;; *) continue ;; esac
+        if is_mountpoint_active "$ca_name"; then
+          umount "$ca_name" 2>/dev/null || umount -l "$ca_name" 2>/dev/null || :
+          if is_mountpoint_active "$ca_name"; then
+            log "WARNING: could not unmount shared-core view $ca_name"
+            printf '%s
+' "$ca_raw" >> "$ca_rem"
+            ca_failed=yes
+            continue
+          fi
+          log "unmounted shared-core view $ca_name"
+        fi
+        ;;
+      B)
+        # Bind-mounted card-root aliases are used on filesystems such as the
+        # standard Linux exFAT driver that do not implement symbolic links.
+        case "$ca_name" in "$ca_root"/*) ;; *) continue ;; esac
+        if is_mountpoint_active "$ca_name"; then
+          umount "$ca_name" 2>/dev/null || umount -l "$ca_name" 2>/dev/null || :
+          if is_mountpoint_active "$ca_name"; then
+            log "WARNING: could not unmount frontend path alias $ca_name"
+            printf '%s
+' "$ca_raw" >> "$ca_rem"
+            ca_failed=yes
+            continue
+          fi
+          log "unmounted frontend path alias $ca_name"
+        fi
+        # The mountpoint directory was created by add_alias. Once unmounted,
+        # remove it only when empty; never remove user data.
+        if [ -d "$ca_name" ] && [ ! -L "$ca_name" ]; then
+          rmdir "$ca_name" 2>/dev/null || :
+        fi
+        restore_shared_asset_root "$ca_root" "${ca_name##*/}" || {
+          log "WARNING: could not restore shared asset root for ${ca_name##*/}"
+          ca_failed=yes
+        }
+        ;;
+    esac
+  done < "$ca_rev"
+  rm -f -- "$ca_rev"
+  if [ "$ca_failed" = yes ]; then
+    if [ -s "$ca_rem" ]; then
+      awk '{ lines[NR] = $0 } END { for (i = NR; i >= 1; i--) print lines[i] }' "$ca_rem" > "$ca_state" 2>/dev/null || mv -f "$ca_rem" "$ca_state"
+    else
+      rm -f -- "$ca_state"
+    fi
+    rm -f -- "$ca_rem"
+    return 1
+  fi
+  rm -f -- "$ca_rem" "$ca_state"
+  return 0
+}
+
+add_alias() {
+  aa_root=$1 aa_name=$2 aa_source=$3 aa_state=$4
+  valid_target "$aa_name" || return 1
+  [ -d "$aa_source" ] && [ ! -L "$aa_source" ] || return 0
+  aa_path=$aa_root/$aa_name
+  [ "$aa_path" != "$aa_source" ] || return 0
+  # FAT/exFAT is commonly case-insensitive: do not create a root alias whose
+  # spelling differs only by case from the canonical shared directory.
+  aa_source_base=${aa_source##*/}
+  if [ "$aa_source" = "$aa_root/$aa_source_base" ]; then
+    aa_name_fold=$(printf '%s' "$aa_name" | tr 'A-Z' 'a-z')
+    aa_source_fold=$(printf '%s' "$aa_source_base" | tr 'A-Z' 'a-z')
+    [ "$aa_name_fold" != "$aa_source_fold" ] || return 0
+  fi
+  if [ -L "$aa_path" ]; then
+    aa_existing=$(readlink "$aa_path" 2>/dev/null || :)
+    [ "$aa_existing" = "$aa_source" ] && return 0
+    if [ ! -e "$aa_path" ]; then
+      case "$aa_existing" in
+        "$aa_root/.baseos/"*|"$aa_root/Frontends/"*)
+          rm -f -- "$aa_path" 2>/dev/null || :
+          ;;
+      esac
+    fi
+    if [ -L "$aa_path" ]; then
+      log "path alias conflict: $aa_path is already a different symlink"
+      return 0
+    fi
+  fi
+  if [ -e "$aa_path" ]; then
+    if [ -d "$aa_path" ] && placeholder_tree "$aa_path"; then
+      remove_placeholder_tree "$aa_path" || {
+        log "path alias conflict: could not remove placeholder tree $aa_path"
+        return 0
+      }
+      rmdir "$aa_path" 2>/dev/null || :
+    else
+      log "path alias conflict: preserving existing $aa_path"
+      return 0
+    fi
+  fi
+  # Try a symlink first on filesystems that support it. Persist cleanup
+  # intent before activation so power loss cannot strand a created symlink.
+  # The user-data partition is commonly FAT/exFAT, whose Linux driver has no
+  # symlink operation; remember that failure within this apply_map run so later
+  # aliases go straight to bind mounts without extra sync/sed/mv cycles.
+  if [ "${AP_SYMLINK_SUPPORTED:-unknown}" != no ]; then
+    printf 'A|%s|%s\n' "$aa_name" "$aa_source" >> "$aa_state"
+    if ln -s "$aa_source" "$aa_path"; then
+      AP_SYMLINK_SUPPORTED=yes
+      AP_NEEDS_SYNC=yes
+      log "mapped $aa_path -> $aa_source"
+      return 0
+    fi
+    AP_SYMLINK_SUPPORTED=no
+    sed '$d' "$aa_state" > "$aa_state.tmp" && mv -f "$aa_state.tmp" "$aa_state" || return 1
+  fi
+
+  if [ -e "$aa_path" ] || [ -L "$aa_path" ]; then
+    log "path alias fallback blocked by existing destination $aa_path"
+    return 0
+  fi
+  mkdir "$aa_path" || return 1
+  printf 'B|%s|%s\n' "$aa_path" "$aa_source" >> "$aa_state" || {
+    rmdir "$aa_path" 2>/dev/null || :
+    return 1
+  }
+  if mount --bind "$aa_source" "$aa_path"; then
+    log "bind-mounted $aa_path -> $aa_source"
+    return 0
+  fi
+  sed '$d' "$aa_state" > "$aa_state.tmp" && mv -f "$aa_state.tmp" "$aa_state"
+  rmdir "$aa_path" 2>/dev/null || :
+  log "WARNING: could not create symlink or bind-mounted alias $aa_path"
+  return 1
+}
+
+add_core_mount() {
+  acm_program=$1 acm_rel=$2 acm_source=$3 acm_state=$4
+  valid_core_target "$acm_rel" || return 1
+  [ -d "$acm_source" ] && [ ! -L "$acm_source" ] || return 0
+  has_core_files "$acm_source" || return 0
+  safe_relative_path "$acm_program" "$acm_rel" || {
+    log "refusing unsafe shared-core mount target $acm_program/$acm_rel"
+    return 1
+  }
+  acm_target=$acm_program/$acm_rel
+  mkdir -p "${acm_target%/*}" "$acm_target" || return 1
+  [ ! -L "$acm_target" ] || return 1
+  printf 'M|%s|%s\n' "$acm_target" "$acm_source" >> "$acm_state"
+  if mount --bind "$acm_source" "$acm_target"; then
+    log "shared BaseOS core library mounted at $acm_target (frontend files remain underneath)"
+    return 0
+  fi
+  # Remove the intent row if the bind did not happen.
+  sed '$d' "$acm_state" > "$acm_state.tmp" && mv -f "$acm_state.tmp" "$acm_state"
+  log "WARNING: could not bind shared cores to $acm_target"
+  return 1
+}
+
+find_shared_cores() {
+  fsc_root=$1 fsc_platform=$2
+  for fsc_dir in "$fsc_root/.baseos/shared/cores/$fsc_platform"; do
+    [ -d "$fsc_dir" ] && [ ! -L "$fsc_dir" ] || continue
+    if has_core_files "$fsc_dir"; then
+      printf '%s' "$fsc_dir"
+      return 0
+    fi
+  done
+  if [ "$fsc_platform" = h700 ]; then
+    for fsc_dir in "$fsc_root/System/h700/cores" "$fsc_root/System"; do
+      [ -d "$fsc_dir" ] && [ ! -L "$fsc_dir" ] || continue
+      if has_core_files "$fsc_dir"; then
+        printf '%s' "$fsc_dir"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
+apply_map() {
+  ap_root=$1 ap_program=$2 ap_map=$3 ap_userdata=${4:-}
+  AP_SYMLINK_SUPPORTED=unknown
+  AP_NEEDS_SYNC=no
+  safe_dir "$ap_root" || return 1
+  safe_dir "$ap_program" || return 1
+  [ -f "$ap_map" ] && [ ! -L "$ap_map" ] || return 1
+  safe_baseos_path "$ap_root" || return 1
+  case "$ap_program" in "$ap_root"|"$ap_root"/*) ;; *) echo "frontend program path is outside its selected card" >&2; return 1 ;; esac
+  cleanup_aliases "$ap_root" || log "WARNING: previous frontend aliases only partially cleaned; continuing path map apply"
+
+  if [ ! -d "$ap_root/.baseos/frontend-paths" ] || [ ! -d "$ap_root/Games" ] ||
+     [ ! -d "$ap_root/Saves" ] || [ ! -d "$ap_root/Bios" ] ||
+     [ ! -d "$ap_root/Cheats" ] || [ ! -d "$ap_root/Overlays" ] ||
+     [ ! -d "$ap_root/Shaders" ]; then
+    mkdir -p "$ap_root/.baseos/frontend-paths" "$ap_root/Games" "$ap_root/Saves" \
+      "$ap_root/Bios" "$ap_root/Cheats" "$ap_root/Overlays" "$ap_root/Shaders" || return 1
+  fi
+  ap_state=$(state_file "$ap_root")
+  [ ! -L "$ap_state" ] || { echo "refusing symlinked active path-map state" >&2; return 1; }
+  [ -f "$ap_state" ] || : > "$ap_state"
+
+  ap_games=Games ap_saves=Saves ap_bios=Bios ap_cheats=Cheats
+  ap_overlays=Overlays ap_shaders=Shaders
+  ap_share_bios=yes ap_share_cheats=yes ap_share_overlays=yes ap_share_shaders=yes ap_share_cores=yes
+  ap_system= ap_tools= ap_emus= ap_runtime= ap_cores= ap_userdata=.userdata ap_config=
+  while IFS= read -r ap_kv || [ -n "$ap_kv" ]; do
+    case "$ap_kv" in
+      games_target=*) ap_games=${ap_kv#*=} ;;
+      saves_target=*) ap_saves=${ap_kv#*=} ;;
+      bios_target=*) ap_bios=${ap_kv#*=} ;;
+      cheats_target=*) ap_cheats=${ap_kv#*=} ;;
+      overlays_target=*) ap_overlays=${ap_kv#*=} ;;
+      shaders_target=*) ap_shaders=${ap_kv#*=} ;;
+      share_bios=*) ap_share_bios=${ap_kv#*=} ;;
+      share_cheats=*) ap_share_cheats=${ap_kv#*=} ;;
+      share_overlays=*) ap_share_overlays=${ap_kv#*=} ;;
+      share_shaders=*) ap_share_shaders=${ap_kv#*=} ;;
+      share_cores=*) ap_share_cores=${ap_kv#*=} ;;
+      system_target=*) ap_system=${ap_kv#*=} ;;
+      tools_target=*) ap_tools=${ap_kv#*=} ;;
+      emus_target=*) ap_emus=${ap_kv#*=} ;;
+      runtime_target=*) ap_runtime=${ap_kv#*=} ;;
+      cores_target=*) ap_cores=${ap_kv#*=} ;;
+      userdata_target=*) ap_userdata=${ap_kv#*=} ;;
+      config_target=*) ap_config=${ap_kv#*=} ;;
+    esac
+  done < "$ap_map"
+  ap_instance=${5:-}
+  case "$ap_share_bios" in yes|no) ;; *) echo "invalid share_bios value" >&2; rm -f "$ap_state"; return 1 ;; esac
+  case "$ap_share_cheats" in yes|no) ;; *) echo "invalid share_cheats value" >&2; rm -f "$ap_state"; return 1 ;; esac
+  case "$ap_share_overlays" in yes|no) ;; *) echo "invalid share_overlays value" >&2; rm -f "$ap_state"; return 1 ;; esac
+  case "$ap_share_shaders" in yes|no) ;; *) echo "invalid share_shaders value" >&2; rm -f "$ap_state"; return 1 ;; esac
+  case "$ap_share_cores" in yes|no) ;; *) echo "invalid share_cores value" >&2; rm -f "$ap_state"; return 1 ;; esac
+  ap_bios_source=$ap_root/Bios
+  ap_cheats_source=$ap_root/Cheats
+  ap_overlays_source=$ap_root/Overlays
+  ap_shaders_source=$ap_root/Shaders
+  if [ -n "$4" ]; then
+    if [ "$ap_share_bios" = no ]; then
+      ap_bios_source=$4/assets/bios
+      mkdir -p "$ap_bios_source" || return 1
+    fi
+    if [ "$ap_share_cheats" = no ]; then
+      ap_cheats_source=$4/assets/cheats
+      mkdir -p "$ap_cheats_source" || return 1
+    fi
+    if [ "$ap_share_overlays" = no ]; then
+      if [ -n "$ap_overlays" ] && [ -d "$ap_program/$ap_overlays" ] &&
+         [ ! -L "$ap_program/$ap_overlays" ]; then
+        # Keep bundled frontend overlays in place; expose them at the legacy
+        # card-root path without copying or modifying the frontend package.
+        ap_overlays_source=$ap_program/$ap_overlays
+      else
+        ap_overlays_source=$4/assets/overlays
+        mkdir -p "$ap_overlays_source" || return 1
+      fi
+    fi
+    if [ "$ap_share_shaders" = no ]; then
+      ap_shaders_source=$4/assets/shaders
+      mkdir -p "$ap_shaders_source" || return 1
+    fi
+  fi
+  [ -z "$ap_cores" ] || valid_core_target "$ap_cores" || {
+    echo "invalid shared-core target in frontend path map: $ap_cores" >&2
+    rm -f "$ap_state"
+    return 1
+  }
+  for ap_name in "$ap_games" "$ap_saves" "$ap_bios" "$ap_cheats" "$ap_overlays" "$ap_shaders" "$ap_system" "$ap_tools" "$ap_emus" "$ap_runtime" "$ap_userdata" "$ap_config"; do
+    [ -z "$ap_name" ] || valid_target "$ap_name" || {
+      echo "invalid frontend path-map target: $ap_name" >&2
+      rm -f "$ap_state"
+      return 1
+    }
+  done
+
+  add_alias "$ap_root" "$ap_games" "$ap_root/Games" "$ap_state"
+  # Games is canonical. Expose common legacy frontend-facing ROM directory
+  # spellings as temporary aliases without requiring frontend name detection.
+  if [ "$ap_games" = Games ]; then
+    add_alias "$ap_root" Roms "$ap_root/Games" "$ap_state"
+    [ "$ap_root/ROMs" -ef "$ap_root/Roms" ] || add_alias "$ap_root" ROMs "$ap_root/Games" "$ap_state"
+    [ "$ap_root/roms" -ef "$ap_root/Roms" ] || add_alias "$ap_root" roms "$ap_root/Games" "$ap_state"
+  fi
+  add_alias "$ap_root" "$ap_saves" "$ap_root/Saves" "$ap_state"
+  add_alias "$ap_root" "$ap_bios" "$ap_bios_source" "$ap_state"
+  add_alias "$ap_root" "$ap_cheats" "$ap_cheats_source" "$ap_state"
+  add_alias "$ap_root" "$ap_overlays" "$ap_overlays_source" "$ap_state"
+  add_alias "$ap_root" "$ap_shaders" "$ap_shaders_source" "$ap_state"
+  [ -z "$ap_system" ] || add_alias "$ap_root" "$ap_system" "$ap_program/$ap_system" "$ap_state"
+  [ -z "$ap_tools" ] || add_alias "$ap_root" "$ap_tools" "$ap_program/$ap_tools" "$ap_state"
+  [ -z "$ap_emus" ] || add_alias "$ap_root" "$ap_emus" "$ap_program/$ap_emus" "$ap_state"
+  [ -z "$ap_runtime" ] || add_alias "$ap_root" "$ap_runtime" "$ap_program/$ap_runtime" "$ap_state"
+  if [ -n "$ap_config" ] && [ -n "$ap_instance" ]; then
+    ap_frontend_config=$ap_instance/frontend-config
+    # Migrate a pre-multi-frontend Config directory into the first selected
+    # profile once. Later profiles get a fresh private Config tree.
+    if [ ! -e "$ap_frontend_config" ] && [ -d "$ap_root/$ap_config" ] &&
+       [ ! -L "$ap_root/$ap_config" ]; then
+      mv "$ap_root/$ap_config" "$ap_frontend_config" || return 1
+      AP_NEEDS_SYNC=yes
+    fi
+    mkdir -p "$ap_frontend_config" || return 1
+    add_alias "$ap_root" "$ap_config" "$ap_frontend_config" "$ap_state"
+  fi
+  [ -z "$ap_userdata" ] || [ -z "$4" ] || add_alias "$ap_root" "$ap_userdata" "$4" "$ap_state"
+  # Explicit per-frontend shared mappings use repeated entries:
+  # shared_map=FRONTEND_PRIVATE_DIR:BASEOS_SHARED_DIR
+  # Only canonical BaseOS shared roots are accepted as destinations.
+  ap_shared_sources="|"
+  while IFS= read -r ap_map_line || [ -n "$ap_map_line" ]; do
+    case "$ap_map_line" in
+      shared_map=*)
+        ap_pair=${ap_map_line#shared_map=}
+        case "$ap_pair" in *:*) ;; *)
+          echo "invalid shared_map entry (expected source:target): $ap_pair" >&2
+          rm -f "$ap_state"
+          return 1
+          ;;
+        esac
+        ap_private_name=${ap_pair%%:*}
+        ap_shared_name=${ap_pair#*:}
+        case "$ap_pair" in *:*:*)
+          echo "invalid shared_map entry with multiple separators: $ap_pair" >&2
+          rm -f "$ap_state"
+          return 1
+          ;;
+        esac
+        case "$ap_shared_name" in
+          Games|Saves|Bios|Cheats|Overlays|Shaders) ;;
+          *)
+            echo "invalid shared_map destination: $ap_shared_name" >&2
+            rm -f "$ap_state"
+            return 1
+            ;;
+        esac
+        valid_target "$ap_private_name" || {
+          echo "invalid shared_map source: $ap_private_name" >&2
+          rm -f "$ap_state"
+          return 1
+        }
+        [ -d "$ap_program/$ap_private_name" ] &&
+          [ ! -L "$ap_program/$ap_private_name" ] || {
+            echo "shared_map source directory not found: $ap_private_name" >&2
+            rm -f "$ap_state"
+            return 1
+          }
+        ap_shared_sources="${ap_shared_sources}${ap_private_name}|"
+        add_alias "$ap_root" "$ap_private_name" "$ap_root/$ap_shared_name" "$ap_state" || return 1
+        ;;
+    esac
+  done < "$ap_map"
+
+  # Every other top-level directory shipped by this frontend is private by
+  # default. Explicitly mapped directories are excluded from the private
+  # fallback below.
+  for ap_private_dir in "$ap_program"/* "$ap_program"/.[!.]* "$ap_program"/..?*; do
+    [ -d "$ap_private_dir" ] && [ ! -L "$ap_private_dir" ] || continue
+    ap_private_name=${ap_private_dir##*/}
+    case "$ap_private_name" in
+      .baseos|.userdata|Games|games|Roms|ROMs|roms|Saves|saves|Bios|BIOS|bios|Cheats|cheats|Overlays|overlays|Shaders|shaders|Config|config|.system|SYSTEM|System|Tools|tools|Emus|emus)
+        continue
+        ;;
+    esac
+    valid_target "$ap_private_name" || {
+      log "skipping private directory with unsupported name: $ap_private_name"
+      continue
+    }
+    case "$ap_shared_sources" in
+      *"|$ap_private_name|"*) continue ;;
+    esac
+    add_alias "$ap_root" "$ap_private_name" "$ap_private_dir" "$ap_state"
+  done
+  if [ -n "$ap_cores" ] && [ "$ap_share_cores" = yes ]; then
+    ap_core_platform=$(core_platform "$ap_cores" || :)
+    if [ -n "$ap_core_platform" ]; then
+      seed_shared_cores "$ap_root" "$ap_program" "$ap_cores" "$ap_core_platform" || :
+      ap_core_source=$(find_shared_cores "$ap_root" "$ap_core_platform" || :)
+    else
+      ap_core_source=
+    fi
+    if [ -n "$ap_core_source" ]; then
+      add_core_mount "$ap_program" "$ap_cores" "$ap_core_source" "$ap_state" || :
+    else
+      log "no shared core binaries found for platform ${ap_core_platform:-unknown}; leaving frontend core directory unchanged"
+    fi
+  fi
+  [ -s "$ap_state" ] || rm -f "$ap_state"
+  [ "$AP_NEEDS_SYNC" = no ] || sync
+  return 0
+}
+
+usage() {
+  echo "usage: baseos-frontend-paths scan CARD_ROOT FRONTEND_ID PROGRAM_ROOT | apply CARD_ROOT PROGRAM_ROOT MAP_FILE [USERDATA_DIR [INSTANCE_DIR]] | cleanup CARD_ROOT" >&2
+}
+
+case "${1:-}" in
+  scan)
+    [ "$#" -eq 4 ] || { usage; exit 2; }
+    scan_map "$2" "$3" "$4"
+    ;;
+  apply)
+    [ "$#" -ge 4 ] && [ "$#" -le 6 ] || { usage; exit 2; }
+    apply_map "$2" "$3" "$4" "${5:-}" "${6:-}"
+    ;;
+  cleanup)
+    [ "$#" -eq 2 ] || { usage; exit 2; }
+    cleanup_aliases "$2"
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

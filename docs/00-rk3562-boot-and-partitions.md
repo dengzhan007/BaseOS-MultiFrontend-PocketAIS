@@ -13,10 +13,9 @@
 |---|---|---|---|---|
 | gap | `rk3562-uboot` | sector 64–32767（16 MiB） | raw | `rk3562-uboot-16m.bin`（idblock @64 + U-Boot FIT @16384） |
 | `p1` | `BASEOS_BOOT` | 128 MiB | FAT32 | `/Image`、`/rk3562-ais.dtb`、`/extlinux/extlinux.conf`、`logo.bmp` |
-| `p2` | `rootfs_a` | 256 MiB | ext4 (`ro`) | 系统槽 A（含 `/usr/share/baseos/usr-lib.sqfs`） |
-| `p3` | `rootfs_b` | 256 MiB | ext4 (`ro`) | 系统槽 B（A/B `.bosupd` 原地升级目标） |
-| `p4` | `userdata` | 256 MiB | ext4 (`rw`) | 持久 `/data`（首帧前 `ro` 挂载，首帧后 `rw`） |
-| `p5` | `BASEOS` | 剩余全部空间 | exFAT | 用户可见数据分区（`Frontends/`、`Games/`、`Saves/`、`Bios/`、`baseos.conf`） |
+| `p2` | `rootfs` | 256 MiB（512 MiB 保留区内 A/B 滑动） | ext4 (`ro`) | 活动根分区（含 `/usr/share/baseos/usr-lib.sqfs`），`extlinux.conf` 恒定引导 `mmcblk1p2`，由 `gptslot` 在 A/B 两半区之间零状态翻转 |
+| `p3` | `userdata` | 256 MiB | ext4 (`rw`) | 持久 `/data`（首帧前 `ro` 挂载，首帧后 `rw`） |
+| `p4` | `BASEOS` | 剩余全部空间 | exFAT / FAT32 | 用户可见数据分区（`Frontends/`、`Games/`、`Saves/`、`Bios/`、`baseos.conf`），首启由 `gptgrow` 自动扩容 |
 
 ## 3. 双轨启动设计
 
