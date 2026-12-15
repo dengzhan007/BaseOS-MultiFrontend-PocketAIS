@@ -1,8 +1,8 @@
 diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
-index 96ae859..ba27e4b 100644
+index 96ae859..35d53ad 100644
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,37 @@
+@@ -5,11 +5,42 @@
   */
  
  #include <common.h>
@@ -27,10 +27,15 @@ index 96ae859..ba27e4b 100644
 +int rk_board_late_init(void)
 +{
 +	if (pocket_ais_back_key_held()) {
-+		printf("[BaseOS] Back key held (GPIO2_A0=0): booting stock eMMC (mmc0)\n");
++		printf("[BaseOS] Back key held (GPIO2_A0=0): forcing stock eMMC (mmc0)\n");
 +		env_set("boot_targets", "mmc0");
 +		env_set("devtype", "mmc");
 +		env_set("devnum", "0");
++		/* Prevent Rockchip rkimg_bootdev from switching devnum back to TF (mmc 1). */
++		env_set("rkimg_bootdev", "mmc dev 0; setenv devtype mmc; setenv devnum 0");
++		env_set("bootcmd",
++			"mmc dev 0; setenv devtype mmc; setenv devnum 0; "
++			"run distro_bootcmd; boot_android mmc 0; boot_fit; bootrkp");
 +	} else {
 +		env_set("boot_targets", "mmc1 mmc0");
 +	}

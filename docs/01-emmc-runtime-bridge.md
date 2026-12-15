@@ -25,3 +25,10 @@
 
 - 确认 TF 卡 BaseOS 内核（dArkOS 5.10.226 或 AisOS 同源内核）与 eMMC `SYSTEM` 内的 Mesa/Panfrost 驱动 ABI 一致。
 - 确认 PortMaster 脚本内 `gptokeyb`（`/dev/uinput`）与 `bash` 在 chroot 中权限正常。
+
+## 反向双系统共用 TF 卡游戏库（按住 Back 键进 eMMC 原系统）
+
+当用户开机按住 **Back 键（`GPIO2_A0`）** 切回 eMMC 内的 ROCKNIX 系系统（`AISOS`、`AisRock`、`AURKNIX`、`ROCKNIX`、`JELOS` 通用）时：
+- BaseOS 的游戏区位于 TF 卡第 4 分区（`mmcblk1p4`，卷标 `BASEOS`），第 1 分区为 128 MiB `BASEOS_BOOT`。
+- 将 `tools/emmc-rocknix-autostart.sh` 复制为原系统的 `/storage/.config/autostart.sh`（或从现有 `autostart.sh` 中调用），即可在 EmulationStation 启动前自动卸载误挂到 `/storage/roms` 的 `mmcblk1p1`，并将 `LABEL=BASEOS` 下的 `Roms/` 与 `BIOS/` 绑定挂载到 `/storage/roms` 与 `/storage/roms/bios`。
+- 该方式不修改原系统只读 `SYSTEM` 分区，拔卡或删除脚本即可恢复原状。
