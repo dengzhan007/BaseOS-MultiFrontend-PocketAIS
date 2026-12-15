@@ -50,6 +50,7 @@ cp -a "$HERE/overlay/." "$STAGE/"
 
 # Install compiled static aarch64 binaries.
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
+ln -sf /bin/busybox "$STAGE/usr/bin/busybox"
 install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
 install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
