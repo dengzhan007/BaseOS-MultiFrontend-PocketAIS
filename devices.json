@@ -9,11 +9,16 @@
       "model_string": "PocketAIS",
       "soc": "rk3562",
       "gpu": "mali-g52-2ee",
+      "gpu_stack": "libmali-bifrost",
       "ram_mb": 2048,
       "bootlogo_width": 1024,
       "bootlogo_height": 768,
       "panel_rotation_ccw": 0,
       "dtb": "rk3562-ais.dtb",
+      "vendor_dtb": "rk3562-ro520c-lp3x-v10-linux.dtb",
+      "vendor_ddr": "ddr-v1.10",
+      "emmc_system_squashfs": "lzo",
+      "led_uart": "/dev/ttyS1",
       "tf_device": "/dev/mmcblk1",
       "emmc_device": "/dev/mmcblk0",
       "hdmi": false,
@@ -21,11 +26,13 @@
       "hall_triggers": true,
       "wifi": true,
       "wifi_drivers": [
-        "rk915",
-        "aic8800"
+        "aic8800",
+        "rk915"
       ],
       "back_key_gpio": "GPIO2_A0",
-      "back_key_code": "0x2c0"
+      "back_key_code": "0x2c0",
+      "home_key_gpio": "GPIO1_D4",
+      "home_key_code": "0x13c"
     }
   ]
 }
