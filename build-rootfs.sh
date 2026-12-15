@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble work/<target>/rootfs.tar from overlay/ and compiled work/tools/.
+# Assemble work/<target>/rootfs.tar from overlay/, work/tools/, and Wi-Fi firmware.
 # Usage: ./build-rootfs.sh [target]
 set -eu
 
@@ -8,12 +8,18 @@ TARGET="${1:-pocket-ais}"
 eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 TOOLS="$HERE/work/tools"
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim fbsplash baseos-control-center; do
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
+           fbsplash baseos-control-center dropbearmulti curl sftp-server \
+           adbd avahi-daemon; do
   [ -x "$TOOLS/$bin" ] || {
     echo "build-rootfs: missing $TOOLS/$bin — run ./build-tools.sh first" >&2
     exit 1
   }
 done
+[ -s "$TOOLS/ca-certificates.crt" ] || {
+  echo "build-rootfs: missing $TOOLS/ca-certificates.crt — run ./build-tools.sh first" >&2
+  exit 1
+}
 
 if [ ! -f "$TOOLS/.stamp" ] || ! "$HERE/tools/tools-stamp.sh" | cmp -s - "$TOOLS/.stamp"; then
   echo "build-rootfs: work/tools is stale — re-run ./build-tools.sh" >&2
@@ -30,8 +36,10 @@ mkdir -p "$STAGE"
 
 # Base FHS directory layout.
 mkdir -p \
-  "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/etc" \
-  "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/share/baseos" \
+  "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/lib/firmware" \
+  "$STAGE/etc" "$STAGE/etc/ssl/certs" \
+  "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/libexec" \
+  "$STAGE/usr/share/baseos" \
   "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
   "$STAGE/mnt" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
   "$STAGE/data" "$STAGE/root" "$STAGE/storage"
@@ -44,11 +52,35 @@ cp -a "$HERE/overlay/." "$STAGE/"
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
 install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
+install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
+install -m 0644 "$TOOLS/ca-certificates.crt" "$STAGE/etc/ssl/certs/ca-certificates.crt"
 install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
 install -m 0755 "$TOOLS/gptgrow" "$STAGE/usr/sbin/gptgrow"
 install -m 0755 "$TOOLS/gptslot" "$STAGE/usr/sbin/gptslot"
 install -m 0755 "$TOOLS/baseos-boot-anim" "$STAGE/usr/sbin/baseos-boot-anim"
 install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
+install -m 0755 "$TOOLS/dropbearmulti" "$STAGE/usr/sbin/dropbearmulti"
+for n in dropbear dropbearkey dbclient scp; do
+  ln -sf dropbearmulti "$STAGE/usr/sbin/$n"
+done
+ln -sf ../sbin/dropbearmulti "$STAGE/usr/bin/scp"
+install -m 0755 "$TOOLS/sftp-server" "$STAGE/usr/libexec/sftp-server"
+install -m 0755 "$TOOLS/adbd" "$STAGE/usr/sbin/adbd"
+install -m 0755 "$TOOLS/avahi-daemon" "$STAGE/usr/sbin/avahi-daemon"
+
+# Stage RK915 + AIC8800 SDIO Wi-Fi firmware blobs when fetched.
+WIFI_FW="$WORK/firmware/wifi"
+if [ -d "$WIFI_FW" ]; then
+  for f in "$WIFI_FW"/rk915_*.bin; do
+    [ -f "$f" ] || continue
+    install -m 0644 "$f" "$STAGE/lib/firmware/$(basename "$f")"
+  done
+  if [ -d "$WIFI_FW/aic8800" ] && [ -n "$(find "$WIFI_FW/aic8800" -maxdepth 1 -type f 2>/dev/null)" ]; then
+    mkdir -p "$STAGE/lib/firmware/aic8800"
+    cp -f "$WIFI_FW"/aic8800/* "$STAGE/lib/firmware/aic8800/"
+    chmod 0644 "$STAGE/lib/firmware/aic8800/"*
+  fi
+fi
 
 # Populate BusyBox applet symlinks without clobbering overlay scripts.
 link_bb() {
