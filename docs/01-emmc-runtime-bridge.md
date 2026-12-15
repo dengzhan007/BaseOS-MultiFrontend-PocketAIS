@@ -29,6 +29,8 @@
 ## 反向双系统共用 TF 卡游戏库（按住 Back 键进 eMMC 原系统）
 
 当用户开机按住 **Back 键（`GPIO2_A0`）** 切回 eMMC 内的 ROCKNIX 系系统（`AISOS`、`AisRock`、`AURKNIX`、`ROCKNIX`、`JELOS` 通用）时：
-- BaseOS 的游戏区位于 TF 卡第 4 分区（`mmcblk1p4`，卷标 `BASEOS`），第 1 分区为 128 MiB `BASEOS_BOOT`。
-- 将 `tools/emmc-rocknix-autostart.sh` 复制为原系统的 `/storage/.config/autostart.sh`（或从现有 `autostart.sh` 中调用），即可在 EmulationStation 启动前自动卸载误挂到 `/storage/roms` 的 `mmcblk1p1`，并将 `LABEL=BASEOS` 下的 `Roms/` 与 `BIOS/` 绑定挂载到 `/storage/roms` 与 `/storage/roms/bios`。
+- BaseOS 的游戏区位于 TF 卡第 4 分区（`mmcblk1p4`，卷标 `BASEOS-AIS`），第 1 分区为 128 MiB `BASEOS_BOOT`。
+- 将 `tools/emmc-rocknix-autostart.sh` 复制为原系统的 `/storage/.config/autostart.sh`（或从现有 `autostart.sh` 中调用），即可在 EmulationStation 启动前自动卸载误挂到 `/storage/roms` 的 `mmcblk1p1`，并将 `LABEL=BASEOS-AIS` 下的 `Roms/` 与 `BIOS/` 绑定挂载到 `/storage/roms` 与 `/storage/roms/bios`。
 - 该方式不修改原系统只读 `SYSTEM` 分区，拔卡或删除脚本即可恢复原状。
+
+- 首次初始化检测到 ROCKNIX 系 eMMC 时，控制中心会弹窗说明安装/不安装的区别并由用户确认；之后也可随时在 **BaseOS 诊断页** 一键安装或卸载（`baseos-emmc-roms-hook install|uninstall|status`）。

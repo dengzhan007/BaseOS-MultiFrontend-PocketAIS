@@ -55,7 +55,15 @@ fi
 	/bin/sleep 2
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 &
-	/usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1 &
+	(
+		if /usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1; then
+			if [ ! -f /data/baseos/emmc-roms-hook.prompted ] && [ -x /usr/sbin/baseos-emmc-roms-hook ]; then
+				if [ "$(/usr/sbin/baseos-emmc-roms-hook status 2>/dev/null || true)" = "not-installed" ]; then
+					: > /run/baseos-emmc-roms-prompt-pending
+				fi
+			fi
+		fi
+	) &
 ) &
 
 echo 'baseos: rk3562 rcS done' > /dev/kmsg 2>/dev/null || :

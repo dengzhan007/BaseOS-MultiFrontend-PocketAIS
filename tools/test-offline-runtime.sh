@@ -63,3 +63,57 @@ echo "$out_tc" | grep -qx "MODE=emmc-bridge"
 echo "$out_tc" | grep -qx "RETROHANDLE_DEVICE=pocket-ais"
 
 echo "=== ALL OFFLINE RUNTIME TESTS PASSED ==="
+
+echo "=== 4. Verify BASEOS-AIS label consistency & strict matching ==="
+grep -q '"BASEOS-AIS"' "$HERE/tools/mkgpt.py"
+grep -q 'mkfs.vfat -F 32 -n BASEOS-AIS ' "$HERE/build-image.sh"
+grep -q 'BASEOS_LABEL="BASEOS-AIS"' "$HERE/tools/emmc-rocknix-autostart.sh"
+if grep -q '/dev/mmcblk1p4' "$HERE/tools/emmc-rocknix-autostart.sh"; then
+  echo "emmc-rocknix-autostart.sh must not fall back to generic /dev/mmcblk1p4" >&2
+  exit 1
+fi
+echo "BASEOS-AIS label consistency OK"
+
+echo "=== 5. Verify baseos-emmc-roms-hook lifecycle (prompt / install / idempotent / uninstall) ==="
+HOOK="$HERE/overlay/usr/sbin/baseos-emmc-roms-hook"
+chmod +x "$HOOK"
+MOCK_STORAGE="$TMP/mock-emmc-storage"
+MOCK_DATA="$TMP/mock-data"
+mkdir -p "$MOCK_STORAGE/.config" "$MOCK_DATA"
+printf '#!/bin/sh\necho user-custom-line\n' > "$MOCK_STORAGE/.config/autostart.sh"
+
+export BASEOS_MOCK_EMMC_STORAGE_DIR="$MOCK_STORAGE"
+export BASEOS_MOCK_EMMC_SUPPORTED=1
+export BASEOS_DATA_DIR="$MOCK_DATA"
+
+"$HOOK" explain | grep -q '\[安装\]'
+"$HOOK" explain | grep -q '\[不安装\]'
+test "$("$HOOK" status)" = "not-installed"
+
+# First-boot skip must leave autostart.sh untouched
+"$HOOK" prompt-first-boot --choice no >/dev/null
+test "$(cat "$MOCK_DATA/emmc-roms-hook.prompted")" = "skipped"
+test "$("$HOOK" status)" = "not-installed"
+grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
+
+# Install from diagnostics toggle
+"$HOOK" install >/dev/null
+test "$("$HOOK" status)" = "installed"
+test -f "$MOCK_STORAGE/.config/autostart.sh.baseos-bak"
+grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
+grep -q 'BASEOS-AIS' "$MOCK_STORAGE/.config/autostart.sh"
+
+# Idempotent second install must not duplicate block
+"$HOOK" install >/dev/null
+count="$(grep -c '# >>> BASEOS-AIS-TF-ROMS >>>' "$MOCK_STORAGE/.config/autostart.sh")"
+test "$count" -eq 1
+
+# Uninstall must remove only the tagged block and keep original user lines
+"$HOOK" uninstall >/dev/null
+test "$("$HOOK" status)" = "not-installed"
+grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
+if grep -q 'BASEOS-AIS-TF-ROMS' "$MOCK_STORAGE/.config/autostart.sh"; then
+  echo "uninstall left stale hook lines behind" >&2
+  exit 1
+fi
+echo "baseos-emmc-roms-hook lifecycle OK"

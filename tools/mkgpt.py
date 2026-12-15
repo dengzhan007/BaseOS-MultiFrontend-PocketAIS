@@ -11,12 +11,12 @@ Layout (512-byte sectors, 8 GPT entries at LBA 2..3, U-Boot at LBA 64..32767):
     p2  rootfs       ext4 ro, slot A (immediately after boot)
     --  (slot B)     unallocated, identical size to slot A (A/B update target)
     p3  userdata     ext4 /data
-    p4  BASEOS       FAT32 user-visible storage (expanded on first boot by gptgrow)
+    p4  BASEOS-AIS   FAT32 user-visible storage (expanded on first boot by gptgrow)
     LBA total-3..-2  Backup GPT entries
     LBA total-1      Backup GPT header
 
 p1..p3 carry GPT attribute bits 62 (hidden) and 63 (no drive letter) so Windows
-and macOS mount only p4 (BASEOS).
+and macOS mount only p4 (BASEOS-AIS).
 
 Matches tools/gptslot.c (IDX_BOOT=0, IDX_ROOTFS=1, IDX_AFTER=2) and
 tools/gptgrow.c (8 entries, backup at total-3..-1, last_usable=total-4).
@@ -43,7 +43,7 @@ PART_GUIDS = {
     "boot": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a01-000000000001")),
     "rootfs": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a02-000000000002")),
     "userdata": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a03-000000000003")),
-    "BASEOS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
+    "BASEOS-AIS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
 }
 
 # Bit 62 "hidden" + bit 63 "no drive letter".
@@ -67,16 +67,15 @@ def make_entry(name: str, start: int, end: int, hidden: bool) -> bytes:
 
 def make_protective_mbr(total_sectors: int) -> bytes:
     mbr = bytearray(SECTOR)
-    # Partition 1: EFI GPT protective (0xEE), LBA 1 .. min(total-1, 0xFFFFFFFF)
     part_offset = 446
-    mbr[part_offset + 0] = 0x00  # boot indicator
-    mbr[part_offset + 1] = 0x00  # start head
-    mbr[part_offset + 2] = 0x02  # start sector
-    mbr[part_offset + 3] = 0x00  # start cylinder
-    mbr[part_offset + 4] = 0xEE  # GPT protective
-    mbr[part_offset + 5] = 0xFF  # end head
-    mbr[part_offset + 6] = 0xFF  # end sector
-    mbr[part_offset + 7] = 0xFF  # end cylinder
+    mbr[part_offset + 0] = 0x00
+    mbr[part_offset + 1] = 0x00
+    mbr[part_offset + 2] = 0x02
+    mbr[part_offset + 3] = 0x00
+    mbr[part_offset + 4] = 0xEE
+    mbr[part_offset + 5] = 0xFF
+    mbr[part_offset + 6] = 0xFF
+    mbr[part_offset + 7] = 0xFF
     struct.pack_into("<II", mbr, part_offset + 8, 1, min(total_sectors - 1, 0xFFFFFFFF))
     mbr[510] = 0x55
     mbr[511] = 0xAA
@@ -93,10 +92,10 @@ def make_gpt_header(
 ) -> bytes:
     hdr = bytearray(SECTOR)
     hdr[0:8] = b"EFI PART"
-    struct.pack_into("<I", hdr, 8, 0x00010000)  # Revision 1.0
-    struct.pack_into("<I", hdr, 12, 92)  # Header size
-    struct.pack_into("<I", hdr, 16, 0)  # Header CRC placeholder
-    struct.pack_into("<I", hdr, 20, 0)  # Reserved
+    struct.pack_into("<I", hdr, 8, 0x00010000)
+    struct.pack_into("<I", hdr, 12, 92)
+    struct.pack_into("<I", hdr, 16, 0)
+    struct.pack_into("<I", hdr, 20, 0)
     struct.pack_into("<QQ", hdr, 24, current_lba, other_lba)
     struct.pack_into("<QQ", hdr, 40, first_usable, last_usable)
     hdr[56:72] = DISK_GUID.bytes_le
@@ -135,7 +134,7 @@ def main() -> int:
         ("boot", boot_start, boot_end, True),
         ("rootfs", slot_a_start, slot_a_end, True),
         ("userdata", userdata_start, userdata_end, True),
-        ("BASEOS", baseos_start, baseos_end, False),
+        ("BASEOS-AIS", baseos_start, baseos_end, False),
     ]
 
     entries = [make_entry(n, s, e, h) for (n, s, e, h) in partitions]

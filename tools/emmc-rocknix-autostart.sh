@@ -1,29 +1,19 @@
 #!/bin/sh
-# Universal ROCKNIX-lineage eMMC autostart hook for sharing a BaseOS TF card.
+# Universal ROCKNIX-lineage eMMC autostart hook for sharing a Pocket AIS BaseOS TF card.
 #
 # Compatible with: AISOS, AisRock, AURKNIX, ROCKNIX, JELOS (and AISOS+AisRock dual image).
-# Install inside stock eMMC OS at: /storage/.config/autostart.sh
-# (or source this snippet from an existing /storage/.config/autostart.sh).
-#
-# What it does:
-#   1. Locates the BaseOS TF-card data partition (LABEL=BASEOS, typically /dev/mmcblk1p4).
-#   2. If stock OS auto-mounted mmcblk1p1 (BASEOS_BOOT) onto /storage/roms, unmounts it.
-#   3. Mounts LABEL=BASEOS (if not already auto-mounted by udevil/systemd) and bind-mounts
-#      <BASEOS>/Roms -> /storage/roms (plus <BASEOS>/BIOS -> /storage/roms/bios if present).
-#   4. Never modifies any read-only SYSTEM partition; exits cleanly if no BaseOS TF card is inserted.
+# Strict label match: ONLY activates when a TF card with LABEL=BASEOS-AIS is inserted.
+# Swapping to any other TF card (or removing the TF card) exits cleanly with zero effect.
 
+BASEOS_LABEL="BASEOS-AIS"
 BASEOS_DEV=""
-if [ -b /dev/disk/by-label/BASEOS ]; then
-  BASEOS_DEV="$(readlink -f /dev/disk/by-label/BASEOS 2>/dev/null || echo /dev/disk/by-label/BASEOS)"
+if [ -b "/dev/disk/by-label/$BASEOS_LABEL" ]; then
+  BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$BASEOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$BASEOS_LABEL")"
 elif command -v blkid >/dev/null 2>&1; then
-  BASEOS_DEV="$(blkid -L BASEOS 2>/dev/null || true)"
+  BASEOS_DEV="$(blkid -L "$BASEOS_LABEL" 2>/dev/null || true)"
 fi
 
-# Fallback to /dev/mmcblk1p4 only if it is a FAT/exFAT partition (not ext4/boot).
-if [ -z "$BASEOS_DEV" ] && [ -b /dev/mmcblk1p4 ]; then
-  BASEOS_DEV="/dev/mmcblk1p4"
-fi
-
+# Strictly require LABEL=BASEOS-AIS (never fall back to generic mmcblk1p4).
 [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] || exit 0
 
 # If ROCKNIX/AISOS mounted p1 (BASEOS_BOOT) onto /storage/roms, detach it first.
@@ -31,10 +21,10 @@ if grep -qE '^/dev/mmcblk1p1[[:space:]]+/storage/roms[[:space:]]' /proc/mounts 2
   umount -l /storage/roms 2>/dev/null || true
 fi
 
-# Reuse existing mount point (e.g. /var/media/BASEOS or /media/BASEOS) or mount it ourselves.
+# Reuse existing mount point (e.g. /var/media/BASEOS-AIS) or mount it ourselves.
 BASEOS_MNT="$(awk -v dev="$BASEOS_DEV" '$1 == dev { print $2; exit }' /proc/mounts 2>/dev/null || true)"
 if [ -z "$BASEOS_MNT" ]; then
-  BASEOS_MNT="/var/media/BASEOS"
+  BASEOS_MNT="/var/media/$BASEOS_LABEL"
   mkdir -p "$BASEOS_MNT"
   mount -o rw,utf8 "$BASEOS_DEV" "$BASEOS_MNT" 2>/dev/null \
     || mount "$BASEOS_DEV" "$BASEOS_MNT" 2>/dev/null \

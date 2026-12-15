@@ -35,7 +35,7 @@ done
 #   p2  rootfs         256 MiB ext4 ro (slot A)
 #   --  (slot B)       256 MiB unallocated (A/B update target)
 #   p3  userdata       256 MiB ext4 (/data)
-#   p4  BASEOS          64 MiB FAT32 initial (expanded on first boot by gptgrow)
+#   p4  BASEOS-AIS      64 MiB FAT32 initial (expanded on first boot by gptgrow)
 BOOT_START=32768
 BOOT_SECTORS=$((128 * 2048))
 SLOT_SECTORS=$((256 * 2048))
@@ -94,10 +94,10 @@ mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
   "$USERDATA_IMG" "${USERDATA_SECTORS}s"
 dd if="$USERDATA_IMG" of="$OUT" bs=512 seek="$USERDATA_START" conv=notrunc status=none
 
-# 6. Populate p4: FAT32 BASEOS (desktop-visible storage, expanded on first boot).
+# 6. Populate p4: FAT32 BASEOS-AIS (desktop-visible storage, expanded on first boot).
 BASEOS_IMG="$TMP/baseos.vfat"
 truncate -s $((BASEOS_SECTORS * 512)) "$BASEOS_IMG"
-mkfs.vfat -F 32 -n BASEOS "$BASEOS_IMG" >/dev/null
+mkfs.vfat -F 32 -n BASEOS-AIS "$BASEOS_IMG" >/dev/null
 for d in Roms Roms/PORTS BIOS Saves Frontends Themes; do
   mmd -i "$BASEOS_IMG" "::/$d"
 done

@@ -273,9 +273,9 @@ static uint32_t colour(uint8_t r, uint8_t g, uint8_t b)
 
 static int panel_rot_ccw = 0;
 static char header_brand[72] = "BASEOS / H700";
-static char diag_subtitle[72] = "BaseOS / H700";
-static char diag_device_en[96] = "Anbernic H700 / Allwinner H700";
-static char diag_device_zh[96] = "Anbernic H700 / 全志 H700";
+static char diag_subtitle[72] = "BaseOS / Pocket AIS";
+static char diag_device_en[96] = "AISLPC Pocket AIS / Rockchip RK3562";
+static char diag_device_zh[96] = "AISLPC Pocket AIS / 瑞芯微 RK3562";
 
 static void load_device_identity(void)
 {
@@ -1075,6 +1075,86 @@ static void render_confirm(void)
     (void)h;
 }
 
+
+#define EMMC_ROMS_HOOK "/usr/sbin/baseos-emmc-roms-hook"
+#define EMMC_PROMPT_PENDING "/run/baseos-emmc-roms-prompt-pending"
+
+/* -1 = unsupported/unavailable, 0 = not installed, 1 = installed */
+static int emmc_hook_state = -1;
+
+static void refresh_emmc_hook_state(void)
+{
+    emmc_hook_state = -1;
+    if (access(EMMC_ROMS_HOOK, X_OK) != 0) return;
+    FILE *fp = popen(EMMC_ROMS_HOOK " status 2>/dev/null", "r");
+    if (!fp) return;
+    char buf[64] = "";
+    if (fgets(buf, sizeof(buf), fp)) {
+        buf[strcspn(buf, "\r\n")] = 0;
+        if (strcmp(buf, "installed") == 0) emmc_hook_state = 1;
+        else if (strcmp(buf, "not-installed") == 0) emmc_hook_state = 0;
+    }
+    pclose(fp);
+}
+
+static int run_emmc_roms_hook(const char *arg1, const char *arg2, const char *arg3)
+{
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        if (arg3) execl(EMMC_ROMS_HOOK, "baseos-emmc-roms-hook", arg1, arg2, arg3, (char *)NULL);
+        else if (arg2) execl(EMMC_ROMS_HOOK, "baseos-emmc-roms-hook", arg1, arg2, (char *)NULL);
+        else execl(EMMC_ROMS_HOOK, "baseos-emmc-roms-hook", arg1, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void render_emmc_hook_prompt(void)
+{
+    int w = fb_lw();
+    draw_header(ui_chinese ? "首次初始化：eMMC 游戏库共用" : "First-Boot Setup: eMMC TF-Card Hook",
+                diag_subtitle);
+    draw_line(28, 108, ui_chinese ?
+              "检测到内置 eMMC 为 ROCKNIX 系原系统（AISOS / AisRock / AURKNIX）。" :
+              "Detected a ROCKNIX-lineage stock OS on internal eMMC (AISOS/AisRock/AURKNIX).",
+              16, colour(236,242,247), w - 56);
+    draw_line(28, 138, ui_chinese ?
+              "是否安装「TF 卡游戏库共用脚本」到原系统的 /storage/.config/autostart.sh？" :
+              "Install the TF-card ROMs sharing hook into /storage/.config/autostart.sh?",
+              16, colour(123,220,194), w - 56);
+
+    fill_rect(24, 166, w - 48, 108, colour(17,27,39));
+    fill_rect(24, 166, 6, 108, colour(54,220,185));
+    draw_text(42, 192, ui_chinese ? "安装（按 A）" : "INSTALL (Press A)", 17, colour(255,255,255));
+    draw_line(42, 218, ui_chinese ?
+              "仅向原系统可写区 autostart.sh 追加只认 LABEL=BASEOS-AIS 的挂载脚本（不改引导和只读系统）。" :
+              "Appends a LABEL=BASEOS-AIS mount hook to writable autostart.sh (never touches boot/SYSTEM).",
+              14, colour(205,220,230), w - 84);
+    draw_line(42, 244, ui_chinese ?
+              "按住返回键进原系统可直接玩本卡游戏与 BIOS；换其他 TF 卡或拔卡零影响，诊断页随时可卸载。" :
+              "Hold Back to boot stock eMMC with this card's ROMs; zero effect on other cards; removable anytime.",
+              14, colour(205,220,230), w - 84);
+
+    fill_rect(24, 288, w - 48, 96, colour(17,27,39));
+    fill_rect(24, 288, 6, 96, colour(140,160,180));
+    draw_text(42, 314, ui_chinese ? "不安装（按 B）" : "SKIP (Press B)", 17, colour(255,255,255));
+    draw_line(42, 340, ui_chinese ?
+              "保持对内置 eMMC 零写入；按住返回键仍可正常进原系统，但不会自动挂载 BASEOS-AIS 游戏。" :
+              "Keeps zero writes to internal eMMC; stock eMMC still boots via Back key without auto-mounting ROMs.",
+              14, colour(185,202,216), w - 84);
+    draw_line(42, 364, ui_chinese ?
+              "之后随时可在「BaseOS 诊断」页面一键安装或卸载。" :
+              "You can install or uninstall anytime later from BaseOS Diagnostics.",
+              14, colour(185,202,216), w - 84);
+
+    draw_footer(ui_chinese ?
+        "A 安装共用脚本   B 暂不安装（零写入 eMMC）   L1 切换 English" :
+        "A Install Hook   B Skip (Zero eMMC Write)   L1 Switch to 中文");
+}
+
 static void render_diagnostics(void)
 {
     struct utsname u;
@@ -1124,23 +1204,38 @@ static void render_diagnostics(void)
               "USB storage: connect the cable, unplug when transfers finish",
               14, colour(157,177,194), w - 56);
 
-    const char *actions[2] = {
+    const char *hook_label = emmc_hook_state == 1 ?
+        (ui_chinese ? "卸载 eMMC 共用脚本" : "UNINSTALL EMMC HOOK") :
+        emmc_hook_state == 0 ?
+        (ui_chinese ? "安装 eMMC 共用脚本" : "INSTALL EMMC HOOK") :
+        (ui_chinese ? "eMMC 共用脚本(不可用)" : "EMMC HOOK (N/A)");
+    const char *hook_detail = emmc_hook_state == 1 ?
+        (ui_chinese ? "已安装：原系统可识别 BASEOS-AIS 游戏，按 A 卸载" :
+                      "Installed: stock eMMC reads BASEOS-AIS ROMs (A to remove)") :
+        emmc_hook_state == 0 ?
+        (ui_chinese ? "未安装：按 A 安装至原系统 autostart.sh（仅认 BASEOS-AIS）" :
+                      "Not installed: A to install for stock eMMC (BASEOS-AIS only)") :
+        (ui_chinese ? "未检测到 ROCKNIX 系 eMMC 原系统（仅支持 AISOS/AisRock/AURKNIX）" :
+                      "No ROCKNIX-lineage stock eMMC OS detected");
+    const char *actions[3] = {
         ui_chinese ? "按键测试" : "BUTTON TEST",
-        ui_chinese ? "USB 存储模式" : "USB STORAGE MODE"
+        ui_chinese ? "USB 存储模式" : "USB STORAGE MODE",
+        hook_label
     };
-    const char *details[2] = {
+    const char *details[3] = {
         ui_chinese ? "测试实体按键、扳机和左右摇杆" : "Test buttons, triggers and both analog sticks",
         ui_chinese ? "重启后电脑上会出现这个卡" :
-                     "The card appears on the computer after a restart"
+                     "The card appears on the computer after a restart",
+        hook_detail
     };
-    for (int i = 0; i < 2; ++i) {
-        int y = 334 + i * 42;
+    for (int i = 0; i < 3; ++i) {
+        int y = 330 + i * 40;
         int active = diagnostics_selection == i;
-        fill_rect(22, y, w - 44, 38,
+        fill_rect(22, y, w - 44, 36,
                   active ? colour(24,77,77) : colour(17,27,39));
-        if (active) fill_rect(22, y, 6, 38, colour(54,220,185));
-        draw_text(42, y + 17, actions[i], 17, colour(255,255,255));
-        draw_line(250, y + 24, details[i], 12, colour(195,215,225), w - 280);
+        if (active) fill_rect(22, y, 6, 36, colour(54,220,185));
+        draw_text(42, y + 17, actions[i], 16, colour(255,255,255));
+        draw_line(270, y + 23, details[i], 12, colour(195,215,225), w - 300);
     }
     draw_footer(ui_chinese ?
         "上下选择  A 确认  B 返回前端选择  L1 切换 English  START 刷新" :
@@ -1571,6 +1666,7 @@ static void render(void)
     if (page_diagnostics == 1) render_diagnostics();
     else if (page_diagnostics == 2) render_button_test();
     else if (page_diagnostics == 3) render_text_entry();
+    else if (page_diagnostics == 4) render_emmc_hook_prompt();
     else if (confirm_mode) render_confirm();
     else render_selector();
     /* Compose off-screen, then update the visible framebuffer in one copy. */
@@ -1703,6 +1799,7 @@ static void handle_selector_key(int key)
         } else if (selected == entry_count + 1) {
             page_diagnostics = 1;
             diagnostics_selection = 0;
+            refresh_emmc_hook_state();
             set_status("Diagnostics");
         } else {
             toggle_ui_language();
@@ -1763,8 +1860,10 @@ static void handle_text_entry_key(int key);
 static void handle_diagnostics_key(int key)
 {
     if (page_diagnostics == 1) {
-        if (key == KEY_UP || key == BTN_DPAD_UP || key == KEY_DOWN || key == BTN_DPAD_DOWN) {
-            diagnostics_selection = 1 - diagnostics_selection;
+        if (key == KEY_UP || key == BTN_DPAD_UP) {
+            diagnostics_selection = (diagnostics_selection + 2) % 3;
+        } else if (key == KEY_DOWN || key == BTN_DPAD_DOWN) {
+            diagnostics_selection = (diagnostics_selection + 1) % 3;
         } else if (key == BTN_WEST) {
             toggle_ui_language();
         } else if (key == BTN_SOUTH) {
@@ -1773,14 +1872,31 @@ static void handle_diagnostics_key(int key)
                 last_tested_key = -1;
                 last_select_ms = 0;
                 set_status("Press buttons and move sticks; hold SELECT then START to exit");
-            } else {
+            } else if (diagnostics_selection == 1) {
                 request_usb_storage_mode();
+            } else if (diagnostics_selection == 2) {
+                if (emmc_hook_state == 0) {
+                    int rc = run_emmc_roms_hook("install", NULL, NULL);
+                    refresh_emmc_hook_state();
+                    set_status(rc == 0 ?
+                        (ui_chinese ? "已安装 eMMC 共用脚本（LABEL=BASEOS-AIS）" : "Installed eMMC TF-card ROMs hook") :
+                        (ui_chinese ? "安装 eMMC 共用脚本失败" : "Failed to install eMMC hook"));
+                } else if (emmc_hook_state == 1) {
+                    int rc = run_emmc_roms_hook("uninstall", NULL, NULL);
+                    refresh_emmc_hook_state();
+                    set_status(rc == 0 ?
+                        (ui_chinese ? "已卸载 eMMC 共用脚本" : "Uninstalled eMMC TF-card ROMs hook") :
+                        (ui_chinese ? "卸载 eMMC 共用脚本失败" : "Failed to uninstall eMMC hook"));
+                } else {
+                    set_status(ui_chinese ? "未检测到 ROCKNIX 系 eMMC 原系统" : "No supported ROCKNIX eMMC OS detected");
+                }
             }
         } else if (key == BTN_EAST) {
             page_diagnostics = 0;
             set_status("Frontend selector");
         } else if (baseos_is_start_key(key)) {
             reload_catalog();
+            refresh_emmc_hook_state();
             set_status("Diagnostics refreshed");
         }
     } else if (page_diagnostics == 2) {
@@ -1808,6 +1924,22 @@ static void handle_diagnostics_key(int key)
         }
     } else if (page_diagnostics == 3) {
         handle_text_entry_key(key);
+    } else if (page_diagnostics == 4) {
+        if (key == BTN_WEST) {
+            toggle_ui_language();
+        } else if (key == BTN_SOUTH) {
+            int rc = run_emmc_roms_hook("prompt-first-boot", "--choice", "yes");
+            refresh_emmc_hook_state();
+            page_diagnostics = 0;
+            set_status(rc == 0 ?
+                (ui_chinese ? "已安装 eMMC 共用脚本，按住返回键进原系统可识别游戏" : "Installed eMMC TF-card ROMs hook") :
+                (ui_chinese ? "安装失败，可稍后在诊断页面重试" : "Install failed; retry in Diagnostics"));
+        } else if (key == BTN_EAST) {
+            run_emmc_roms_hook("prompt-first-boot", "--choice", "no");
+            refresh_emmc_hook_state();
+            page_diagnostics = 0;
+            set_status(ui_chinese ? "已跳过（未写入 eMMC），随时可在诊断页面开启" : "Skipped (zero eMMC write); toggle anytime in Diagnostics");
+        }
     }
 }
 
@@ -1835,6 +1967,10 @@ static int run_ui(void)
     open_inputs();
     load_catalog();
     load_catalog();
+    refresh_emmc_hook_state();
+    if (access(EMMC_PROMPT_PENDING, F_OK) == 0 && emmc_hook_state == 0) {
+        page_diagnostics = 4;
+    }
     render();
     while (running) {
         int key = next_key(500);
