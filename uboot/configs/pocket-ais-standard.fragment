@@ -1,8 +1,10 @@
 # Stage 1: Standard Edition (TF-card only) U-Boot Kconfig fragment
 # Applied on top of rk3562_pocket_ais_defconfig.
-# Cuts serial debug overhead while keeping charging display and A/B support.
-# CONFIG_DEBUG_UART is not set
+# Note: Rockchip's rk-u-boot references CONFIG_DEBUG_UART_BASE unconditionally
+# in arch/arm/mach-rockchip/param.c, so we silence boot chatter via
+# CONFIG_SILENT_CONSOLE + CONFIG_SYS_CONSOLE_INFO_QUIET + CONFIG_BOOTDELAY=0.
 CONFIG_BOOTDELAY=0
+CONFIG_SILENT_CONSOLE=y
 CONFIG_SYS_CONSOLE_INFO_QUIET=y
 CONFIG_DM_CHARGE_DISPLAY=y
 CONFIG_CHARGE_ANIMATION=y
