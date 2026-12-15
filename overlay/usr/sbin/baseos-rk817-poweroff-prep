@@ -1,0 +1,14 @@
+#!/bin/sh
+# baseos-rk817-poweroff-prep -- Clear RK817 POWER_EN_SAVE0/1 (0x99/0xa4)
+# and optionally assert DEV_OFF (SYS_CFG3 0xf4 bit0) to cut power cleanly.
+command -v i2cset >/dev/null 2>&1 || exit 0
+
+# Clear saved power-enable bits so rk817 reboot notifier does not auto-boot.
+i2cset -f -y 0 0x20 0x99 0x00 2>/dev/null || :
+i2cset -f -y 0 0x20 0xa4 0x00 2>/dev/null || :
+
+if [ "$1" = "--poweroff" ]; then
+	sync
+	i2cset -f -y 0 0x20 0xf4 0x01 2>/dev/null || :
+	sync
+fi

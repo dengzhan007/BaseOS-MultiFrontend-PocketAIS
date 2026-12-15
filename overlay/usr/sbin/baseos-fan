@@ -1,0 +1,81 @@
+#!/bin/sh
+# baseos-fan -- Pocket AIS pwm-fan control (BusyBox sh compatible)
+# Usage:
+#   baseos-fan smart          Enable kernel thermal smart curve (45/55/65C)
+#   baseos-fan set <1-255>    Manual PWM speed
+#   baseos-fan off            Turn fan off
+#   baseos-fan toggle         Cycle: smart -> off -> high (255) -> smart
+#   baseos-fan apply          Restore persisted config from /data/fan.conf
+#   baseos-fan status         Print current mode and PWM
+
+FAN_DEV=/sys/devices/platform/pwm-fan
+CFG=/data/fan.conf
+
+[ -e "$FAN_DEV" ] || { [ "$1" = "status" ] && echo "MODE=none"; exit 0; }
+
+find_pwm() {
+	for p in "$FAN_DEV"/hwmon/hwmon*/pwm1; do
+		[ -e "$p" ] && { echo "$p"; return 0; }
+	done
+	return 1
+}
+
+PWM_NODE="$(find_pwm)" || exit 1
+SMART_NODE="$(dirname "$PWM_NODE")/smart"
+
+MODE=smart
+PWM=0
+[ -r "$CFG" ] && . "$CFG"
+
+save_cfg() {
+	[ -w /data ] || return 0
+	printf 'MODE=%s
+PWM=%s
+' "$MODE" "$PWM" > "$CFG" 2>/dev/null || :
+}
+
+set_smart() { [ -w "$SMART_NODE" ] && printf '%s' "$1" > "$SMART_NODE" 2>/dev/null || :; }
+set_pwm()   { [ -w "$PWM_NODE" ]   && printf '%s' "$1" > "$PWM_NODE"   2>/dev/null || :; }
+
+case "$1" in
+	smart)
+		MODE=smart; PWM=0; save_cfg
+		set_smart 1
+		;;
+	set)
+		N="${2:-}"
+		case "$N" in ''|*[!0-9]*) echo "usage: baseos-fan set <1-255>" >&2; exit 2 ;; esac
+		[ "$N" -ge 1 ] && [ "$N" -le 255 ] || { echo "speed must be 1-255" >&2; exit 2; }
+		MODE=manual; PWM="$N"; save_cfg
+		set_smart 0
+		set_pwm "$N"
+		;;
+	off)
+		MODE=off; PWM=0; save_cfg
+		set_smart 0
+		set_pwm 0
+		;;
+	toggle)
+		case "$MODE" in
+			smart)  exec "$0" off ;;
+			off)    exec "$0" set 255 ;;
+			*)      exec "$0" smart ;;
+		esac
+		;;
+	apply)
+		case "$MODE" in
+			off)    set_smart 0; set_pwm 0 ;;
+			manual) set_smart 0; set_pwm "${PWM:-150}" ;;
+			*)      set_smart 1 ;;
+		esac
+		;;
+	status)
+		cur_pwm="$(cat "$PWM_NODE" 2>/dev/null || echo 0)"
+		cur_smart="$(cat "$SMART_NODE" 2>/dev/null || echo 0)"
+		echo "MODE=$MODE PWM=$cur_pwm SMART=$cur_smart"
+		;;
+	*)
+		echo "usage: baseos-fan {smart|set <1-255>|off|toggle|apply|status}" >&2
+		exit 2
+		;;
+esac

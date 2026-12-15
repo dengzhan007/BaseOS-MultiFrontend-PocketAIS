@@ -1,0 +1,55 @@
+#!/bin/sh
+# baseos-wifi-load -- SDIO Wi-Fi prober for Pocket AIS (RK915 / AIC8800D80).
+# Caches the detected driver per unit serial in /data/wifi-driver.cache.
+
+CACHE=/data/wifi-driver.cache
+loaded() { [ -d "/sys/module/$1" ]; }
+
+wlan_up() {
+	i=0
+	while [ "$i" -lt 10 ]; do
+		ls /sys/class/net/wlan* >/dev/null 2>&1 && return 0
+		sleep 0.5
+		i=$((i + 1))
+	done
+	return 1
+}
+
+try_rk915() {
+	loaded rk915 || modprobe rk915 2>/dev/null || return 1
+	wlan_up
+}
+
+try_aic8800() {
+	loaded aic8800_bsp || modprobe aic8800_bsp 2>/dev/null || return 1
+	sleep 0.5
+	loaded aic8800_fdrv || modprobe aic8800_fdrv 2>/dev/null || return 1
+	wlan_up
+}
+
+# Wait briefly for SDIO host controller.
+i=0
+while [ "$i" -lt 15 ] && ! ls /sys/class/mmc_host/mmc* >/dev/null 2>&1; do
+	sleep 0.3
+	i=$((i + 1))
+done
+
+if [ -r "$CACHE" ]; then
+	cached="$(cat "$CACHE" 2>/dev/null)"
+	case "$cached" in
+		rk915)   try_rk915 && exit 0 ;;
+		aic8800) try_aic8800 && exit 0 ;;
+	esac
+fi
+
+if try_rk915; then
+	[ -w /data ] && echo rk915 > "$CACHE" 2>/dev/null || :
+	exit 0
+fi
+
+if try_aic8800; then
+	[ -w /data ] && echo aic8800 > "$CACHE" 2>/dev/null || :
+	exit 0
+fi
+
+exit 1

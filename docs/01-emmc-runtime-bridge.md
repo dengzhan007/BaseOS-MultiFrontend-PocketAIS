@@ -1,0 +1,27 @@
+# 01. eMMC 官方系统只读复用桥接设计（eMMC Runtime Bridge）
+
+## 目标
+
+在不破坏 BaseOS 极简体积和极速冷启的前提下，按需以**只读（`ro`）**方式复用内置 eMMC 中的官方 Rocknix 系用户态环境，完整支持：
+- **PortMaster（PORTS）** 生态；
+- 官方内置 **RetroArch 核心** 与重型独立模拟器；
+- 使用 `gamely-code/retrohandle_toolchain` 编译的原生 ARM64/ARM32 软件。
+
+## 支持白名单与降级策略
+
+- **白名单（同属 Rocknix 血统）**：`AISOS`、`AisRock`、`AURKNIX`、以及 `AISOS + AisRock` 二合一系统。
+- **自动降级**：若探测到 eMMC 为 `Batocera`、`Android (GammaOS)` 或空盘，桥接层安全跳过挂载并记录状态为 `unsupported_os`，BaseOS 正常启动 TF 卡自身前端与核心。
+
+## 挂载与隔离映射
+
+1. **开机零开销**：首帧亮屏前绝不挂载 eMMC；首帧 2 秒后后台探测状态，或首次启动 PORTS/借用核心时懒加载。
+2. **只读挂载**：`/dev/mmcblk0p1`（`ro`）→ 定位 `SYSTEM`（squashfs）→ `mount -t squashfs -o loop,ro` 到 `/run/emmc-sys`。
+3. **可写目录重定向到 TF 卡**：
+   - `/run/emmc-sys/storage/roms/ports` ← bind `/mnt/sdcard/Games/Ports`
+   - `/run/emmc-sys/storage/.config` ← bind 当前前端 Profile 隔离目录
+4. **图形与音频环境变量**：默认注入 `SDL_VIDEODRIVER=kmsdrm` 与 `SDL_AUDIODRIVER=alsa`，避免因原厂系统缺少 Wayland compositor 或 PulseAudio/PipeWire 守护进程而黑屏/无声。
+
+## 上线前必须实机核验项
+
+- 确认 TF 卡 BaseOS 内核（dArkOS 5.10.226 或 AisOS 同源内核）与 eMMC `SYSTEM` 内的 Mesa/Panfrost 驱动 ABI 一致。
+- 确认 PortMaster 脚本内 `gptokeyb`（`/dev/uinput`）与 `bash` 在 chroot 中权限正常。

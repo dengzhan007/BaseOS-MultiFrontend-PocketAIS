@@ -1,0 +1,61 @@
+#!/bin/sh
+# RK3562 (Pocket AIS) BaseOS early init.
+# Keep critical path before first frame minimal; defer Wi-Fi, SSH, ADB, and
+# eMMC runtime bridge probing until after the frontend/control-center draws.
+
+/bin/mount -t proc -o nodev,noexec,nosuid proc /proc
+/bin/mount -t sysfs -o nodev,noexec,nosuid sys /sys
+grep -q ' /dev devtmpfs ' /proc/mounts || /bin/mount -t devtmpfs dev /dev
+echo 'baseos: rk3562 rcS start' > /dev/kmsg 2>/dev/null || :
+
+# Ensure /dev/input mtime is non-zero for SDL2 without udev.
+/bin/touch -c -d @1 /dev/input 2>/dev/null || :
+
+# Mount /usr/lib squashfs (LZ4) if present.
+usr_lib_image=/usr/share/baseos/usr-lib.sqfs
+if [ -f "$usr_lib_image" ]; then
+	/bin/mount -t squashfs -o loop,ro,nodev,nosuid "$usr_lib_image" /usr/lib 2>/dev/null 		|| echo 'baseos: failed to mount usr-lib.sqfs' > /dev/kmsg
+fi
+
+/bin/mkdir -p /dev/pts /dev/shm
+/bin/mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+/bin/mount -t debugfs -o nodev,noexec,nosuid debugfs /sys/kernel/debug 2>/dev/null || :
+/bin/mount -t tmpfs -o mode=1777,size=512m tmpfs /dev/shm
+/bin/mount -t tmpfs -o mode=1777,size=512m tmpfs /tmp
+/bin/mount -t tmpfs -o mode=755,size=32m tmpfs /run
+/bin/mount -t tmpfs -o mode=755,size=64m tmpfs /var
+
+/bin/mkdir -p /var/lib /var/log /var/tmp /var/lib/alsa /var/empty
+/bin/ln -s /run /var/run
+
+# Persistent /data partition on TF card (/dev/mmcblk1p4), mounted ro before first frame.
+[ -d /data ] || /bin/mkdir -p /data
+if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p4 /data 2>/dev/null; then
+	/bin/mount -t tmpfs tmpfs /data
+fi
+
+# RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
+/usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
+/usr/sbin/baseos-rk817-audio 2>/dev/null || :
+
+# Apply saved fan policy (non-blocking).
+/usr/sbin/baseos-fan apply 2>/dev/null || :
+
+# Setup LZ4 ZRAM in background (512 MiB default for 2GB RAM).
+(
+	if [ -e /sys/block/zram0/comp_algorithm ]; then
+		echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || :
+		echo 536870912 > /sys/block/zram0/disksize 2>/dev/null || :
+		mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || :
+	fi
+) &
+
+# Deferred background services (2s grace after boot so first frame stays fast).
+(
+	/bin/sleep 2
+	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 &
+	/usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1 &
+) &
+
+echo 'baseos: rk3562 rcS done' > /dev/kmsg 2>/dev/null || :

@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "platform": "rk3562",
+  "targets": [
+    {
+      "id": "pocket-ais",
+      "model": "AISLPC Pocket AIS",
+      "baseos_device": "pocket-ais",
+      "model_string": "PocketAIS",
+      "soc": "rk3562",
+      "gpu": "mali-g52-2ee",
+      "ram_mb": 2048,
+      "bootlogo_width": 1024,
+      "bootlogo_height": 768,
+      "panel_rotation_ccw": 0,
+      "dtb": "rk3562-ais.dtb",
+      "tf_device": "/dev/mmcblk1",
+      "emmc_device": "/dev/mmcblk0",
+      "hdmi": false,
+      "fan": true,
+      "hall_triggers": true,
+      "wifi": true,
+      "wifi_drivers": [
+        "rk915",
+        "aic8800"
+      ],
+      "back_key_gpio": "GPIO2_A0",
+      "back_key_code": "0x2c0"
+    }
+  ]
+}

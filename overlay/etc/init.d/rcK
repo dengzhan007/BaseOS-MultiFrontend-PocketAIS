@@ -1,0 +1,16 @@
+#!/bin/sh
+# RK3562 (Pocket AIS) BaseOS shutdown / reboot hook.
+# Distinguishes poweroff vs reboot via /run/poweroff-requested (set by baseos-poweroff).
+
+/usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
+/usr/sbin/baseos-fan off 2>/dev/null || :
+
+sync
+/bin/umount -r /mnt/sdcard 2>/dev/null || :
+/bin/umount -r /data 2>/dev/null || :
+sync
+
+if [ -f /run/poweroff-requested ]; then
+	# RK817 requires clearing POWER_EN_SAVE0/1 and asserting DEV_OFF (0xf4 = 0x01).
+	/usr/sbin/baseos-rk817-poweroff-prep --poweroff
+fi

@@ -1,0 +1,6 @@
+# Informational only — rcS performs all mounts explicitly (fast path).
+# CRITICAL: Pocket AIS internal 4GB eMMC is /dev/mmcblk0 — NEVER format or write to it.
+# TF card is /dev/mmcblk1:
+#   /            ext4   ro,noatime   (/dev/mmcblk1p2 or p3, active A/B rootfs slot)
+#   /data        ext4   rw,noatime   (/dev/mmcblk1p4, persistent userdata; ro until first frame)
+#   /mnt/sdcard  exfat  rw           (/dev/mmcblk1p5 "BASEOS", auto-expanded on first boot)

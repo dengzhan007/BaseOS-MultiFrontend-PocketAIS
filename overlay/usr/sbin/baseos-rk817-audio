@@ -1,0 +1,25 @@
+#!/bin/sh
+# baseos-rk817-audio -- Switch RK817 Playback Path (HP / SPK) by extcon state.
+# Pocket AIS external amp is wired to RK817 HP path via hp-ctl-gpios.
+CARD=0
+HP=0
+
+for e in /sys/class/extcon/extcon*; do
+	[ -r "$e/name" ] || continue
+	[ "$(cat "$e/name" 2>/dev/null)" = "rk817-sound" ] || continue
+	for c in "$e"/cable.*; do
+		[ -r "$c/name" ] || continue
+		if [ "$(cat "$c/name" 2>/dev/null)" = "HEADPHONE" ]; then
+			HP="$(cat "$c/state" 2>/dev/null || echo 0)"
+		fi
+	done
+done
+
+command -v amixer >/dev/null 2>&1 || exit 0
+if [ "$HP" = "1" ]; then
+	amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
+	amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
+else
+	amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
+	amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
+fi

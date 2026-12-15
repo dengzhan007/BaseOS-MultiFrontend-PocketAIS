@@ -1,0 +1,19 @@
+# OS Specific
+.DS_Store
+
+# IDE Specific
+**/.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# Build & Release Artifacts
+work/
+keep/
+*.o
+*.img
+*.img.zip
+*.bosupd
+*.tar
+*.sqfs

@@ -1,0 +1,106 @@
+#!/bin/sh
+# baseos-emmc-bridge -- Read-only runtime bridge to stock AISOS / AisRock / AURKNIX on eMMC.
+# NEVER writes to /dev/mmcblk0. Mounts SYSTEM squashfs read-only on demand,
+# binds TF-card Games/Ports and active Profile Saves, and executes inside chroot.
+#
+# Usage:
+#   baseos-emmc-bridge probe
+#   baseos-emmc-bridge mount
+#   baseos-emmc-bridge exec <cmd> [args...]
+#   baseos-emmc-bridge unmount
+#   baseos-emmc-bridge status
+
+EMMC_DEV=/dev/mmcblk0
+EMMC_BOOT_MNT=/run/emmc-boot
+SYS_ROOT=/run/emmc-sys
+STATE_FILE=/run/emmc-bridge.state
+SD_ROOT=/mnt/sdcard
+
+is_mounted() { grep -q " $1 " /proc/mounts 2>/dev/null; }
+
+find_system_sqfs() {
+	for part in "${EMMC_DEV}p1" "${EMMC_DEV}p2"; do
+		[ -b "$part" ] || continue
+		mkdir -p "$EMMC_BOOT_MNT"
+		if mount -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null; then
+			for cand in "$EMMC_BOOT_MNT/SYSTEM" "$EMMC_BOOT_MNT/AISOS_SYSTEM" "$EMMC_BOOT_MNT/AISROCK_SYSTEM"; do
+				if [ -f "$cand" ]; then
+					echo "$cand"
+					return 0
+				fi
+			done
+			umount "$EMMC_BOOT_MNT" 2>/dev/null || :
+		fi
+	done
+	return 1
+}
+
+check_whitelist() {
+	osrel="$SYS_ROOT/etc/os-release"
+	[ -r "$osrel" ] || return 1
+	grep -qiE 'aisos|aisrock|aurknix|rocknix|jelos' "$osrel"
+}
+
+do_mount() {
+	if is_mounted "$SYS_ROOT"; then
+		return 0
+	fi
+	sqfs="$(find_system_sqfs)" || { echo "none" > "$STATE_FILE"; return 1; }
+	mkdir -p "$SYS_ROOT"
+	if ! mount -t squashfs -o loop,ro,nodev,nosuid "$sqfs" "$SYS_ROOT" 2>/dev/null; then
+		umount "$EMMC_BOOT_MNT" 2>/dev/null || :
+		echo "mount_failed" > "$STATE_FILE"
+		return 1
+	fi
+	if ! check_whitelist; then
+		umount "$SYS_ROOT" 2>/dev/null || :
+		umount "$EMMC_BOOT_MNT" 2>/dev/null || :
+		echo "unsupported_os" > "$STATE_FILE"
+		return 1
+	fi
+	echo "ready:$sqfs" > "$STATE_FILE"
+	return 0
+}
+
+bind_runtime_dirs() {
+	for d in dev proc sys run tmp; do
+		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
+		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
+	done
+	# Redirect writable PortMaster & RetroArch paths to TF card (never eMMC).
+	mkdir -p "$SD_ROOT/Games/Ports" "$SD_ROOT/Saves" /run/emmc-storage /run/emmc-storage/roms/ports /run/emmc-storage/.config
+	is_mounted "$SYS_ROOT/storage" || mount --bind /run/emmc-storage "$SYS_ROOT/storage" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/roms/ports" || mount --bind "$SD_ROOT/Games/Ports" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
+}
+
+do_unmount() {
+	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage" 	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" 	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
+		is_mounted "$m" && umount -l "$m" 2>/dev/null || :
+	done
+	rm -f "$STATE_FILE"
+}
+
+case "$1" in
+	probe)
+		do_mount
+		;;
+	mount)
+		do_mount && bind_runtime_dirs
+		;;
+	exec)
+		shift
+		[ "$#" -gt 0 ] || { echo "usage: baseos-emmc-bridge exec <cmd> [args...]" >&2; exit 2; }
+		do_mount && bind_runtime_dirs || exit 1
+		exec env 			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" 			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" 			HOME=/storage 			PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin 			chroot "$SYS_ROOT" "$@"
+		;;
+	unmount)
+		do_unmount
+		;;
+	status)
+		[ -r "$STATE_FILE" ] && cat "$STATE_FILE" || echo "unprobed"
+		;;
+	*)
+		echo "usage: baseos-emmc-bridge {probe|mount|exec <cmd>|unmount|status}" >&2
+		exit 2
+		;;
+esac

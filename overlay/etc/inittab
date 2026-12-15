@@ -1,0 +1,9 @@
+# BusyBox init for BaseOS on Pocket AIS (RK3562).
+# Kernel runs /init -> /sbin/init (busybox) which reads this file.
+::sysinit:/etc/init.d/rcS
+::respawn:/sbin/frontend-session
+# Debug UART on RK3562 (disabled in release kernel cmdline; harmless without cable).
+ttyFIQ0::respawn:/sbin/getty -L ttyFIQ0 1500000 vt100
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/rcK
+::restart:/sbin/init
