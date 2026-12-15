@@ -1,0 +1,115 @@
+#!/bin/sh
+# Compose a flashable RK3562 Pocket AIS TF-card image (work/<target>/baseos-<target>.img).
+#
+# Runs completely rootless using mke2fs -d, mkfs.vfat, mtools, dd, and tools/mkgpt.py.
+# Usage: ./build-image.sh [target]
+set -eu
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TARGET="${1:-pocket-ais}"
+eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
+
+for cmd in python3 dd truncate mkfs.vfat mcopy mmd mke2fs tar; do
+  command -v "$cmd" >/dev/null 2>&1 || {
+    echo "build-image: required tool missing: $cmd" >&2
+    exit 1
+  }
+done
+
+WORK="$HERE/work/$TARGET"
+FW_DIR="$WORK/firmware"
+UBOOT_BIN="$FW_DIR/rk3562-uboot-16m.bin"
+KERNEL_IMG="$FW_DIR/Image"
+DTB_IMG="$FW_DIR/$PROFILE_DTB"
+ROOTFS_TAR="$WORK/rootfs.tar"
+EXTLINUX="$HERE/boot/extlinux/extlinux.conf"
+OUT="$WORK/baseos-$TARGET.img"
+
+for req in "$UBOOT_BIN" "$KERNEL_IMG" "$DTB_IMG" "$ROOTFS_TAR" "$EXTLINUX"; do
+  [ -f "$req" ] || { echo "build-image: missing $req" >&2; exit 1; }
+done
+
+# 4-partition RK3562 A/B GPT geometry (512-byte sectors):
+#   LBA 64..32767      U-Boot (16 MiB gap)
+#   p1  boot           128 MiB FAT32 ("BASEOS_BOOT")
+#   p2  rootfs         256 MiB ext4 ro (slot A)
+#   --  (slot B)       256 MiB unallocated (A/B update target)
+#   p3  userdata       256 MiB ext4 (/data)
+#   p4  BASEOS          64 MiB FAT32 initial (expanded on first boot by gptgrow)
+BOOT_START=32768
+BOOT_SECTORS=$((128 * 2048))
+SLOT_SECTORS=$((256 * 2048))
+USERDATA_SECTORS=$((256 * 2048))
+BASEOS_INIT_SECTORS=$((64 * 2048))
+
+SLOT_A_START=$((BOOT_START + BOOT_SECTORS))
+USERDATA_START=$((SLOT_A_START + 2 * SLOT_SECTORS))
+BASEOS_START=$((USERDATA_START + USERDATA_SECTORS))
+TOTAL_SECTORS=$((BASEOS_START + BASEOS_INIT_SECTORS + 2048))
+BASEOS_SECTORS=$((TOTAL_SECTORS - 4 - BASEOS_START + 1))
+
+TMP="$WORK/.img-tmp"
+rm -rf "$TMP"
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+echo "Creating sparse image ($TOTAL_SECTORS sectors = $((TOTAL_SECTORS / 2048)) MiB)..."
+rm -f "$OUT"
+truncate -s $((TOTAL_SECTORS * 512)) "$OUT"
+
+# 1. Write Rockchip RK3562 U-Boot (idblock @ LBA 64 + FIT @ LBA 16384).
+dd if="$UBOOT_BIN" of="$OUT" bs=512 seek=64 conv=notrunc status=none
+
+# 2. Write protective MBR + Primary & Backup GPT (LBA 0..3 and total-3..total-1).
+python3 "$HERE/tools/mkgpt.py" "$OUT" \
+  "$TOTAL_SECTORS" "$BOOT_SECTORS" "$SLOT_SECTORS" "$USERDATA_SECTORS"
+
+# 3. Populate p1: FAT32 boot partition ("BASEOS_BOOT").
+BOOT_IMG="$TMP/boot.vfat"
+truncate -s $((BOOT_SECTORS * 512)) "$BOOT_IMG"
+mkfs.vfat -F 32 -n BASEOS_BOOT "$BOOT_IMG" >/dev/null
+export MTOOLS_SKIP_CHECK=1
+mmd -i "$BOOT_IMG" ::/extlinux
+mcopy -i "$BOOT_IMG" "$KERNEL_IMG" ::/Image
+mcopy -i "$BOOT_IMG" "$DTB_IMG" "::/$PROFILE_DTB"
+mcopy -i "$BOOT_IMG" "$EXTLINUX" ::/extlinux/extlinux.conf
+dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none
+
+# 4. Populate p2: ext4 rootfs (slot A).
+ROOTFS_DIR="$TMP/rootfs"
+mkdir -p "$ROOTFS_DIR"
+tar -xf "$ROOTFS_TAR" -C "$ROOTFS_DIR"
+ROOTFS_IMG="$TMP/rootfs.ext4"
+mke2fs -q -t ext4 -L rootfs -d "$ROOTFS_DIR" \
+  -O ^metadata_csum_seed,^orphan_file \
+  "$ROOTFS_IMG" "${SLOT_SECTORS}s"
+dd if="$ROOTFS_IMG" of="$OUT" bs=512 seek="$SLOT_A_START" conv=notrunc status=none
+
+# 5. Populate p3: ext4 userdata (/data).
+DATA_DIR="$TMP/userdata"
+mkdir -p "$DATA_DIR/baseos"
+USERDATA_IMG="$TMP/userdata.ext4"
+mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
+  -O ^metadata_csum_seed,^orphan_file \
+  "$USERDATA_IMG" "${USERDATA_SECTORS}s"
+dd if="$USERDATA_IMG" of="$OUT" bs=512 seek="$USERDATA_START" conv=notrunc status=none
+
+# 6. Populate p4: FAT32 BASEOS (desktop-visible storage, expanded on first boot).
+BASEOS_IMG="$TMP/baseos.vfat"
+truncate -s $((BASEOS_SECTORS * 512)) "$BASEOS_IMG"
+mkfs.vfat -F 32 -n BASEOS "$BASEOS_IMG" >/dev/null
+for d in Roms Roms/PORTS BIOS Saves Frontends Themes; do
+  mmd -i "$BASEOS_IMG" "::/$d"
+done
+cat > "$TMP/README.txt" <<'EOF'
+BaseOS-MultiFrontend for AISLPC Pocket AIS (RK3562)
+===================================================
+- Place ROMs under Roms/<system>/ and PortMaster ports under Roms/PORTS/
+- Place BIOS files under BIOS/
+- Place frontend packages under Frontends/
+- Hold Back key at power-on to boot stock OS on internal eMMC
+EOF
+mcopy -i "$BASEOS_IMG" "$TMP/README.txt" ::/README.txt
+dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
+
+echo "composed $OUT ($(du -h "$OUT" | cut -f1))"

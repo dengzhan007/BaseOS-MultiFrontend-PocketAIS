@@ -1,0 +1,17 @@
+#!/bin/sh
+# Build the .bosupd A/B system-update payload from a composed RK3562 image.
+# Usage: ./build-update.sh [target]
+set -eu
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TARGET="${1:-pocket-ais}"
+WORK="$HERE/work/$TARGET"
+IMAGE="$WORK/baseos-$TARGET.img"
+[ -f "$IMAGE" ] || { echo "missing $IMAGE (run ./build-image.sh $TARGET)" >&2; exit 1; }
+
+BASEOS_VERSION="$(tr -d ' \n' < "$HERE/VERSION")"
+BASEOS_BUILD="${BASEOS_BUILD:-$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo dev)}"
+OUT="$WORK/baseos-$TARGET-$BASEOS_VERSION.bosupd"
+
+python3 "$HERE/tools/mkupdate.py" "$IMAGE" "$TARGET" "$BASEOS_VERSION" "$BASEOS_BUILD" "$OUT"
+echo "Copy $(basename "$OUT") to the root of the BASEOS partition and reboot."

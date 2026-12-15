@@ -1,0 +1,110 @@
+#!/bin/sh
+# Assemble work/<target>/rootfs.tar from overlay/ and compiled work/tools/.
+# Usage: ./build-rootfs.sh [target]
+set -eu
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TARGET="${1:-pocket-ais}"
+eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
+
+TOOLS="$HERE/work/tools"
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim fbsplash baseos-control-center; do
+  [ -x "$TOOLS/$bin" ] || {
+    echo "build-rootfs: missing $TOOLS/$bin — run ./build-tools.sh first" >&2
+    exit 1
+  }
+done
+
+if [ ! -f "$TOOLS/.stamp" ] || ! "$HERE/tools/tools-stamp.sh" | cmp -s - "$TOOLS/.stamp"; then
+  echo "build-rootfs: work/tools is stale — re-run ./build-tools.sh" >&2
+  exit 1
+fi
+
+BASEOS_VERSION="$(tr -d ' \n' < "$HERE/VERSION")"
+BASEOS_BUILD="${BASEOS_BUILD:-$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo dev)}"
+
+WORK="$HERE/work/$TARGET"
+STAGE="$WORK/rootfs-stage"
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+
+# Base FHS directory layout.
+mkdir -p \
+  "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/etc" \
+  "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/share/baseos" \
+  "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
+  "$STAGE/mnt" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
+  "$STAGE/data" "$STAGE/root" "$STAGE/storage"
+chmod 1777 "$STAGE/tmp"
+
+# Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
+cp -a "$HERE/overlay/." "$STAGE/"
+
+# Install compiled static aarch64 binaries.
+install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
+install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
+install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
+install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
+install -m 0755 "$TOOLS/gptgrow" "$STAGE/usr/sbin/gptgrow"
+install -m 0755 "$TOOLS/gptslot" "$STAGE/usr/sbin/gptslot"
+install -m 0755 "$TOOLS/baseos-boot-anim" "$STAGE/usr/sbin/baseos-boot-anim"
+install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
+
+# Populate BusyBox applet symlinks without clobbering overlay scripts.
+link_bb() {
+  dir="$1"; shift
+  for applet in "$@"; do
+    [ -e "$STAGE$dir/$applet" ] || ln -s /bin/busybox "$STAGE$dir/$applet"
+  done
+}
+
+link_bb /bin \
+  sh ash base64 cat chgrp chmod chown cp date dd df dmesg echo egrep false fgrep \
+  grep gunzip gzip hostname kill ln ls mkdir mknod mktemp more mount mv nice pidof \
+  ping ps pwd rm rmdir sed sh sleep stat stty su sync tar touch true umount uname \
+  usleep vi watch zcat
+
+link_bb /sbin \
+  blkid devmem fdisk fsck getty halt hwclock ifconfig init insmod ip klogd \
+  losetup lsmod mdev mkswap modprobe pivot_root poweroff reboot route swapoff \
+  swapon switch_root sysctl syslogd udhcpc
+
+link_bb /usr/bin \
+  awk basename chvt clear cmp cut dirname du env expr find free head hexdump id \
+  killall less logger md5sum mkfifo nproc od printf readlink realpath reset seq \
+  sha256sum sort strings tail tee test time top tr tty uniq uptime wc which xargs yes
+
+link_bb /usr/sbin \
+  chroot crond i2cdetect i2cdump i2cget i2cset ntpd rdate
+
+# Write /etc/baseos-release (checked by mkupdate.py and runtime scripts).
+cat > "$STAGE/etc/baseos-release" <<EOF
+BASEOS_VERSION=$BASEOS_VERSION
+BASEOS_BUILD=$BASEOS_BUILD
+BASEOS_TARGET=$PROFILE_TARGET
+BASEOS_MODEL="$PROFILE_MODEL"
+BASEOS_MODEL_STRING=$PROFILE_MODEL_STRING
+BASEOS_SOC=$PROFILE_SOC
+BASEOS_DTB=$PROFILE_DTB
+BASEOS_TF_DEVICE=$PROFILE_TF_DEVICE
+BASEOS_EMMC_DEVICE=$PROFILE_EMMC_DEVICE
+BASEOS_BOOTLOGO_WIDTH=$PROFILE_BOOTLOGO_WIDTH
+BASEOS_BOOTLOGO_HEIGHT=$PROFILE_BOOTLOGO_HEIGHT
+BASEOS_PANEL_ROTATION_CCW=$PROFILE_PANEL_ROTATION_CCW
+BASEOS_WIFI=$PROFILE_WIFI
+BASEOS_FAN=$PROFILE_FAN
+BASEOS_HDMI=$PROFILE_HDMI
+EOF
+
+# Ensure executable bits on all overlay scripts.
+find "$STAGE/etc/init.d" "$STAGE/usr/sbin" "$STAGE/usr/bin" "$STAGE/usr/share/udhcpc" \
+  -maxdepth 2 -type f -exec chmod 0755 {} + 2>/dev/null || true
+chmod 0755 "$STAGE/init"
+
+# Pack deterministic rootfs.tar.
+mkdir -p "$WORK"
+tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
+  -cf "$WORK/rootfs.tar" -C "$STAGE" .
+rm -rf "$STAGE"
+
+echo "assembled $WORK/rootfs.tar ($(du -h "$WORK/rootfs.tar" | cut -f1))"

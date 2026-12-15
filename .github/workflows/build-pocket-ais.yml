@@ -1,0 +1,115 @@
+name: Build Pocket AIS (RK3562)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    name: Offline Syntax, Safety & GPT A/B Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell script syntax
+        run: |
+          find overlay tools -type f \( -name '*.sh' -o -path 'overlay/usr/*' -o -path 'overlay/etc/init.d/*' -o -path 'overlay/init' \) \
+            | while read -r f; do
+                head -n 1 "$f" | grep -qE '^#!.*/(sh|ash)' || continue
+                sh -n "$f"
+              done
+          for f in build-tools.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh; do
+            sh -n "$f"
+          done
+
+      - name: Check Python scripts & device profile
+        run: |
+          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py
+          python3 tools/device_profile.py shell pocket-ais
+
+      - name: Host-compile gptgrow/gptslot & verify eMMC guard + A/B GPT roundtrip
+        run: |
+          gcc -Wall -Wextra -O2 -o /tmp/gptgrow tools/gptgrow.c
+          gcc -Wall -Wextra -O2 -o /tmp/gptslot tools/gptslot.c
+
+          # Verify hard refusal on /dev/mmcblk0 (internal eMMC)
+          ! /tmp/gptgrow /dev/mmcblk0
+          ! /tmp/gptslot /dev/mmcblk0 geometry
+
+          # Roundtrip test: mkgpt -> gptslot geometry/flip A->B->A -> gptgrow expand
+          IMG=/tmp/test-rk3562.img
+          BOOT_S=$((128 * 2048))
+          SLOT_S=$((256 * 2048))
+          DATA_S=$((256 * 2048))
+          TOTAL_S=$((32768 + BOOT_S + 2 * SLOT_S + DATA_S + 64 * 2048 + 2048))
+          truncate -s $((TOTAL_S * 512)) "$IMG"
+          python3 tools/mkgpt.py "$IMG" "$TOTAL_S" "$BOOT_S" "$SLOT_S" "$DATA_S"
+
+          eval "$(/tmp/gptslot "$IMG" geometry)"
+          test "$SLOT_ACTIVE" = "A"
+          /tmp/gptslot "$IMG" flip
+          eval "$(/tmp/gptslot "$IMG" geometry)"
+          test "$SLOT_ACTIVE" = "B"
+          /tmp/gptslot "$IMG" flip
+          eval "$(/tmp/gptslot "$IMG" geometry)"
+          test "$SLOT_ACTIVE" = "A"
+
+          # Grow image by 128 MiB and verify gptgrow expands p4 cleanly
+          truncate -s $(((TOTAL_S + 128 * 2048) * 512)) "$IMG"
+          /tmp/gptgrow "$IMG"
+          # Idempotent second call must exit 1
+          set +e
+          /tmp/gptgrow "$IMG"
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+          # A/B geometry must still validate after growth
+          /tmp/gptslot "$IMG" geometry
+          rm -f "$IMG"
+
+  build-pocket-ais:
+    name: Build Pocket AIS Image & .bosupd
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU for arm64 container builds
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Install host image composition tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            e2fsprogs dosfstools mtools zip curl
+
+      - name: Build Pocket AIS release artifacts
+        env:
+          BASEOS_BUILD: ${{ github.sha }}
+        run: |
+          chmod +x build-tools.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh tools/fetch-rk3562-firmware.sh tools/tools-stamp.sh
+          ./build-all.sh pocket-ais
+
+      - name: Verify generated image GPT A/B geometry with host gptslot
+        run: |
+          gcc -O2 -o /tmp/gptslot tools/gptslot.c
+          /tmp/gptslot work/pocket-ais/baseos-pocket-ais.img geometry
+
+      - name: Upload Pocket AIS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseos-pocket-ais-${{ github.run_number }}
+          path: |
+            work/pocket-ais/baseos-pocket-ais-*.img.zip
+            work/pocket-ais/baseos-pocket-ais-*.bosupd
+            work/pocket-ais/firmware/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

@@ -123,7 +123,9 @@ int main(int argc, char **argv) {
 		} else {
 			wr64(out + 24, backup_hdr_lba); wr64(out + 32, 1); wr64(out + 72, backup_entries_lba);
 		}
-		wr64(out + 40, 4);            // first usable
+		uint64_t first_usable = rd64(hdr + 40);
+		if (first_usable < 4) first_usable = 4;
+		wr64(out + 40, first_usable); // preserve first usable (32768 on RK3562)
 		wr64(out + 48, last_usable);  // last usable
 		wr32(out + 88, table_crc);
 		wr32(out + 16, crc32(out, 92));
