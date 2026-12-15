@@ -19,7 +19,7 @@ jobs:
 
       - name: Check shell script syntax
         run: |
-          find overlay tools -type f \( -name '*.sh' -o -path 'overlay/usr/*' -o -path 'overlay/etc/init.d/*' -o -path 'overlay/init' \) \
+          find overlay tools uboot -type f \( -name '*.sh' -o -path 'overlay/usr/*' -o -path 'overlay/etc/init.d/*' -o -path 'overlay/init' \) \
             | while read -r f; do
                 head -n 1 "$f" | grep -qE '^#!.*/(sh|ash)' || continue
                 sh -n "$f"
@@ -78,12 +78,46 @@ jobs:
           /tmp/gptslot "$IMG" geometry
           rm -f "$IMG"
 
-  build-pocket-ais:
-    name: Build Pocket AIS Image & .bosupd
+  build-uboot-standard:
+    name: Build Self-Compiled Standard U-Boot (rkbin)
     needs: offline-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install ARM64 U-Boot cross-compilation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu bc bison flex libssl-dev \
+            device-tree-compiler python3 python3-pyelftools swig \
+            libpython3-dev make git curl
+
+      - name: Build & package RK3562 Standard U-Boot
+        run: |
+          chmod +x uboot/build-uboot.sh
+          ./uboot/build-uboot.sh standard
+
+      - name: Upload Standard U-Boot for image composition
+        uses: actions/upload-artifact@v4
+        with:
+          name: uboot-standard-internal-${{ github.run_id }}
+          path: work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
+          if-no-files-found: error
+          retention-days: 1
+
+  build-pocket-ais:
+    name: Build Pocket AIS Image & .bosupd
+    needs: [ offline-tests, build-uboot-standard ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download self-compiled Standard U-Boot
+        uses: actions/download-artifact@v4
+        with:
+          name: uboot-standard-internal-${{ github.run_id }}
+          path: work/pocket-ais/uboot-standard
 
       - name: Set up QEMU for arm64 container builds
         uses: docker/setup-qemu-action@v3
@@ -94,7 +128,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools zip curl
+            e2fsprogs dosfstools mtools zip curl file
 
       - name: Build Pocket AIS release artifacts
         env:
