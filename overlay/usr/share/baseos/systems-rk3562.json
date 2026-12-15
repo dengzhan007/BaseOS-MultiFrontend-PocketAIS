@@ -1,0 +1,2848 @@
+{
+  "schema": 1,
+  "target": "pocket-ais",
+  "soc": "rk3562",
+  "source": "llj503/dArkOS4RK3562 + BaseOS Pocket AIS (PortMaster / Ruffle / retrohandle_toolchain)",
+  "count": 143,
+  "systems": [
+    {
+      "name": "advision",
+      "fullname": "Adventure Vision",
+      "rom_dir": "advision",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".bin",
+        ".BIN",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "advision",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "amiga",
+      "fullname": "Amiga",
+      "rom_dir": "amiga",
+      "extensions": [
+        ".adf",
+        ".ADF",
+        ".hdf",
+        ".HDF",
+        ".ipf",
+        ".IPF",
+        ".lha",
+        ".LHA",
+        ".m3u",
+        ".M3U",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "amiga",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "amigacd32",
+      "fullname": "Amiga CD32",
+      "rom_dir": "amigacd32",
+      "extensions": [
+        ".ccd",
+        ".CCD",
+        ".chd",
+        ".CHD",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".lha",
+        ".LHA",
+        ".m3u",
+        ".M3U",
+        ".mds",
+        ".MDS",
+        ".nrg",
+        ".NRG"
+      ],
+      "platform": "amigacd32",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "amstradcpc",
+      "fullname": "CPC",
+      "rom_dir": "amstradcpc",
+      "extensions": [
+        ".cpc",
+        ".CPC",
+        ".dsk",
+        ".DSK",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "amstradcpc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "apple2",
+      "fullname": "Apple II",
+      "rom_dir": "apple2",
+      "extensions": [
+        ".apple2",
+        ".APPLE2",
+        ".do",
+        ".DO",
+        ".dsk",
+        ".DSK",
+        ".hdv",
+        ".HDV",
+        ".po",
+        ".PO",
+        ".sh",
+        ".SH",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "apple2",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "bbcmicro",
+      "fullname": "BBC Micro",
+      "rom_dir": "bbcmicro",
+      "extensions": [
+        ".dsd",
+        ".DSD",
+        ".ssd",
+        ".SSD"
+      ],
+      "platform": "bbcmicro",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "cavestory",
+      "fullname": "Cave Story",
+      "rom_dir": "cavestory",
+      "extensions": [
+        ".dll",
+        ".DLL",
+        ".exe",
+        ".EXE",
+        ".so",
+        ".SO"
+      ],
+      "platform": "pc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "macintosh",
+      "fullname": "Macintosh",
+      "rom_dir": "vmac",
+      "extensions": [
+        ".cmd",
+        ".CMD",
+        ".dsk",
+        ".DSK",
+        ".hvf",
+        ".HVF",
+        ".img",
+        ".IMG",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "macintosh",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gx4000",
+      "fullname": "GX4000",
+      "rom_dir": "gx4000",
+      "extensions": [
+        ".cpr",
+        ".CPR",
+        ".dsk",
+        ".DSK",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "gx4000",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "hbmame",
+      "fullname": "Homebrew Mame",
+      "rom_dir": "hbmame",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "arcade",
+      "fullname": "Arcade",
+      "rom_dir": "arcade",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "astrocade",
+      "fullname": "Astrocade",
+      "rom_dir": "astrocde",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".bin",
+        ".BIN",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "astrocade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "channelf",
+      "fullname": "ChannelF",
+      "rom_dir": "channelf",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".rom",
+        ".ROM",
+        ".chf",
+        ".CHF",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "channelf",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "cps1",
+      "fullname": "Capcom System I",
+      "rom_dir": "cps1",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "cps2",
+      "fullname": "Capcom System II",
+      "rom_dir": "cps2",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "cps3",
+      "fullname": "Capcom System III",
+      "rom_dir": "cps3",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "megaduck",
+      "fullname": "Mega Duck",
+      "rom_dir": "megaduck",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "megaduck",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "Daphne",
+      "fullname": "Daphne",
+      "rom_dir": "daphne",
+      "extensions": [
+        ".daphne",
+        ".DAPHNE"
+      ],
+      "platform": "daphne",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "alg",
+      "fullname": "American Laser Games",
+      "rom_dir": "alg",
+      "extensions": [
+        ".alg",
+        ".ALG"
+      ],
+      "platform": "alg",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "mame2000",
+      "fullname": "MAME2000",
+      "rom_dir": "mame2000",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".chd",
+        ".CHD"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "mame2003",
+      "fullname": "MAME2003",
+      "rom_dir": "mame2003",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "mame2010",
+      "fullname": "MAME2010",
+      "rom_dir": "mame",
+      "extensions": [
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".chd",
+        ".CHD"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "Sega Atomiswave",
+      "fullname": "Atomiswave",
+      "rom_dir": "atomiswave",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".ist",
+        ".IST",
+        ".zip",
+        ".ZIP",
+        ".bin",
+        ".BIN"
+      ],
+      "platform": "atomiswave",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "naomi",
+      "fullname": "Naomi",
+      "rom_dir": "naomi",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".ist",
+        ".IST",
+        ".zip",
+        ".ZIP",
+        ".bin",
+        ".BIN",
+        ".dat",
+        ".DAT"
+      ],
+      "platform": "naomi",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "3do",
+      "fullname": "3DO",
+      "rom_dir": "3do",
+      "extensions": [
+        ".iso",
+        ".ISO",
+        ".bin",
+        ".BIN",
+        ".chd",
+        ".CHD",
+        ".cue",
+        ".CUE"
+      ],
+      "platform": "3do",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pokemonmini",
+      "fullname": "Pokemon Mini",
+      "rom_dir": "pokemonmini",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".min",
+        ".MIN",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "pokemini",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atari800",
+      "fullname": "Atari 800",
+      "rom_dir": "atari800",
+      "extensions": [
+        ".atr",
+        ".ATR",
+        ".rom",
+        ".ROM",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atari800",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atari2600",
+      "fullname": "Atari 2600",
+      "rom_dir": "atari2600",
+      "extensions": [
+        ".a26",
+        ".A26",
+        ".bin",
+        ".BIN",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atari2600",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atari5200",
+      "fullname": "Atari 5200",
+      "rom_dir": "atari5200",
+      "extensions": [
+        ".a52",
+        ".A52",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atari5200",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atari7800",
+      "fullname": "Atari 7800",
+      "rom_dir": "atari7800",
+      "extensions": [
+        ".a78",
+        ".A78",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atari7800",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atarist",
+      "fullname": "Atari ST",
+      "rom_dir": "atarist",
+      "extensions": [
+        ".st",
+        ".ST",
+        ".msa",
+        ".MSA",
+        ".stx",
+        ".STX",
+        ".dim",
+        ".DIM",
+        ".ipf",
+        ".IPF",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "atarist",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atarixegs",
+      "fullname": "Atari XEGS",
+      "rom_dir": "atarixegs",
+      "extensions": [
+        ".car",
+        ".CAR",
+        ".xex",
+        ".XEX",
+        ".atx",
+        ".ATX",
+        ".bin",
+        ".BIN",
+        ".atr",
+        ".ATR",
+        ".rom",
+        ".ROM",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atarixe",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "jaguar",
+      "fullname": "Atari Jaguar",
+      "rom_dir": "atarijaguar",
+      "extensions": [
+        ".j64",
+        ".J64",
+        ".jag",
+        ".JAG",
+        ".rom",
+        ".ROM",
+        ".abs",
+        ".ABS",
+        ".cof",
+        ".COF",
+        ".bin",
+        ".BIN",
+        ".prg",
+        ".PRG"
+      ],
+      "platform": "atarijaguar",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "atarilynx",
+      "fullname": "Atari Lynx",
+      "rom_dir": "atarilynx",
+      "extensions": [
+        ".lnx",
+        ".LNX",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "atarilynx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "wonderswan",
+      "fullname": "WonderSwan",
+      "rom_dir": "wonderswan",
+      "extensions": [
+        ".ws",
+        ".WS",
+        ".wsc",
+        ".WSC",
+        ".pc2",
+        ".PC2",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "wonderswan",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "wonderswancolor",
+      "fullname": "WonderSwan Color",
+      "rom_dir": "wonderswancolor",
+      "extensions": [
+        ".ws",
+        ".WS",
+        ".wsc",
+        ".WSC",
+        ".pc2",
+        ".PC2",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "wonderswancolor",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "odyssey2",
+      "fullname": "Odyssey2",
+      "rom_dir": "odyssey2",
+      "extensions": [
+        ".bin",
+        ".BIN"
+      ],
+      "platform": "odyssey2",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pcengine",
+      "fullname": "PC Engine",
+      "rom_dir": "pcengine",
+      "extensions": [
+        ".pce",
+        ".PCE",
+        ".bin",
+        ".BIN",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "pcengine",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pcenginecd",
+      "fullname": "PC Engine CD",
+      "rom_dir": "pcenginecd",
+      "extensions": [
+        ".pce",
+        ".PCE",
+        ".ccd",
+        ".CCD",
+        ".iso",
+        ".ISO",
+        ".img",
+        ".IMG",
+        ".chd",
+        ".CHD",
+        ".cue",
+        ".CUE",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "pcenginecd",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "turbografx16",
+      "fullname": "Turbografx 16",
+      "rom_dir": "turbografx",
+      "extensions": [
+        ".pce",
+        ".PCE",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "pcengine",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "turbografxcd",
+      "fullname": "Turbografx CD",
+      "rom_dir": "turbografxcd",
+      "extensions": [
+        ".pce",
+        ".PCE",
+        ".ccd",
+        ".CCD",
+        ".iso",
+        ".ISO",
+        ".img",
+        ".IMG",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".cue",
+        ".CUE",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "pcenginecd",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "supergrafx",
+      "fullname": "Super Grafx",
+      "rom_dir": "supergrafx",
+      "extensions": [
+        ".pce",
+        ".PCE",
+        ".sgx",
+        ".SGX",
+        ".cue",
+        ".CUE",
+        ".ccd",
+        ".CCD",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "supergrafx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "famicom",
+      "fullname": "Famicom",
+      "rom_dir": "famicom",
+      "extensions": [
+        ".nes",
+        ".NES",
+        ".unif",
+        ".UNIF",
+        ".unf",
+        ".UNF",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "nes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "famicom disk system",
+      "fullname": "Famicom Disk System",
+      "rom_dir": "fds",
+      "extensions": [
+        ".nes",
+        ".NES",
+        ".unif",
+        ".UNIF",
+        ".unf",
+        ".UNF",
+        ".fds",
+        ".FDS",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "fds",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "fbneo",
+      "fullname": "Final Burn Neo",
+      "rom_dir": "fbneo",
+      "extensions": [
+        ".7z",
+        ".zip",
+        ".fid",
+        ".hak",
+        ".FID",
+        ".HAK"
+      ],
+      "platform": "arcade",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "sfc",
+      "fullname": "Super Famicom",
+      "rom_dir": "sfc",
+      "extensions": [
+        ".sfc",
+        ".SFC",
+        ".smc",
+        ".SMC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "snes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "nes",
+      "fullname": "NES",
+      "rom_dir": "nes",
+      "extensions": [
+        ".nes",
+        ".NES",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "nes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "sufami",
+      "fullname": "SuFami Turbo",
+      "rom_dir": "sufami",
+      "extensions": [
+        ".smc",
+        ".SMC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "snes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "satellaview",
+      "fullname": "Satellaview",
+      "rom_dir": "satellaview",
+      "extensions": [
+        ".smc",
+        ".SMC",
+        ".sfc",
+        ".SFC",
+        ".bs",
+        ".BS",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "satellaview",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "snes",
+      "fullname": "Super NES",
+      "rom_dir": "snes",
+      "extensions": [
+        ".smc",
+        ".SMC",
+        ".sfc",
+        ".SFC",
+        ".fig",
+        ".FIG",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "snes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "snesmsu",
+      "fullname": "Super NES CD",
+      "rom_dir": "snesmsu1",
+      "extensions": [
+        ".smc",
+        ".SMC",
+        ".sfc",
+        ".SFC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "snes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "snes-hacks",
+      "fullname": "Super NES Hacks",
+      "rom_dir": "snes-hacks",
+      "extensions": [
+        ".smc",
+        ".SMC",
+        ".fig",
+        ".FIG",
+        ".bs",
+        ".BS",
+        ".st",
+        ".ST",
+        ".sfc",
+        ".SFC",
+        ".gd3",
+        ".GD3",
+        ".gd7",
+        ".GD7",
+        ".dx2",
+        ".DX2",
+        ".bsx",
+        ".BSX",
+        ".swc",
+        ".SWC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "snes",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "n64",
+      "fullname": "N64",
+      "rom_dir": "n64",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".n64",
+        ".N64",
+        ".v64",
+        ".V64",
+        ".z64",
+        ".Z64",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "n64",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "n64dd",
+      "fullname": "N64DD",
+      "rom_dir": "n64dd",
+      "extensions": [
+        ".d64",
+        ".D64",
+        ".n64dd",
+        ".N64DD",
+        ".ndd",
+        ".NDD",
+        ".n64",
+        ".N64",
+        ".z64",
+        ".Z64"
+      ],
+      "platform": "n64dd",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "love2d",
+      "fullname": "Love2d",
+      "rom_dir": "love2d",
+      "extensions": [
+        ".love",
+        ".LOVE"
+      ],
+      "platform": "love2d",
+      "runtime": "standalone"
+    },
+    {
+      "name": "virtualboy",
+      "fullname": "Virtualboy",
+      "rom_dir": "virtualboy",
+      "extensions": [
+        ".vb",
+        ".VB",
+        ".vboy",
+        ".VBOY",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "virtualboy",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gb",
+      "fullname": "Game Boy",
+      "rom_dir": "gb",
+      "extensions": [
+        ".gb",
+        ".GB",
+        ".gbc",
+        ".GBC",
+        ".dmg",
+        ".DMG",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "gb",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gbc",
+      "fullname": "Game Boy Color",
+      "rom_dir": "gbc",
+      "extensions": [
+        ".gb",
+        ".GB",
+        ".gbc",
+        ".GBC",
+        ".dmg",
+        ".DMG",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "gbc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gba",
+      "fullname": "Game Boy Advance",
+      "rom_dir": "gba",
+      "extensions": [
+        ".gb",
+        ".GB",
+        ".gbc",
+        ".GBC",
+        ".gba",
+        ".GBA",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "gba",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gameandwatch",
+      "fullname": "Game and Watch",
+      "rom_dir": "gameandwatch",
+      "extensions": [
+        ".mgw",
+        ".MGW"
+      ],
+      "platform": "gameandwatch",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "sgb",
+      "fullname": "Super Game Boy",
+      "rom_dir": "sgb",
+      "extensions": [
+        ".gb",
+        ".GB",
+        ".gbc",
+        ".GBC",
+        ".dmg",
+        ".DMG",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "sgb",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "3ds",
+      "fullname": "Nintendo 3DS",
+      "rom_dir": "3ds",
+      "extensions": [
+        ".3ds",
+        ".3DS",
+        ".cci",
+        ".CCI",
+        ".cxi",
+        ".CXI",
+        ".app",
+        ".APP",
+        ".cia",
+        ".CIA",
+        ".3dsx",
+        ".3DSX",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "3ds",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "xbox",
+      "fullname": "Microsoft Xbox",
+      "rom_dir": "xbox",
+      "extensions": [
+        ".iso",
+        ".ISO",
+        ".chd",
+        ".CHD"
+      ],
+      "platform": "xbox",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "nds",
+      "fullname": "NDS",
+      "rom_dir": "nds",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".nds",
+        ".NDS",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "nds",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "sg-1000",
+      "fullname": "SG-1000",
+      "rom_dir": "sg-1000",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".bin",
+        ".BIN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".sgd",
+        ".SGD",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "sg1000",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "mastersystem",
+      "fullname": "Master System",
+      "rom_dir": "mastersystem",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".bin",
+        ".BIN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".sgd",
+        ".SGD",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "mastersystem",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "megadrive",
+      "fullname": "Megadrive",
+      "rom_dir": "megadrive",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".bin",
+        ".BIN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".sgd",
+        ".SGD",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "megadrive",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "megadrivemsu",
+      "fullname": "Megadrive MSU",
+      "rom_dir": "msumd",
+      "extensions": [
+        ".md",
+        ".MD"
+      ],
+      "platform": "megadrive",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "genesis",
+      "fullname": "Genesis",
+      "rom_dir": "genesis",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".bin",
+        ".BIN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".sgd",
+        ".SGD",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "genesis",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "segacd",
+      "fullname": "Sega CD",
+      "rom_dir": "segacd",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "segacd",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "sega32x",
+      "fullname": "Sega 32X",
+      "rom_dir": "sega32x",
+      "extensions": [
+        ".32x",
+        ".32X",
+        ".smd",
+        ".SMD",
+        ".bin",
+        ".BIN",
+        ".chd",
+        ".CHD",
+        ".md",
+        ".MD",
+        ".gen",
+        ".GEN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".68k",
+        ".68K",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "sega32x",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "saturn",
+      "fullname": "Saturn",
+      "rom_dir": "saturn",
+      "extensions": [
+        ".img",
+        ".IMG",
+        ".cue",
+        ".CUE",
+        ".chd",
+        ".CHD",
+        ".iso",
+        ".ISO",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "saturn",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "dreamcast",
+      "fullname": "Dreamcast",
+      "rom_dir": "dreamcast",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".gdi",
+        ".GDI",
+        ".cdi",
+        ".CDI",
+        ".cue",
+        ".CUE",
+        ".chd",
+        ".CHD",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "dreamcast",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "vmu",
+      "fullname": "Dreamcast VMU",
+      "rom_dir": "vmu",
+      "extensions": [
+        ".vms",
+        ".VMS",
+        ".bin",
+        ".BIN"
+      ],
+      "platform": "vmu",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gamegear",
+      "fullname": "Game Gear",
+      "rom_dir": "gamegear",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".gg",
+        ".GG",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "gamegear",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pico",
+      "fullname": "Pico",
+      "rom_dir": "pico",
+      "extensions": [
+        ".mdx",
+        ".MDX",
+        ".md",
+        ".MD",
+        ".smd",
+        ".SMD",
+        ".gen",
+        ".GEN",
+        ".bin",
+        ".BIN",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".sms",
+        ".SMS",
+        ".gg",
+        ".GG",
+        ".sg",
+        ".SG",
+        ".sgd",
+        ".SGD",
+        ".68k",
+        ".68K",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "pico",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "neogeo",
+      "fullname": "Neo Geo",
+      "rom_dir": "neogeo",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".cue",
+        ".CUE",
+        ".neo",
+        ".NEO",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "neogeo",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "neogeocd",
+      "fullname": "Neo Geo CD",
+      "rom_dir": "neogeocd",
+      "extensions": [
+        ".cue",
+        ".CUE",
+        ".chd",
+        ".CHD",
+        ".m3u",
+        ".M3U"
+      ],
+      "platform": "neogeocd",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ngp",
+      "fullname": "Neo Geo Pocket",
+      "rom_dir": "ngp",
+      "extensions": [
+        ".ngp",
+        ".NGP",
+        ".ngc",
+        ".NGC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "ngp",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ngpc",
+      "fullname": "Neo Geo Pocket Color",
+      "rom_dir": "ngpc",
+      "extensions": [
+        ".ngp",
+        ".NGP",
+        ".ngc",
+        ".NGC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "ngpc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "openbor",
+      "fullname": "OpenBOR",
+      "rom_dir": "openbor",
+      "extensions": [
+        ".pak",
+        ".PAK"
+      ],
+      "platform": "openbor",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "psx",
+      "fullname": "PlayStation",
+      "rom_dir": "psx",
+      "extensions": [
+        ".cue",
+        ".CUE",
+        ".img",
+        ".IMG",
+        ".mdf",
+        ".MDF",
+        ".pbp",
+        ".PBP",
+        ".toc",
+        ".TOC",
+        ".cbn",
+        ".CBN",
+        ".m3u",
+        ".M3U",
+        ".ccd",
+        ".CCD",
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z",
+        ".iso",
+        ".ISO"
+      ],
+      "platform": "psx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ppsspp",
+      "fullname": "PlayStation Portable",
+      "rom_dir": "psp",
+      "extensions": [
+        ".chd",
+        ".CHD",
+        ".cso",
+        ".CSO",
+        ".iso",
+        ".ISO",
+        ".pbp",
+        ".PBP"
+      ],
+      "platform": "psp",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pspminis",
+      "fullname": "Playstation Portable Minis",
+      "rom_dir": "pspminis",
+      "extensions": [
+        ".chd",
+        ".CHD",
+        ".cso",
+        ".CSO",
+        ".iso",
+        ".ISO",
+        ".pbp",
+        ".PBP"
+      ],
+      "platform": "psp",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "intellivision",
+      "fullname": "Intellivision",
+      "rom_dir": "intellivision",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".int",
+        ".INT",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "intellivision",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "coleco",
+      "fullname": "ColecoVision",
+      "rom_dir": "coleco",
+      "extensions": [
+        ".rom",
+        ".ROM",
+        ".ri",
+        ".RI",
+        ".mx1",
+        ".MX1",
+        ".mx2",
+        ".MX2",
+        ".col",
+        ".COL",
+        ".dsk",
+        ".DSK",
+        ".cas",
+        ".CAS",
+        ".sg",
+        ".SG",
+        ".sc",
+        ".SC",
+        ".m3u",
+        ".M3U",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "colecovision",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "tic-80",
+      "fullname": "Tic-80",
+      "rom_dir": "tic80",
+      "extensions": [
+        ".tic",
+        ".TIC"
+      ],
+      "platform": "tic80",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "vectrex",
+      "fullname": "Vectrex",
+      "rom_dir": "vectrex",
+      "extensions": [
+        ".vec",
+        ".VEC",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "vectrex",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "msx",
+      "fullname": "MSX",
+      "rom_dir": "msx",
+      "extensions": [
+        ".cas",
+        ".CAS",
+        ".dsk",
+        ".DSK",
+        ".mx1",
+        ".MX1",
+        ".mx2",
+        ".MX2",
+        ".rom",
+        ".ROM",
+        ".zip",
+        ".ZIP",
+        ".m3u",
+        ".M3U",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "msx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "msx2",
+      "fullname": "MSX 2",
+      "rom_dir": "msx2",
+      "extensions": [
+        ".cas",
+        ".CAS",
+        ".dsk",
+        ".DSK",
+        ".mx1",
+        ".MX1",
+        ".mx2",
+        ".MX2",
+        ".rom",
+        ".ROM",
+        ".zip",
+        ".ZIP",
+        ".m3u",
+        ".M3U",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "msx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "zx81",
+      "fullname": "ZX81",
+      "rom_dir": "zx81",
+      "extensions": [
+        ".p",
+        ".P",
+        ".tzx",
+        ".TZX",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "zx81",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "zxspectrum",
+      "fullname": "ZX Spectrum",
+      "rom_dir": "zxspectrum",
+      "extensions": [
+        ".sna",
+        ".SNA",
+        ".szx",
+        ".SZX",
+        ".z80",
+        ".Z80",
+        ".tap",
+        ".TAP",
+        ".tzx",
+        ".TZX",
+        ".gz",
+        ".GZ",
+        ".udi",
+        ".UDI",
+        ".mgt",
+        ".MGT",
+        ".img",
+        ".IMG",
+        ".trd",
+        ".TRD",
+        ".scl",
+        ".SCL",
+        ".dsk",
+        ".DSK",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "zxspectrum",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "x1",
+      "fullname": "Sharp X1",
+      "rom_dir": "x1",
+      "extensions": [
+        ".dx1",
+        ".DX1",
+        ".zip",
+        ".ZIP",
+        ".2d",
+        ".2D",
+        ".2hd",
+        ".2HD",
+        ".tfd",
+        ".TFD",
+        ".d88",
+        ".D88",
+        ".88d",
+        ".88D",
+        ".hdm",
+        ".HDM",
+        ".xdf",
+        ".XDF",
+        ".dup",
+        ".DUP",
+        ".cmd",
+        ".CMD"
+      ],
+      "platform": "x1",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "x68000",
+      "fullname": "Sharp x68000",
+      "rom_dir": "x68000",
+      "extensions": [
+        ".dim",
+        ".DIM",
+        ".zip",
+        ".ZIP",
+        ".2hd",
+        ".2HD",
+        ".d88",
+        ".D88",
+        ".88d",
+        ".88D",
+        ".hdm",
+        ".HDM",
+        ".hdf",
+        ".HDF",
+        ".xdf",
+        ".XDF",
+        ".dup",
+        ".DUP",
+        ".cmd",
+        ".CMD",
+        ".m3u",
+        ".M3U",
+        ".img",
+        ".IMG"
+      ],
+      "platform": "x68000",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "c16",
+      "fullname": "C16",
+      "rom_dir": "c16",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".bin",
+        ".BIN",
+        ".cmd",
+        ".CMD",
+        ".crt",
+        ".CRT",
+        ".d2m",
+        ".D2M",
+        ".d4m",
+        ".D4M",
+        ".d64",
+        ".D64",
+        ".d6z",
+        ".D6Z",
+        ".d71",
+        ".D71",
+        ".d7z",
+        ".D7Z",
+        ".d80",
+        ".D80",
+        ".d81",
+        ".D81",
+        ".d82",
+        ".D82",
+        ".d8z",
+        ".D8Z",
+        ".g41",
+        ".G41",
+        ".g4z",
+        ".G4Z",
+        ".g64",
+        ".G64",
+        ".g6z",
+        ".G6Z",
+        ".gz",
+        ".GZ",
+        ".m3u",
+        ".M3U",
+        ".nbz",
+        ".NBZ",
+        ".nib",
+        ".NIB",
+        ".p00",
+        ".P00",
+        ".prg",
+        ".PRG",
+        ".t64",
+        ".T64",
+        ".tap",
+        ".TAP",
+        ".tcrt",
+        ".TCRT",
+        ".vfl",
+        ".VFL",
+        ".vsf",
+        ".VSF",
+        ".x64",
+        ".X64",
+        ".x6z",
+        ".X6Z",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "c16",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "c64",
+      "fullname": "C64",
+      "rom_dir": "c64",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".bin",
+        ".BIN",
+        ".cmd",
+        ".CMD",
+        ".crt",
+        ".CRT",
+        ".d2m",
+        ".D2M",
+        ".d4m",
+        ".D4M",
+        ".d64",
+        ".D64",
+        ".d6z",
+        ".D6Z",
+        ".d71",
+        ".D71",
+        ".d71",
+        ".D71",
+        ".d7z",
+        ".D7Z",
+        ".d80",
+        ".D80",
+        ".d81",
+        ".D81",
+        ".d81",
+        ".D81",
+        ".d82",
+        ".D82",
+        ".d8z",
+        ".D8Z",
+        ".g41",
+        ".G41",
+        ".g4z",
+        ".G4Z",
+        ".g64",
+        ".G64",
+        ".g6z",
+        ".G6Z",
+        ".gz",
+        ".GZ",
+        ".m3u",
+        ".M3U",
+        ".nbz",
+        ".NBZ",
+        ".nib",
+        ".NIB",
+        ".p00",
+        ".P00",
+        ".prg",
+        ".PRG",
+        ".t64",
+        ".T64",
+        ".tap",
+        ".TAP",
+        ".tcrt",
+        ".TCRT",
+        ".vfl",
+        ".VFL",
+        ".vsf",
+        ".VSF",
+        ".vsf",
+        ".VSF",
+        ".x64",
+        ".X64",
+        ".x6z",
+        ".X6Z",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "c64",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "c128",
+      "fullname": "C128",
+      "rom_dir": "c128",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".bin",
+        ".BIN",
+        ".cmd",
+        ".CMD",
+        ".crt",
+        ".CRT",
+        ".d2m",
+        ".D2M",
+        ".d4m",
+        ".D4M",
+        ".d64",
+        ".D64",
+        ".d6z",
+        ".D6Z",
+        ".d71",
+        ".D71",
+        ".d7z",
+        ".D7Z",
+        ".d80",
+        ".D80",
+        ".d81",
+        ".D81",
+        ".d82",
+        ".D82",
+        ".d8z",
+        ".D8Z",
+        ".g41",
+        ".G41",
+        ".g4z",
+        ".G4Z",
+        ".g64",
+        ".G64",
+        ".g6z",
+        ".G6Z",
+        ".gz",
+        ".GZ",
+        ".m3u",
+        ".M3U",
+        ".nbz",
+        ".NBZ",
+        ".nib",
+        ".NIB",
+        ".p00",
+        ".P00",
+        ".prg",
+        ".PRG",
+        ".t64",
+        ".T64",
+        ".tap",
+        ".TAP",
+        ".tcrt",
+        ".TCRT",
+        ".vfl",
+        ".VFL",
+        ".vsf",
+        ".VSF",
+        ".x64",
+        ".X64",
+        ".x6z",
+        ".X6Z",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "c128",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "vic20",
+      "fullname": "VIC-20",
+      "rom_dir": "vic20",
+      "extensions": [
+        ".20",
+        ".40",
+        ".60",
+        ".7z",
+        ".7Z",
+        ".a0",
+        ".A0",
+        ".b0",
+        ".B0",
+        ".bin",
+        ".BIN",
+        ".cmd",
+        ".CMD",
+        ".crt",
+        ".CRT",
+        ".d2m",
+        ".D2M",
+        ".d4m",
+        ".D4M",
+        ".d64",
+        ".D64",
+        ".d6z",
+        ".D6Z",
+        ".d71",
+        ".D71",
+        ".d7z",
+        ".D7Z",
+        ".d80",
+        ".D80",
+        ".d81",
+        ".D81",
+        ".d82",
+        ".D82",
+        ".d8z",
+        ".D8Z",
+        ".g41",
+        ".G41",
+        ".g4z",
+        ".G4Z",
+        ".g64",
+        ".G64",
+        ".g6z",
+        ".G6Z",
+        ".gz",
+        ".GZ",
+        ".m3u",
+        ".M3U",
+        ".nbz",
+        ".NBZ",
+        ".nib",
+        ".NIB",
+        ".p00",
+        ".P00",
+        ".prg",
+        ".PRG",
+        ".rom",
+        ".ROM",
+        ".t64",
+        ".T64",
+        ".tap",
+        ".TAP",
+        ".tcrt",
+        ".TCRT",
+        ".vfl",
+        ".VFL",
+        ".vsf",
+        ".VSF",
+        ".x64",
+        ".X64",
+        ".x6z",
+        ".X6Z",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "vic20",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "videopac",
+      "fullname": "Videopac G7000",
+      "rom_dir": "videopac",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "videopac",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pc98",
+      "fullname": "PC98",
+      "rom_dir": "pc98",
+      "extensions": [
+        ".cmd",
+        ".CMD",
+        ".d88",
+        ".D88",
+        ".fdi",
+        ".FDI",
+        ".hdi",
+        ".HDI",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "pc98",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pcfx",
+      "fullname": "PC-FX",
+      "rom_dir": "pcfx",
+      "extensions": [
+        ".chd",
+        ".CHD",
+        ".zip",
+        ".ZIP",
+        ".cue",
+        ".CUE",
+        ".ccd",
+        ".CCD",
+        ".toc",
+        ".TOC"
+      ],
+      "platform": "pcfx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "msdos",
+      "fullname": "DOS",
+      "rom_dir": "dos",
+      "extensions": [
+        ".exe",
+        ".EXE",
+        ".com",
+        ".COM",
+        ".bat",
+        ".BAT",
+        ".conf",
+        ".CONF",
+        ".cue",
+        ".CUE",
+        ".iso",
+        ".ISO",
+        ".zip",
+        ".ZIP",
+        ".m3u",
+        ".M3U",
+        ".dosz",
+        ".DOSZ"
+      ],
+      "platform": "pc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ti99",
+      "fullname": "TI99",
+      "rom_dir": "ti99",
+      "extensions": [
+        ".ctg",
+        ".CTG"
+      ],
+      "platform": "ti99",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "supervision",
+      "fullname": "Supervision",
+      "rom_dir": "supervision",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".zip",
+        ".ZIP",
+        ".7z",
+        ".7Z"
+      ],
+      "platform": "supervision",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "doom",
+      "fullname": "Doom",
+      "rom_dir": "doom",
+      "extensions": [
+        ".wad",
+        ".WAD",
+        ".sh",
+        ".SH",
+        ".doom",
+        ".DOOM"
+      ],
+      "platform": "doom",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "wolf",
+      "fullname": "Wolfenstein",
+      "rom_dir": "wolf",
+      "extensions": [
+        ".wolf",
+        ".WOLF",
+        ".ecwolf",
+        ".ECWOLF"
+      ],
+      "platform": "pc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "arduboy",
+      "fullname": "Arduboy",
+      "rom_dir": "arduboy",
+      "extensions": [
+        ".hex",
+        ".HEX"
+      ],
+      "platform": "arduboy",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "easyrpg",
+      "fullname": "EasyRPG",
+      "rom_dir": "easyrpg",
+      "extensions": [
+        ".easyrpg",
+        ".EASYRPG",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "easyrpg",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "scv",
+      "fullname": "Super Cassette Vision",
+      "rom_dir": "scv",
+      "extensions": [
+        ".0",
+        ".bin",
+        ".BIN",
+        ".cart",
+        ".CART",
+        ".rom",
+        ".ROM",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "scv",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "microvision",
+      "fullname": "Microvision",
+      "rom_dir": "mv",
+      "extensions": [
+        ".bin",
+        ".BIN"
+      ],
+      "platform": "microvision",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "onscripter",
+      "fullname": "ONScripter",
+      "rom_dir": "onscripter",
+      "extensions": [
+        ".dat",
+        ".DAT",
+        ".txt",
+        ".TXT"
+      ],
+      "platform": "onscripter",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "native32",
+      "fullname": "native32",
+      "rom_dir": "native32",
+      "extensions": [
+        ".smf",
+        ".sgm",
+        ".ssl",
+        ".zip"
+      ],
+      "platform": "native32",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "spmp8000",
+      "fullname": "spmp8000",
+      "rom_dir": "spmp8000",
+      "extensions": [
+        ".bin",
+        ".BIN"
+      ],
+      "platform": "spmp8000",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "flash",
+      "fullname": "flash",
+      "rom_dir": "flash",
+      "extensions": [
+        ".swf",
+        ".SWF"
+      ],
+      "platform": "flash",
+      "runtime": "ruffle"
+    },
+    {
+      "name": "krkr2",
+      "fullname": "krkr2",
+      "rom_dir": "krkr2",
+      "extensions": [
+        ".xp3",
+        ".XP3"
+      ],
+      "platform": "krkr2",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "bbk",
+      "fullname": "BBK",
+      "rom_dir": "bbk",
+      "extensions": [
+        ".gam",
+        ".GAM"
+      ],
+      "platform": "bbk",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pymo",
+      "fullname": "pymo",
+      "rom_dir": "pymo",
+      "extensions": [
+        ".pymo"
+      ],
+      "platform": "pymo",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "pico-8",
+      "fullname": "PICO-8",
+      "rom_dir": "carts",
+      "extensions": [
+        ".png",
+        ".PNG",
+        ".p8",
+        ".P8"
+      ],
+      "platform": "pico-8",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "palm",
+      "fullname": "Palm",
+      "rom_dir": "palm",
+      "extensions": [
+        ".img",
+        ".IMG",
+        ".prc",
+        ".PRC"
+      ],
+      "platform": "palm",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "piece",
+      "fullname": "P/ECE",
+      "rom_dir": "piece",
+      "extensions": [
+        ".pex",
+        ".pfi",
+        ".PEX",
+        ".PFI"
+      ],
+      "platform": "piece",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "puzzlescript",
+      "fullname": "PuzzleScript",
+      "rom_dir": "puzzlescript",
+      "extensions": [
+        ".pz",
+        ".PZ",
+        ".pzp",
+        ".PZP"
+      ],
+      "platform": "puzzlescript",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "j2me",
+      "fullname": "J2ME",
+      "rom_dir": "j2me",
+      "extensions": [
+        ".jar",
+        ".JAR"
+      ],
+      "platform": "j2me",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "enterprise",
+      "fullname": "Enterprise 64/128",
+      "rom_dir": "enterprise",
+      "extensions": [
+        ".128",
+        ".bas",
+        ".BAS",
+        ".com",
+        ".COM",
+        ".dsk",
+        ".DSK",
+        ".dtf",
+        ".DTF",
+        ".img",
+        ".IMG",
+        ".tap",
+        ".TAP",
+        ".trn",
+        ".TRN"
+      ],
+      "platform": "ep128",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "videoton",
+      "fullname": "TV-Computer",
+      "rom_dir": "tvc",
+      "extensions": [
+        ".cas",
+        ".CAS"
+      ],
+      "platform": "tvc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "vircon32",
+      "fullname": "Vircon32",
+      "rom_dir": "vircon32",
+      "extensions": [
+        ".v32",
+        ".V32"
+      ],
+      "platform": "vircon32",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "thomson",
+      "fullname": "Theodore Thomson",
+      "rom_dir": "thomson",
+      "extensions": [
+        ".fd",
+        ".FD",
+        ".k7",
+        ".K7",
+        ".m5",
+        ".M5",
+        ".m7",
+        ".M7",
+        ".rom",
+        ".ROM",
+        ".sap",
+        ".SAP"
+      ],
+      "platform": "thomson",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "dragon32",
+      "fullname": "Dragon 32/64",
+      "rom_dir": "dragon32",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".cas",
+        ".CAS",
+        ".ccc",
+        ".CCC",
+        ".dsk",
+        ".DSK",
+        ".rom",
+        ".ROM",
+        ".wav",
+        ".WAV",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "dragon32",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "coco",
+      "fullname": "Color Computer 3",
+      "rom_dir": "coco3",
+      "extensions": [
+        ".bin",
+        ".BIN",
+        ".cas",
+        ".CAS",
+        ".ccc",
+        ".CCC",
+        ".dsk",
+        ".DSK",
+        ".rom",
+        ".ROM",
+        ".wav",
+        ".WAV",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "coco",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gametank",
+      "fullname": "GameTank",
+      "rom_dir": "gametank",
+      "extensions": [
+        ".7z",
+        ".7Z",
+        ".gtr",
+        ".GTR",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "gametank",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "wasm-4",
+      "fullname": "WASM-4",
+      "rom_dir": "wasm4",
+      "extensions": [
+        ".wasm",
+        ".WASM"
+      ],
+      "platform": "wasm4",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "lowresnx",
+      "fullname": "LowRes NX",
+      "rom_dir": "lowresnx",
+      "extensions": [
+        ".nx",
+        ".NX"
+      ],
+      "platform": "lowresnx",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "solarus",
+      "fullname": "Solarus",
+      "rom_dir": "solarus",
+      "extensions": [
+        ".solarus",
+        ".SOLARUS",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "solarus",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ports",
+      "fullname": "Ports",
+      "rom_dir": "ports",
+      "extensions": [
+        ".sh",
+        ".SH"
+      ],
+      "platform": "pc",
+      "runtime": "portmaster"
+    },
+    {
+      "name": "scummvm",
+      "fullname": "SCUMM Virtual Machine",
+      "rom_dir": "scummvm",
+      "extensions": [
+        ".scummvm",
+        ".SCUMMVM"
+      ],
+      "platform": "scummvm",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "uzebox",
+      "fullname": "Uzebox",
+      "rom_dir": "uzebox",
+      "extensions": [
+        ".uze",
+        ".UZE"
+      ],
+      "platform": "uzebox",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "videos",
+      "fullname": "Movies",
+      "rom_dir": "movies",
+      "extensions": [
+        ".mp4",
+        ".MP4",
+        ".avi",
+        ".AVI",
+        ".mpeg",
+        ".MPEG",
+        ".mkv",
+        ".MKV",
+        ".mov",
+        ".MOV"
+      ],
+      "platform": "videos",
+      "runtime": "standalone"
+    },
+    {
+      "name": "retroarch",
+      "fullname": "Retroarch",
+      "rom_dir": "cmds",
+      "extensions": [
+        ".sh",
+        ".SH"
+      ],
+      "platform": "ignore",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "ps2",
+      "fullname": "PlayStation 2",
+      "rom_dir": "ps2",
+      "extensions": [
+        ".chd",
+        ".CHD",
+        ".cso",
+        ".CSO",
+        ".ciso",
+        ".CISO",
+        ".iso",
+        ".ISO",
+        ".gz",
+        ".GZ",
+        ".elf",
+        ".ELF",
+        ".bin",
+        ".BIN",
+        ".mdf",
+        ".MDF",
+        ".nrg",
+        ".NRG",
+        ".dump",
+        ".DUMP",
+        ".img",
+        ".IMG"
+      ],
+      "platform": "ps2",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "gc",
+      "fullname": "Nintendo GameCube",
+      "rom_dir": "gc",
+      "extensions": [
+        ".iso",
+        ".ISO",
+        ".gcm",
+        ".GCM",
+        ".rvz",
+        ".RVZ",
+        ".wbfs",
+        ".WBFS",
+        ".dol",
+        ".DOL",
+        ".elf",
+        ".ELF",
+        ".7z",
+        ".7Z",
+        ".zip",
+        ".ZIP",
+        ".gcz",
+        ".GCZ",
+        ".wia",
+        ".WIA",
+        ".rva",
+        ".RVA"
+      ],
+      "platform": "gc",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "wii",
+      "fullname": "Nintendo Wii",
+      "rom_dir": "wii",
+      "extensions": [
+        ".iso",
+        ".ISO",
+        ".rvz",
+        ".RVZ",
+        ".wbfs",
+        ".WBFS",
+        ".wia",
+        ".WIA",
+        ".7z",
+        ".7Z",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "wii",
+      "runtime": "retroarch"
+    },
+    {
+      "name": "psvita",
+      "fullname": "Sony PlayStation Vita",
+      "rom_dir": "psvita",
+      "extensions": [
+        ".vpk",
+        ".VPK",
+        ".zip",
+        ".ZIP"
+      ],
+      "platform": "psvita",
+      "runtime": "standalone"
+    },
+    {
+      "name": "apps",
+      "fullname": "Pocket AIS Native Apps (retrohandle_toolchain)",
+      "rom_dir": "apps",
+      "extensions": [
+        ".sh",
+        ".SH",
+        ".elf",
+        ".ELF",
+        ".app",
+        ".APP"
+      ],
+      "platform": "apps",
+      "runtime": "toolchain"
+    },
+    {
+      "name": "psp",
+      "fullname": "PlayStation Portable",
+      "rom_dir": "psp",
+      "extensions": [
+        ".iso",
+        ".ISO",
+        ".cso",
+        ".CSO",
+        ".pbp",
+        ".PBP",
+        ".chd",
+        ".CHD"
+      ],
+      "platform": "psp",
+      "runtime": "standalone"
+    }
+  ]
+}

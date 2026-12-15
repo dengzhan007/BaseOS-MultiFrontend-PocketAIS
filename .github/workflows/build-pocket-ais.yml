@@ -33,6 +33,11 @@ jobs:
           python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py
           python3 tools/device_profile.py shell pocket-ais
 
+      - name: Verify 143-system catalog, eMMC whitelist & runtime launchers
+        run: |
+          chmod +x tools/test-offline-runtime.sh overlay/usr/sbin/baseos-launch-*
+          ./tools/test-offline-runtime.sh
+
       - name: Host-compile gptgrow/gptslot & verify eMMC guard + A/B GPT roundtrip
         run: |
           gcc -Wall -Wextra -O2 -o /tmp/gptgrow tools/gptgrow.c

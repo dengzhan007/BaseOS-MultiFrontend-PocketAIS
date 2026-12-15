@@ -1,0 +1,64 @@
+#!/bin/sh
+# baseos-launch-flash -- Launch Adobe Flash (.swf) games via Ruffle (ruffle-leafos)
+# on AISLPC Pocket AIS (RK3562, 1024x768 4:3 IPS).
+#
+# Usage:
+#   baseos-launch-flash [--dry-run] <game.swf> [extra-ruffle-args...]
+set -eu
+
+DRY_RUN=0
+if [ "${1:-}" = "--dry-run" ]; then
+  DRY_RUN=1
+  shift
+fi
+
+SWF="${1:-}"
+[ -n "$SWF" ] || { echo "usage: baseos-launch-flash [--dry-run] <game.swf> [args...]" >&2; exit 2; }
+shift
+
+TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+
+[ -f "$SWF" ] || [ -f "$TF_ROOT/Roms/flash/$SWF" ] || {
+  echo "baseos-launch-flash: SWF file not found: $SWF" >&2
+  exit 1
+}
+[ -f "$SWF" ] || SWF="$TF_ROOT/Roms/flash/$SWF"
+
+RUFFLE_BIN=""
+for cand in \
+  "${BASEOS_RUFFLE_BIN:-}" \
+  "$TF_ROOT/Apps/ruffle/ruffle_desktop" \
+  "$TF_ROOT/Apps/ruffle/ruffle" \
+  "/usr/bin/ruffle_desktop" \
+  "/usr/bin/ruffle"; do
+  [ -n "$cand" ] && [ -x "$cand" ] && { RUFFLE_BIN="$cand"; break; }
+done
+
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
+export WINIT_UNIX_BACKEND="${WINIT_UNIX_BACKEND:-kmsdrm}"
+
+if [ -n "$RUFFLE_BIN" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "MODE=tf-native"
+    echo "BIN=$RUFFLE_BIN"
+    echo "SWF=$SWF"
+    exit 0
+  fi
+  exec "$RUFFLE_BIN" --fullscreen --graphics gles --power high "$SWF" "$@"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "MODE=emmc-bridge"
+  echo "BIN=/usr/bin/ruffle_desktop"
+  echo "SWF=$SWF"
+  exit 0
+fi
+
+if [ -x "$BRIDGE" ] && "$BRIDGE" probe >/dev/null 2>&1; then
+  exec "$BRIDGE" exec /usr/bin/ruffle_desktop --fullscreen --graphics gles --power high "$SWF" "$@"
+fi
+
+echo "baseos-launch-flash: ruffle_desktop not found on TF card or eMMC bridge" >&2
+exit 127

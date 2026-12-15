@@ -1,0 +1,79 @@
+#!/bin/sh
+# baseos-launch-portmaster -- Launch a PortMaster port (.sh) on Pocket AIS (RK3562).
+#
+# Execution priority:
+#   1. If stock eMMC carries a whitelisted Rocknix-lineage OS (AISOS / AisRock /
+#      AURKNIX / ROCKNIX / JELOS), mount its SYSTEM squashfs read-only via
+#      baseos-emmc-bridge and run the port inside that glibc/Mali-G52 runtime,
+#      with /storage/roms/ports, /storage/.config, and /storage/roms/bios
+#      bound to the TF card (zero writes to /dev/mmcblk0).
+#   2. Otherwise, fall back to a native TF-card PortMaster runtime under
+#      /mnt/mmc/Roms/PORTS/PortMaster or /data/portmaster.
+#
+# Usage:
+#   baseos-launch-portmaster [--dry-run] <port-script.sh> [args...]
+set -eu
+
+DRY_RUN=0
+if [ "${1:-}" = "--dry-run" ]; then
+  DRY_RUN=1
+  shift
+fi
+
+PORT_SCRIPT="${1:-}"
+[ -n "$PORT_SCRIPT" ] || { echo "usage: baseos-launch-portmaster [--dry-run] <port.sh> [args...]" >&2; exit 2; }
+shift
+
+TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+
+# Resolve relative port names under TF card PORTS folders.
+if [ ! -f "$PORT_SCRIPT" ]; then
+  for dir in "$TF_ROOT/Roms/PORTS" "$TF_ROOT/Roms/ports" "$TF_ROOT/Games/Ports"; do
+    if [ -f "$dir/$PORT_SCRIPT" ]; then
+      PORT_SCRIPT="$dir/$PORT_SCRIPT"
+      break
+    fi
+  done
+fi
+[ -f "$PORT_SCRIPT" ] || { echo "baseos-launch-portmaster: port script not found: $PORT_SCRIPT" >&2; exit 1; }
+
+# Map TF-card path into chroot /storage/roms/ports/... when using eMMC bridge.
+PORT_BASE="$(basename "$PORT_SCRIPT")"
+BRIDGE_SCRIPT="/storage/roms/ports/$PORT_BASE"
+
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
+export DEVICE_NAME="PocketAIS"
+export DEVICE_ARCH="aarch64"
+export DISPLAY_WIDTH=1024
+export DISPLAY_HEIGHT=768
+
+USE_BRIDGE=0
+if [ -x "$BRIDGE" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    USE_BRIDGE="${BASEOS_MOCK_EMMC_BRIDGE:-1}"
+  elif "$BRIDGE" probe >/dev/null 2>&1; then
+    USE_BRIDGE=1
+  fi
+fi
+
+if [ "$USE_BRIDGE" -eq 1 ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "MODE=emmc-bridge"
+    echo "SCRIPT=$BRIDGE_SCRIPT"
+    echo "SDL_VIDEODRIVER=$SDL_VIDEODRIVER"
+    exit 0
+  fi
+  exec "$BRIDGE" exec /bin/sh "$BRIDGE_SCRIPT" "$@"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "MODE=tf-native"
+  echo "SCRIPT=$PORT_SCRIPT"
+  echo "SDL_VIDEODRIVER=$SDL_VIDEODRIVER"
+  exit 0
+fi
+
+export HOME="$TF_ROOT/Roms/PORTS"
+exec /bin/sh "$PORT_SCRIPT" "$@"

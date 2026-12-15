@@ -1,0 +1,64 @@
+#!/bin/sh
+# baseos-launch-toolchain -- Launch native ARM64 apps built with
+# gamely-code/retrohandle_toolchain (GCC 14.2 / Clang 19 glibc sysroot for AisOS/Rocknix).
+#
+# Reuses stock AISOS / AisRock / AURKNIX glibc + Mali-G52/SDL2 runtime read-only
+# via baseos-emmc-bridge when available, falling back to TF-card native execution
+# for statically linked binaries.
+#
+# Usage:
+#   baseos-launch-toolchain [--dry-run] <app.elf|app.sh> [args...]
+set -eu
+
+DRY_RUN=0
+if [ "${1:-}" = "--dry-run" ]; then
+  DRY_RUN=1
+  shift
+fi
+
+APP="${1:-}"
+[ -n "$APP" ] || { echo "usage: baseos-launch-toolchain [--dry-run] <app> [args...]" >&2; exit 2; }
+shift
+
+TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+
+[ -e "$APP" ] || [ -e "$TF_ROOT/Roms/apps/$APP" ] || {
+  echo "baseos-launch-toolchain: app not found: $APP" >&2
+  exit 1
+}
+[ -e "$APP" ] || APP="$TF_ROOT/Roms/apps/$APP"
+
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
+export RETROHANDLE_DEVICE="pocket-ais"
+export RETROHANDLE_SOC="rk3562"
+export RETROHANDLE_SCREEN="1024x768"
+
+USE_BRIDGE=0
+if [ -x "$BRIDGE" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    USE_BRIDGE="${BASEOS_MOCK_EMMC_BRIDGE:-1}"
+  elif "$BRIDGE" probe >/dev/null 2>&1; then
+    USE_BRIDGE=1
+  fi
+fi
+
+if [ "$USE_BRIDGE" -eq 1 ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "MODE=emmc-bridge"
+    echo "APP=$APP"
+    echo "RETROHANDLE_DEVICE=$RETROHANDLE_DEVICE"
+    exit 0
+  fi
+  exec "$BRIDGE" exec "$APP" "$@"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "MODE=tf-native"
+  echo "APP=$APP"
+  echo "RETROHANDLE_DEVICE=$RETROHANDLE_DEVICE"
+  exit 0
+fi
+
+exec "$APP" "$@"
