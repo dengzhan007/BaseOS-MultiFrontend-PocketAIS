@@ -34,6 +34,8 @@ git -C "$SRC" checkout -q FETCH_HEAD
 echo "Applying Pocket AIS patches ($MODE)..."
 git -C "$SRC" apply --check "$HERE/uboot/patches/0001-pocket-ais-back-key-emmc-dualboot.patch"
 git -C "$SRC" apply "$HERE/uboot/patches/0001-pocket-ais-back-key-emmc-dualboot.patch"
+git -C "$SRC" apply --check "$HERE/uboot/patches/0003-pocket-ais-home-key-usb-storage.patch"
+git -C "$SRC" apply "$HERE/uboot/patches/0003-pocket-ais-home-key-usb-storage.patch"
 
 if [ "$MODE" = "falcon" ]; then
   git -C "$SRC" apply --check "$HERE/uboot/patches/0002-pocket-ais-spl-falcon-back-key-fallback.patch"

@@ -34,6 +34,14 @@ if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p3 /data 2>/dev/null; then
 	/bin/mount -t tmpfs tmpfs /data
 fi
 
+# Check for USB Mass Storage boot (HOME key + USB-C, or /data/usb-storage-next-boot).
+if [ -x /usr/sbin/baseos-usb-storage ] && /usr/sbin/baseos-usb-storage --should-enter; then
+	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+	/bin/rm -f /data/usb-storage-next-boot 2>/dev/null || :
+	echo /dev/mmcblk1p4 > /run/usb-storage-device
+	/usr/sbin/baseos-usb-storage --start /dev/mmcblk1p4 >/dev/kmsg 2>&1 &
+fi
+
 # RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
 /usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
 /usr/sbin/baseos-rk817-audio 2>/dev/null || :
@@ -55,6 +63,7 @@ fi
 	/bin/sleep 2
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 &
+	[ -s /run/usb-storage-device ] || /usr/sbin/baseos-usb-storage --watch >/dev/null 2>&1 &
 	(
 		if /usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1; then
 			if [ ! -f /data/baseos/emmc-roms-hook.prompted ] && [ -x /usr/sbin/baseos-emmc-roms-hook ]; then

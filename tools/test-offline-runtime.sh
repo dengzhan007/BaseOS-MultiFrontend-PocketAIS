@@ -117,3 +117,23 @@ if grep -q 'BASEOS-AIS-TF-ROMS' "$MOCK_STORAGE/.config/autostart.sh"; then
   exit 1
 fi
 echo "baseos-emmc-roms-hook lifecycle OK"
+
+echo "=== 6. Verify baseos-usb-storage safety & triggers ==="
+UMS="$HERE/overlay/usr/sbin/baseos-usb-storage"
+chmod +x "$UMS"
+# Must hard-refuse internal eMMC
+! "$UMS" --start --dry-run /dev/mmcblk0
+! "$UMS" --start --dry-run /dev/mmcblk0p1
+# Must accept TF card BASEOS-AIS partition
+out_ums="$("$UMS" --start --dry-run /dev/mmcblk1p4)"
+echo "$out_ums" | grep -qx "DEVICE=/dev/mmcblk1p4"
+# Must detect baseos.usb_storage=1 from cmdline
+printf 'root=/dev/mmcblk1p2 baseos.usb_storage=1 quiet\n' > "$TMP/fake-cmdline"
+BASEOS_CMDLINE_FILE="$TMP/fake-cmdline" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
+# Must detect /data/usb-storage-next-boot flag
+printf 'root=/dev/mmcblk1p2 quiet\n' > "$TMP/fake-cmdline-normal"
+: > "$TMP/next-boot-flag"
+BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/next-boot-flag" "$UMS" --should-enter
+# Must NOT trigger on normal boot
+! BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
+echo "baseos-usb-storage tests OK"

@@ -1,0 +1,37 @@
+diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
+index e863044..77528e4 100644
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -531,9 +531,22 @@ int board_late_init(void)
+ #ifdef CONFIG_ROCKCHIP_USB_BOOT
+ 	boot_from_udisk();
+ #endif
++/* Pocket AIS HOME key: GPIO1_D4 (gpio1 @ 0xff620000, v2 ext_port @ 0x70, bit 28, active-low). */
++	{
++		static int pocket_ais_home_held;
++		if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
++			udelay(1000);
++			if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
++				pocket_ais_home_held = 1;
++				env_set("baseos_usb_storage", "1");
++				printf("[BaseOS] HOME key held (GPIO1_D4=0): skipping charge display -> USB storage\n");
++			}
++		}
+ #ifdef CONFIG_DM_CHARGE_DISPLAY
+-	charge_display();
++		if (!pocket_ais_home_held)
++			charge_display();
+ #endif
++	}
+ 
+ #ifdef CONFIG_ROCKCHIP_MINIDUMP
+ 	rk_minidump_init();
+@@ -1547,6 +1560,8 @@ char *board_fdt_chosen_bootargs(void *fdt)
+ 	/* Add after extlinux has replaced bootargs, so diagnostics reach Linux. */
+ 	charge_display_add_bootargs();
+ #endif
++	if (env_get("baseos_usb_storage"))
++		env_update("bootargs", "baseos.usb_storage=1");
+ 	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */
+ 	bootargs_add_android(verbose);
+ 

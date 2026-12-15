@@ -1,0 +1,179 @@
+#!/bin/sh
+# baseos-usb-storage -- RK3562 Pocket AIS USB Mass Storage Gadget (ConfigFS DWC3).
+#
+# Safety guarantees:
+#   - STRICTLY exports only the TF card BASEOS-AIS data partition (/dev/mmcblk1p4).
+#   - HARD REFUSAL on /dev/mmcblk0* (internal eMMC) to protect stock OS.
+#   - Coordinates with frontend-session via /run/usb-storage-{device,ready,failed}.
+#
+# Usage:
+#   baseos-usb-storage --should-enter       # exit 0 if boot-time USB storage requested
+#   baseos-usb-storage --start [--dry-run] [block-dev]
+#   baseos-usb-storage --watch              # powered-on HOME + USB-C hot-plug watcher
+set -eu
+
+DEFAULT_DEV="/dev/mmcblk1p4"
+NEXT_BOOT_FLAG="${BASEOS_USB_NEXT_BOOT_FLAG:-/data/usb-storage-next-boot}"
+CMDLINE_FILE="${BASEOS_CMDLINE_FILE:-/proc/cmdline}"
+RUN_DIR="${BASEOS_RUN_DIR:-/run}"
+
+refuse_emmc() {
+  case "$1" in
+    /dev/mmcblk0|/dev/mmcblk0p*)
+      echo "baseos-usb-storage: REFUSING to export internal eMMC ($1)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+home_key_held_sysfs() {
+  # Check RK3562 GPIO1_D4 (gpio1 pin 28 = Linux gpiochip1 offset 28, or gpio 60)
+  # if exported, or return 1 when unavailable.
+  for g in /sys/class/gpio/gpio60/value; do
+    if [ -r "$g" ] && [ "$(cat "$g" 2>/dev/null || echo 1)" = "0" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+do_should_enter() {
+  if [ -f "$NEXT_BOOT_FLAG" ]; then
+    return 0
+  fi
+  if [ -r "$CMDLINE_FILE" ] && grep -qw 'baseos.usb_storage=1' "$CMDLINE_FILE" 2>/dev/null; then
+    return 0
+  fi
+  if home_key_held_sysfs; then
+    return 0
+  fi
+  return 1
+}
+
+do_start() {
+  dry_run=0
+  if [ "${1:-}" = "--dry-run" ]; then
+    dry_run=1
+    shift
+  fi
+  dev="${1:-$DEFAULT_DEV}"
+  refuse_emmc "$dev"
+
+  if [ "$dry_run" -eq 1 ]; then
+    echo "MODE=usb-mass-storage"
+    echo "DEVICE=$dev"
+    echo "PRODUCT=Pocket AIS BASEOS-AIS"
+    return 0
+  fi
+
+  mkdir -p "$RUN_DIR"
+  echo "$dev" > "$RUN_DIR/usb-storage-device"
+
+  # Wait briefly for TF card partition node to appear.
+  w=0
+  while [ ! -b "$dev" ] && [ "$w" -lt 20 ]; do
+    sleep 1
+    w=$((w + 1))
+  done
+  if [ ! -b "$dev" ]; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: block device not found: $dev" >&2
+    return 1
+  fi
+
+  # Ensure p4 is not mounted locally before handing it to the USB host.
+  if grep -q "^$dev " /proc/mounts 2>/dev/null; then
+    umount "$dev" 2>/dev/null || {
+      : > "$RUN_DIR/usb-storage-failed"
+      echo "baseos-usb-storage: refusing to export busy mounted device $dev" >&2
+      return 1
+    }
+  fi
+
+  # Load configfs & mass_storage modules if built as modules.
+  modprobe libcomposite 2>/dev/null || true
+  modprobe usb_f_mass_storage 2>/dev/null || true
+
+  # Mount configfs and configure USB Mass Storage Gadget.
+  if ! grep -q ' /sys/kernel/config ' /proc/mounts 2>/dev/null; then
+    mount -t configfs none /sys/kernel/config 2>/dev/null || true
+  fi
+
+  G="/sys/kernel/config/usb_gadget/baseos_ums"
+  if [ ! -d /sys/kernel/config/usb_gadget ]; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: configfs usb_gadget unavailable" >&2
+    return 1
+  fi
+
+  udc="$(ls /sys/class/udc 2>/dev/null | head -n 1 || true)"
+  if [ -z "$udc" ]; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: no UDC controller found under /sys/class/udc" >&2
+    return 1
+  fi
+
+  mkdir -p "$G"
+  echo 0x2207 > "$G/idVendor"
+  echo 0x0010 > "$G/idProduct"
+  echo 0x0100 > "$G/bcdDevice"
+  echo 0x0200 > "$G/bcdUSB"
+
+  mkdir -p "$G/strings/0x409"
+  echo "BaseOS-PocketAIS" > "$G/strings/0x409/serialnumber"
+  echo "AISLPC" > "$G/strings/0x409/manufacturer"
+  echo "Pocket AIS BASEOS-AIS" > "$G/strings/0x409/product"
+
+  mkdir -p "$G/configs/c.1/strings/0x409"
+  echo "USB Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
+  echo 500 > "$G/configs/c.1/MaxPower"
+
+  mkdir -p "$G/functions/mass_storage.usb0"
+  echo 1 > "$G/functions/mass_storage.usb0/stall"
+  echo 0 > "$G/functions/mass_storage.usb0/lun.0/cdrom"
+  echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
+  echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
+  echo "$dev" > "$G/functions/mass_storage.usb0/lun.0/file"
+
+  ln -sf "$G/functions/mass_storage.usb0" "$G/configs/c.1/mass_storage.usb0"
+  echo "$udc" > "$G/UDC"
+
+  : > "$RUN_DIR/usb-storage-ready"
+  echo "baseos-usb-storage: exported $dev via UDC $udc"
+}
+
+read_usb_online() {
+  for p in /sys/class/power_supply/*usb*/online /sys/class/power_supply/*ac*/online /sys/class/power_supply/rk817-charger/online; do
+    if [ -r "$p" ]; then
+      cat "$p" 2>/dev/null && return 0
+    fi
+  done
+  echo 0
+}
+
+do_watch() {
+  prev="$(read_usb_online)"
+  while :; do
+    sleep 1
+    cur="$(read_usb_online)"
+    if [ "$prev" = "0" ] && [ "$cur" = "1" ]; then
+      if home_key_held_sysfs; then
+        mount -o remount,rw,noatime /data 2>/dev/null || true
+        : > "$NEXT_BOOT_FLAG"
+        sync
+        exec /usr/sbin/baseos-reboot
+      fi
+    fi
+    prev="$cur"
+  done
+}
+
+case "${1:-}" in
+  --should-enter) do_should_enter ;;
+  --start) shift; do_start "$@" ;;
+  --watch) do_watch ;;
+  *)
+    echo "usage: baseos-usb-storage {--should-enter|--start [--dry-run] [dev]|--watch}" >&2
+    exit 2
+    ;;
+esac

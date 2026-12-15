@@ -119,7 +119,7 @@ while ! mountpoint -q "$SD" 2>/dev/null; do
 		CARD_MISSING=1
 		break
 	fi
-	for dev in /dev/mmcblk1p1 /dev/mmcblk1p4; do
+	for dev in /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
 		[ -b "$dev" ] || continue
 		mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" "$SD" 2>/dev/null && break
 		mount -t auto -o noatime "$dev" "$SD" 2>/dev/null && break
