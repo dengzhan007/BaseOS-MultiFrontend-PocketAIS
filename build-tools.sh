@@ -4,7 +4,7 @@
 # Uses an alpine:3.20 (linux/arm64) container so all binaries are statically linked
 # against musl with zero host glibc dependency on the RK3562 rootfs.
 #
-# Binaries built:
+# Binaries & assets produced:
 #   work/tools/busybox                (Alpine busybox-static)
 #   work/tools/e2fsck                 (e2fsprogs 1.47.2, static)
 #   work/tools/gptgrow                (first-boot p4 GPT expander, static)
@@ -13,6 +13,8 @@
 #   work/tools/baseos-boot-anim       (boot animation helper, static)
 #   work/tools/fbsplash               (framebuffer splash, static + freetype)
 #   work/tools/baseos-control-center  (native framebuffer control center, static + freetype)
+#   work/tools/boot.ttf               (Lexend primary UI font for fbsplash & control center)
+#   work/tools/boot-cjk.ttc           (WenQuanYi Zen Hei CJK UI font)
 #   work/tools/dropbearmulti          (dropbear 2024.85 SSH/SCP server & client, static)
 #   work/tools/sftp-server            (OpenSSH 10.4p1 SFTP subsystem, static)
 #   work/tools/curl                   (curl 8.21.0 static HTTPS client + OpenSSL/zlib)
@@ -31,19 +33,29 @@ ALPINE_IMAGE="${BASEOS_ALPINE_IMAGE:-alpine:3.20}"
 
 echo "Building static aarch64 tools in $ALPINE_IMAGE (linux/arm64)..."
 
-# 1. Core BaseOS C tools, BusyBox, and Dropbear.
+# 1. Core BaseOS C tools, BusyBox, UI fonts, and Dropbear.
 docker run --rm --platform linux/arm64 \
   -v "$HERE":/repo:ro \
   -v "$OUT":/out \
   "$ALPINE_IMAGE" sh -euc '
   apk add --no-cache \
     build-base pkgconf ca-certificates tar xz bzip2 curl \
-    busybox-static \
+    busybox-static font-wqy-zenhei \
     freetype-dev freetype-static \
     zlib-dev zlib-static libpng-static bzip2-static brotli-static \
     linux-headers
 
   cp /bin/busybox.static /out/busybox
+
+  # Stage UI fonts required by fbsplash and baseos-control-center.
+  if [ ! -s /out/boot.ttf ]; then
+    curl -fsSL --retry 3 --retry-delay 2 \
+      "https://raw.githubusercontent.com/dengzhan007/BaseOS-MultiFrontend/09ad4f917eed7dd04a96069a888af389ef81a6d2/assets/boot.ttf" \
+      -o /out/boot.ttf
+  fi
+  if [ ! -s /out/boot-cjk.ttc ]; then
+    cp /usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc /out/boot-cjk.ttc
+  fi
 
   CFLAGS="-static -O2 -Wall -Wextra"
   FT_FLAGS="$(pkg-config --static --cflags --libs freetype2)"
@@ -240,7 +252,7 @@ else
   '
 fi
 
-# Verify all binaries are statically linked executables.
+# Verify all binaries are statically linked executables and UI fonts are present.
 for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
            fbsplash baseos-control-center dropbearmulti curl sftp-server \
            adbd avahi-daemon; do
@@ -254,6 +266,8 @@ for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
   fi
 done
 [ -s "$OUT/ca-certificates.crt" ] || { echo "build-tools: ca-certificates.crt missing or empty" >&2; exit 1; }
+[ -s "$OUT/boot.ttf" ] || { echo "build-tools: boot.ttf missing or empty" >&2; exit 1; }
+[ -s "$OUT/boot-cjk.ttc" ] || { echo "build-tools: boot-cjk.ttc missing or empty" >&2; exit 1; }
 
 "$HERE/tools/tools-stamp.sh" > "$OUT/.stamp"
 echo "Built static aarch64 tools in $OUT:"
