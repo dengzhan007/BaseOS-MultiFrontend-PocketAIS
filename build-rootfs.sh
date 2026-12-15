@@ -16,10 +16,12 @@ for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
     exit 1
   }
 done
-[ -s "$TOOLS/ca-certificates.crt" ] || {
-  echo "build-rootfs: missing $TOOLS/ca-certificates.crt — run ./build-tools.sh first" >&2
-  exit 1
-}
+for asset in ca-certificates.crt boot.ttf boot-cjk.ttc; do
+  [ -s "$TOOLS/$asset" ] || {
+    echo "build-rootfs: missing $TOOLS/$asset — run ./build-tools.sh first" >&2
+    exit 1
+  }
+done
 
 if [ ! -f "$TOOLS/.stamp" ] || ! "$HERE/tools/tools-stamp.sh" | cmp -s - "$TOOLS/.stamp"; then
   echo "build-rootfs: work/tools is stale — re-run ./build-tools.sh" >&2
@@ -48,11 +50,13 @@ chmod 1777 "$STAGE/tmp"
 # Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
 cp -a "$HERE/overlay/." "$STAGE/"
 
-# Install compiled static aarch64 binaries.
+# Install compiled static aarch64 binaries and UI fonts.
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
 ln -sf /bin/busybox "$STAGE/usr/bin/busybox"
 install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
+install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/baseos/boot.ttf"
+install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
 install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
 install -m 0644 "$TOOLS/ca-certificates.crt" "$STAGE/etc/ssl/certs/ca-certificates.crt"
 install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
