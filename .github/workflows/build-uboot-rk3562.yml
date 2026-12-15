@@ -13,6 +13,10 @@ on:
       - '.github/workflows/build-uboot-rk3562.yml'
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -33,7 +37,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             gcc-aarch64-linux-gnu bc bison flex libssl-dev \
             device-tree-compiler python3 python3-pyelftools swig \
-            libpython3-dev make git
+            libpython3-dev make git curl
 
       - name: Build RK3562 U-Boot & SPL (${{ matrix.mode }})
         run: |
