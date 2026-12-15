@@ -3,6 +3,8 @@
 #
 # Runs completely rootless using mke2fs -d, mkfs.vfat, mtools, dd, and tools/mkgpt.py.
 # Usage: ./build-image.sh [target]
+# Optional:
+#   BASEOS_UBOOT_BIN=/path/to/rk3562-uboot-16m.bin  Override bootloader blob
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +20,13 @@ done
 
 WORK="$HERE/work/$TARGET"
 FW_DIR="$WORK/firmware"
-UBOOT_BIN="$FW_DIR/rk3562-uboot-16m.bin"
+if [ -n "${BASEOS_UBOOT_BIN:-}" ]; then
+  UBOOT_BIN="$BASEOS_UBOOT_BIN"
+elif [ -f "$WORK/uboot-standard/rk3562-uboot-16m.bin" ]; then
+  UBOOT_BIN="$WORK/uboot-standard/rk3562-uboot-16m.bin"
+else
+  UBOOT_BIN="$FW_DIR/rk3562-uboot-16m.bin"
+fi
 KERNEL_IMG="$FW_DIR/Image"
 DTB_IMG="$FW_DIR/$PROFILE_DTB"
 ROOTFS_TAR="$WORK/rootfs.tar"
@@ -28,6 +36,8 @@ OUT="$WORK/baseos-$TARGET.img"
 for req in "$UBOOT_BIN" "$KERNEL_IMG" "$DTB_IMG" "$ROOTFS_TAR" "$EXTLINUX"; do
   [ -f "$req" ] || { echo "build-image: missing $req" >&2; exit 1; }
 done
+
+echo "Using bootloader blob: $UBOOT_BIN ($(wc -c < "$UBOOT_BIN") bytes)"
 
 # 4-partition RK3562 A/B GPT geometry (512-byte sectors):
 #   LBA 64..32767      U-Boot (16 MiB gap)
@@ -108,6 +118,7 @@ BaseOS-MultiFrontend for AISLPC Pocket AIS (RK3562)
 - Place BIOS files under BIOS/
 - Place frontend packages under Frontends/
 - Hold Back key at power-on to boot stock OS on internal eMMC
+- Hold HOME key while plugging USB-C to enter exclusive USB Mass Storage mode
 EOF
 mcopy -i "$BASEOS_IMG" "$TMP/README.txt" ::/README.txt
 dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
