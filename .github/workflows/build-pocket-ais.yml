@@ -7,6 +7,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -81,6 +85,7 @@ jobs:
   build-uboot-standard:
     name: Build Self-Compiled Standard U-Boot (rkbin)
     needs: offline-tests
+    # Keep on x86_64 because rkbin/tools/boot_merger is an x86_64 binary.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,7 +114,8 @@ jobs:
   build-pocket-ais:
     name: Build Pocket AIS Image & .bosupd
     needs: [ offline-tests, build-uboot-standard ]
-    runs-on: ubuntu-latest
+    # Native ARM64 runner eliminates QEMU emulation overhead for static arm64 tool builds.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
@@ -119,10 +125,21 @@ jobs:
           name: uboot-standard-internal-${{ github.run_id }}
           path: work/pocket-ais/uboot-standard
 
-      - name: Set up QEMU for arm64 container builds
-        uses: docker/setup-qemu-action@v3
+      - name: Cache static aarch64 userspace tools
+        uses: actions/cache@v4
         with:
-          platforms: arm64
+          path: work/tools
+          key: pocket-ais-tools-arm64-${{ hashFiles('build-tools.sh', 'src/*.c', 'src/*.h', 'src/adbd-patches/*', 'tools/*.c', 'tools/*.h', 'tools/tools-stamp.sh') }}
+          restore-keys: |
+            pocket-ais-tools-arm64-
+
+      - name: Cache RK3562 boot & Wi-Fi firmware blobs
+        uses: actions/cache@v4
+        with:
+          path: work/pocket-ais/firmware
+          key: pocket-ais-fw-${{ hashFiles('tools/fetch-rk3562-firmware.sh', 'devices.json') }}
+          restore-keys: |
+            pocket-ais-fw-
 
       - name: Install host image composition tools
         run: |
