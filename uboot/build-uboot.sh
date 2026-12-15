@@ -57,11 +57,11 @@ if [ ! -f "$SRC/arch/arm/dts/rk3562-pocket-ais.dts" ]; then
   echo 'CONFIG_DEFAULT_DEVICE_TREE="rk3562-evb"' >> "$EXTRA_FRAG"
 fi
 
-MAKE_COMMON="ARCH=arm CROSS_COMPILE=$CROSS_COMPILE HOSTCFLAGS=-fcommon KCFLAGS=-Wno-error"
+MAKE_COMMON="ARCH=arm CROSS_COMPILE=$CROSS_COMPILE KCFLAGS=-Wno-error"
 
 echo "Configuring rk3562_pocket_ais_defconfig + $MODE fragment..."
 # shellcheck disable=SC2086
-make -C "$SRC" $MAKE_COMMON rk3562_pocket_ais_defconfig
+make -C "$SRC" $MAKE_COMMON HOSTCC="gcc -fcommon" rk3562_pocket_ais_defconfig
 
 if [ "$MODE" = "falcon" ]; then
   (
@@ -82,7 +82,7 @@ else
   )
 fi
 # shellcheck disable=SC2086
-make -C "$SRC" $MAKE_COMMON olddefconfig
+make -C "$SRC" $MAKE_COMMON HOSTCC="gcc -fcommon" olddefconfig
 
 echo "Verifying key Kconfig symbols..."
 grep -E '^(CONFIG_SPL_KERNEL_BOOT|CONFIG_SPL_AB|CONFIG_SPL_GZIP|CONFIG_DM_CHARGE_DISPLAY|CONFIG_BOOTDELAY|# CONFIG_DEBUG_UART)' "$SRC/.config" || true
@@ -90,7 +90,7 @@ grep -E '^(CONFIG_SPL_KERNEL_BOOT|CONFIG_SPL_AB|CONFIG_SPL_GZIP|CONFIG_DM_CHARGE
 echo "Building U-Boot & SPL (ARCH=arm CROSS_COMPILE=$CROSS_COMPILE)..."
 NPROC="$(nproc 2>/dev/null || echo 4)"
 # shellcheck disable=SC2086
-make -C "$SRC" -j"$NPROC" $MAKE_COMMON u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin
+make -C "$SRC" -j"$NPROC" $MAKE_COMMON HOSTCC="gcc -fcommon" u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin
 
 cp "$SRC/u-boot-nodtb.bin" "$OUT/"
 cp "$SRC/u-boot.dtb" "$OUT/"
