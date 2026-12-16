@@ -13,16 +13,11 @@ elif command -v blkid >/dev/null 2>&1; then
   BASEOS_DEV="$(blkid -L "$BASEOS_LABEL" 2>/dev/null || true)"
 fi
 
-# Strictly require LABEL=BASEOS-AIS (never fall back to generic mmcblk1p4).
+# Strictly require LABEL=BASEOS-AIS (never fall back to generic partition numbers).
 [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] || exit 0
 
-# If ROCKNIX/AISOS mounted p1 (BASEOS_BOOT) onto /storage/roms, detach it first.
-if grep -qE '^/dev/mmcblk1p1[[:space:]]+/storage/roms[[:space:]]' /proc/mounts 2>/dev/null; then
-  umount -l /storage/roms 2>/dev/null || true
-fi
-
-# Reuse existing mount point (e.g. /var/media/BASEOS-AIS) or mount it ourselves.
-BASEOS_MNT="$(awk -v dev="$BASEOS_DEV" '$1 == dev { print $2; exit }' /proc/mounts 2>/dev/null || true)"
+# Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
+BASEOS_MNT="$(awk -v dev="$BASEOS_DEV" '$1 == dev && $2 != "/storage/roms" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
 if [ -z "$BASEOS_MNT" ]; then
   BASEOS_MNT="/var/media/$BASEOS_LABEL"
   mkdir -p "$BASEOS_MNT"
@@ -41,10 +36,13 @@ for cand in "$BASEOS_MNT/Roms" "$BASEOS_MNT/roms"; do
 done
 [ -n "$ROMS_SRC" ] || exit 0
 
-mkdir -p /storage/roms
-if ! grep -q " /storage/roms " /proc/mounts 2>/dev/null; then
-  mount --bind "$ROMS_SRC" /storage/roms 2>/dev/null || exit 0
+# Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms before binding BaseOS Roms/.
+if grep -q " /storage/roms " /proc/mounts 2>/dev/null; then
+  umount -l /storage/roms 2>/dev/null || true
 fi
+
+mkdir -p /storage/roms
+mount --bind "$ROMS_SRC" /storage/roms 2>/dev/null || exit 0
 
 # Optionally bind BIOS folder into /storage/roms/bios if present and not already mounted.
 for bios_cand in "$BASEOS_MNT/BIOS" "$BASEOS_MNT/bios"; do
