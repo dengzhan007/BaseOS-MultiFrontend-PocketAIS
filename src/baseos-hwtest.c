@@ -340,7 +340,7 @@ static int run_audio_test(void)
         return 1;
     }
 
-    /* 0.5s pleasant two-note chime: 440 Hz (0.22s) + 660 Hz (0.28s) */
+    /* 0.5s gentle two-note chime: 440 Hz (0.22s) + 660 Hz (0.28s) */
     const unsigned long total_frames = rate / 2;
     int16_t *buf = (int16_t *)malloc(total_frames * 2 * sizeof(int16_t));
     if (!buf) {
@@ -354,7 +354,7 @@ static int run_audio_test(void)
         double env = 1.0;
         if (i < 480) env = (double)i / 480.0;
         else if (i > total_frames - 2400) env = (double)(total_frames - i) / 2400.0;
-        int16_t s = (int16_t)(sin(2.0 * 3.14159265358979323846 * freq * t) * 12000.0 * env);
+        int16_t s = (int16_t)(sin(2.0 * 3.14159265358979323846 * freq * t) * 1200.0 * env);
         buf[i * 2] = s;
         buf[i * 2 + 1] = s;
     }
