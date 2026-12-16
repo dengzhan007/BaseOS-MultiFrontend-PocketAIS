@@ -168,7 +168,6 @@ PRUNE_EXACT = {
     "libgbm1", "libglvnd0", "libopengl0", "libwayland-egl1", "libvulkan1",
     "mesa-vulkan-drivers", "libopenal-data", "fontconfig-config",
     "libwacom-common", "libwacom-bin", "libglib2.0-data",
-    "libsndio7.0", "libjack-jackd2-0", "libjack0",
 }
 
 PRUNE_PREFIXES = (
@@ -176,7 +175,7 @@ PRUNE_PREFIXES = (
     "pulseaudio", "pipewire", "wireplumber", "fluid-soundfont",
     "timgm6mb-soundfont", "soundfont-", "libllvm", "libclang", "libclc",
     "libz3-", "libqt5", "libqt6", "libgtk", "mesa-", "libgl1-", "libegl-",
-    "libgles", "libvulkan", "gcc-", "libpam", "libsemanage",
+    "libgles", "libvulkan", "gcc-", "libsemanage",
 )
 
 def is_pruned(pkg: str) -> bool:
@@ -207,6 +206,7 @@ for required, candidates in SEED_GROUPS:
             break
     if chosen is None:
         if required:
+            print(f"::error::build-usr-lib missing required package: {candidates}")
             sys.exit(f"build-usr-lib: none of required packages found: {candidates}")
         continue
     seeds.append(chosen)
@@ -300,6 +300,7 @@ if [ -d "$TMP/extract/usr/share/alsa" ]; then
   tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
     -cf "$OUT_ALSA" -C "$TMP/extract/usr/share" alsa
 else
+  echo "::error::build-usr-lib missing /usr/share/alsa from libasound2-data"
   echo "build-usr-lib: missing /usr/share/alsa from libasound2-data" >&2
   exit 1
 fi
@@ -356,11 +357,9 @@ for entry in os.listdir(mlib):
         present.add(entry)
 
 # Also check subdirectories like pulseaudio/ or alsa-lib/ if any.
-extra_dirs = []
 for entry in os.listdir(mlib):
     full = os.path.join(mlib, entry)
     if os.path.isdir(full) and not os.path.islink(full):
-        extra_dirs.append(full)
         for sub in os.listdir(full):
             if os.path.exists(os.path.join(full, sub)):
                 present.add(sub)
@@ -387,6 +386,7 @@ required_libs = [
 ]
 missing_req = [lib for lib in required_libs if lib not in present]
 if missing_req:
+    print(f"::error::build-usr-lib missing required libs: {', '.join(missing_req)}")
     sys.exit(f"build-usr-lib: missing required libraries: {', '.join(missing_req)}")
 
 # Check DT_NEEDED for every ELF .so directly in aarch64-linux-gnu.
@@ -409,6 +409,8 @@ for entry in sorted(os.listdir(mlib)):
             missing.setdefault(dep, []).append(entry)
 
 if missing:
+    summary = "; ".join(f"{dep} ({','.join(users[:2])})" for dep, users in sorted(missing.items())[:12])
+    print(f"::error::build-usr-lib unresolved DT_NEEDED: {summary}")
     print("build-usr-lib: UNRESOLVED DT_NEEDED dependencies:", file=sys.stderr)
     for dep, users in sorted(missing.items()):
         print(f"  {dep}  (needed by: {', '.join(users[:5])})", file=sys.stderr)
@@ -419,10 +421,16 @@ PYEOF
 
 # Native arm64 dynamic-linker smoke check on critical frontend libraries.
 LD_SO="$MLIB/ld-linux-aarch64.so.1"
+LIB_PATH="$MLIB"
+for d in "$MLIB"/*/; do
+  [ -d "$d" ] && LIB_PATH="$LIB_PATH:${d%/}"
+done
 for so in libmali.so.1 libSDL2-2.0.so.0 libSDL2_image-2.0.so.0 libSDL2_ttf-2.0.so.0 libSDL2_mixer-2.0.so.0 libasound.so.2 libfreetype.so.6 libcurl.so.4 libssl.so.3; do
-  if "$LD_SO" --inhibit-cache --library-path "$MLIB" --list "$MLIB/$so" | grep -q "not found"; then
+  if "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$MLIB/$so" | grep -q "not found"; then
+    miss="$("$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$MLIB/$so" | grep "not found" | tr '\n' ';')"
+    echo "::error::build-usr-lib ld.so missing for $so: $miss"
     echo "build-usr-lib: ld-linux-aarch64.so.1 reported missing dep for $so:" >&2
-    "$LD_SO" --inhibit-cache --library-path "$MLIB" --list "$MLIB/$so" >&2
+    "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$MLIB/$so" >&2
     exit 1
   fi
 done
@@ -459,6 +467,7 @@ mv "$OUT_SQFS.tmp" "$OUT_SQFS"
 SQFS_MB="$(du -m "$OUT_SQFS" | cut -f1)"
 echo "Built $OUT_SQFS (${SQFS_MB} MiB)"
 if [ "$SQFS_MB" -gt 140 ]; then
+  echo "::error::build-usr-lib usr-lib.sqfs (${SQFS_MB} MiB) exceeds 140 MiB budget"
   echo "build-usr-lib: $OUT_SQFS (${SQFS_MB} MiB) exceeds 140 MiB safety budget for 256 MiB rootfs slot" >&2
   exit 1
 fi
