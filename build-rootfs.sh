@@ -102,8 +102,8 @@ link_bb /bin \
   usleep vi watch zcat
 
 link_bb /sbin \
-  blkid devmem fdisk fsck getty halt hwclock ifconfig init insmod ip klogd \
-  losetup lsmod mdev mkswap modprobe pivot_root poweroff reboot route swapoff \
+  blkid blockdev devmem fdisk fsck getty halt hwclock ifconfig init insmod ip klogd \
+  losetup lsmod mdev mkfs.vfat mkswap modprobe pivot_root poweroff reboot route swapoff \
   swapon switch_root sysctl syslogd udhcpc
 
 link_bb /usr/bin \
