@@ -59,5 +59,5 @@
 - [ ] **轨道 B（极速扩展包）**：基于已完成的 RKDevTool eMMC 备份，实测 `CONFIG_SPL_KERNEL_BOOT=y` + SPL 级 `GPIO2_A0`/充电回退 U-Boot，目标冷启 **3.5–4.5 秒**
 
 ### M4：发布分层打包
-- [ ] `build-all.sh` 输出标准版产物：`BaseOS-MultiFrontend-PocketAIS-<ver>.img.zip` + `.bosupd`
+- [ ] `build-all.sh` 输出标准版产物：`BaseOS-MultiFrontend-PocketAIS-<ver>.img.zip` + `.aisupd`
 - [ ] 独立输出进阶加速产物：`BaseOS-PocketAIS-FastBoot-SPL-<ver>.zip`（含自动备份、刷写、一键还原脚本与 RKDevTool 救砖说明）
