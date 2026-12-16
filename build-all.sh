@@ -33,6 +33,9 @@ for target in $TARGETS; do
   echo
   echo "=============================== $target ($VERSION / $BASEOS_BUILD)"
   "$HERE/tools/fetch-rk3562-firmware.sh" "$target"
+  if [ "${BASEOS_SKIP_USR_LIB:-0}" != "1" ]; then
+    "$HERE/build-usr-lib.sh" "$target"
+  fi
   "$HERE/build-rootfs.sh" "$target"
   "$HERE/build-image.sh" "$target"
   "$HERE/build-update.sh" "$target"
