@@ -12,8 +12,8 @@
  *   Init:   0x20=4, 0x21=8, 0x22=12 (Pocket AIS), 0x23=16 LEDs
  *   Modes:  1=G, 2=B, 3=R, 4=Cyan, 5=Yellow, 6=Magenta, 7=White,
  *           8=Rainbow scroll, 9=Off, 17..23=Breath color, 24=Breath rainbow
- *   Bri:    6 hardware levels 1..6 -> bytes 52..47 (0x34..0x2F, byte = 53 - level)
- *           (level 1 = dimmest 0x34, level 6 = brightest 0x2F; 0 = off)
+ *   Bri:    3 hardware levels 1..3 -> bytes 51..49 (0x33..0x31, byte = 52 - level)
+ *           (1=Low/0x33, 2=Mid/0x32, 3=High/0x31; 0=off)
  *
  * Usage:
  *   baseos-ledd --daemon                  Run background socket daemon
@@ -46,9 +46,9 @@
 
 #define CMD_INIT_12      0x22
 #define MODE_OFF         9
-#define BRI_MAX          6
+#define BRI_MAX          3
 #define DEFAULT_MODE_ID  4
-#define DEFAULT_BRI      4
+#define DEFAULT_BRI      2
 
 /* Adjacent RGB color wheel: only 1 RGB channel toggles per step */
 static const int k_wheel_modes[6] = {
@@ -79,7 +79,7 @@ static int clamp_int(int v, int lo, int hi) {
 	return v;
 }
 
-/* Normalize brightness: 0=off, 1..6=hardware levels, 7..255=legacy scale -> 1..6 */
+/* Normalize brightness: 0=off, 1..3=hardware levels, 4..255=legacy scale -> 1..3 */
 static int normalize_bri(int raw) {
 	if (raw <= 0) return 0;
 	if (raw <= BRI_MAX) return raw;
@@ -246,8 +246,8 @@ static void led_set_mode_bri(led_ctx_t *ctx, int mode_id, int bri, int repeat, b
 	led_ensure_powered(ctx);
 
 	if (bri >= 1 && bri <= BRI_MAX && (force || ctx->cur_bri != bri)) {
-		/* Hardware-verified 6 levels: level 1..6 -> bytes 52..47 (0x34..0x2F) */
-		uint8_t b = (uint8_t)(53 - bri);
+		/* Hardware-verified 3 levels: 1=Low(51/0x33), 2=Mid(50/0x32), 3=High(49/0x31) */
+		uint8_t b = (uint8_t)(52 - bri);
 		uart_send_byte(ctx, b, repeat);
 		ctx->cur_bri = bri;
 		if (repeat == 1) usleep(1500);
@@ -290,7 +290,7 @@ static void apply_saved(led_ctx_t *ctx) {
 	led_set_mode_bri(ctx, ctx->cfg_mode, ctx->cfg_bri, 6, true);
 }
 
-/* Map 0..255 RGB to (7-color mode_id, 0..6 hardware brightness) */
+/* Map 0..255 RGB to (7-color mode_id, 0..3 hardware brightness) */
 static void rgb_to_mcu(int r, int g, int b, int *out_mode, int *out_bri) {
 	r = clamp_int(r, 0, 255);
 	g = clamp_int(g, 0, 255);
@@ -300,14 +300,15 @@ static void rgb_to_mcu(int r, int g, int b, int *out_mode, int *out_bri) {
 	if (g > peak) peak = g;
 	if (b > peak) peak = b;
 
-	if (peak < 16) {
+	if (peak < 20) {
 		*out_mode = MODE_OFF;
 		*out_bri = 0;
 		return;
 	}
 
-	*out_bri = 1 + ((peak - 16) * (BRI_MAX - 1)) / 239;
-	*out_bri = clamp_int(*out_bri, 1, BRI_MAX);
+	if (peak < 100) *out_bri = 1;
+	else if (peak < 185) *out_bri = 2;
+	else *out_bri = 3;
 
 	int thresh = peak / 2;
 	int mask = ((r >= thresh) ? 1 : 0) |
@@ -342,7 +343,6 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 		ctx->quiet_since_ms = 0;
 	} else {
 		ctx->prev_env = ctx->env;
-		/* Smooth attack + gentle decay to avoid harsh jumps */
 		if ((double)lvl > ctx->env)
 			ctx->env = ctx->env * 0.45 + (double)lvl * 0.55;
 		else
@@ -350,13 +350,13 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 	}
 	ctx->last_audio_ms = t;
 
-	/* Quiet passage -> smoothly enter native MCU hardware breathing after 1.5s */
+	/* Quiet passage -> smoothly enter native MCU stepless breathing after 1.5s */
 	if (ctx->env < 10.0) {
 		if (ctx->quiet_since_ms == 0) ctx->quiet_since_ms = t;
 		if (t - ctx->quiet_since_ms >= 1500) {
 			if (!ctx->audio_breathing) {
 				int bm = static_to_breath(k_wheel_modes[ctx->wheel_idx]);
-				led_set_mode_bri(ctx, bm, 2, 2, false);
+				led_set_mode_bri(ctx, bm, 1, 2, false);
 				ctx->audio_breathing = true;
 			}
 			return;
@@ -366,14 +366,11 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 		ctx->audio_breathing = false;
 	}
 
-	/* Map envelope 0..100 to 6 hardware levels 1..6 (never hard-blinks to OFF mid-song) */
+	/* Map envelope 0..100 to 3 hardware levels 1..3 (keeps soft level-1 glow, no blackouts) */
 	int bri;
-	if (ctx->env < 20.0) bri = 1;
-	else if (ctx->env < 36.0) bri = 2;
-	else if (ctx->env < 52.0) bri = 3;
-	else if (ctx->env < 68.0) bri = 4;
-	else if (ctx->env < 84.0) bri = 5;
-	else bri = 6;
+	if (ctx->env < 38.0) bri = 1;
+	else if (ctx->env < 72.0) bri = 2;
+	else bri = 3;
 
 	/* Pick target hue on the 6-step color wheel, stepping only 1 adjacent hue at a time */
 	if (has_bands) {
@@ -388,7 +385,6 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 			ctx->target_wheel_idx = (treb >= 75) ? 4 : 3; /* Blue / Cyan */
 		}
 	} else {
-		/* Advance 1 adjacent wheel step on clear beats (min 350 ms between hue shifts) */
 		if (((double)lvl - ctx->prev_env >= 18.0) && (t - ctx->last_beat_ms >= 350)) {
 			ctx->target_wheel_idx = (ctx->wheel_idx + 1) % 6;
 			ctx->last_beat_ms = t;
@@ -409,17 +405,17 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 }
 
 static void run_demo(led_ctx_t *ctx) {
-	/* Smooth 6-level brightness ramp + adjacent color-wheel glide (~5s) */
+	/* Smooth 3-level brightness pulse + adjacent color-wheel glide (~4.5s) */
 	ctx->audio_active = false;
 	ctx->audio_breathing = false;
 	led_ensure_powered(ctx);
 
-	static const int ramp[] = { 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 };
+	static const int ramp[] = { 1, 2, 3, 2, 1 };
 	for (int w = 0; w < 6 && !g_quit; w++) {
 		int mode = k_wheel_modes[w];
 		for (size_t i = 0; i < sizeof(ramp) / sizeof(ramp[0]) && !g_quit; i++) {
 			led_set_mode_bri(ctx, mode, ramp[i], 1, false);
-			usleep(75000); /* 75 ms per brightness step -> smooth 6-level pulse */
+			usleep(140000);
 		}
 	}
 	apply_saved(ctx);
