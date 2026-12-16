@@ -1,32 +1,49 @@
 #!/bin/sh
-# baseos-led -- Pocket AIS joystick RGB LED control via UART1 (/dev/ttyS1) + vcc-led regulator.
-# Uses stock mcu_led protocol (extracted read-only from eMMC SYSTEM and cached in /data/led/mcu_led).
+# baseos-led -- Pocket AIS joystick RGB LED control via native baseos-ledd daemon.
+# Zero eMMC dependency: speaks UART1 (/dev/ttyS1, 9600 8N1) directly via /usr/sbin/baseos-ledd
+# and /run/baseos-led.sock.
 #
 # Usage:
-#   baseos-led [apply]       Power on vcc-led, init MCU, restore saved mode & brightness
-#   baseos-led mode <NAME>   Set LED mode (LED_OFF, LED_G, LED_B, LED_R, LED_G_B, LED_R_G,
-#                            LED_B_R, LED_R_B_G, LED_SCROLLING, LED_BREATH_*, LED_BREATH)
-#   baseos-led bri <0-255>   Set brightness and persist
-#   baseos-led off           Turn off LEDs and persist MODE=LED_OFF
-#   baseos-led stop          Turn off LEDs for shutdown/reboot without changing /data/led.conf
-#   baseos-led status        Print current mode, brightness, and vcc-led state
+#   baseos-led [apply]                  Restore saved mode & brightness from /data/led.conf
+#   baseos-led mode <NAME>              Set LED mode (LED_OFF, green/blue/red/cyan/yellow/magenta/white,
+#                                       rainbow, breath, LED_BREATH_*, etc.) and persist
+#   baseos-led bri <1-4>                Set hardware brightness (1=25% .. 4=100%; 0=off) and persist
+#   baseos-led rgb <r> <g> <b>          Stream 0..255 RGB color to LEDs (non-persistent, low latency)
+#   baseos-led audio <lvl> [b m t]      Stream music-reactive 0..100 level (and optional bass/mid/treble)
+#   baseos-led beat <lvl> [color]       Instant beat pulse (non-persistent)
+#   baseos-led demo                     Run 4.6-second smooth 4-level + color-wheel pulse demo
+#   baseos-led restore                  Restore saved static mode immediately
+#   baseos-led off                      Turn off LEDs and persist MODE=LED_OFF
+#   baseos-led stop                     Turn off LEDs for shutdown/reboot without changing /data/led.conf
+#   baseos-led daemon                   Start baseos-ledd background daemon if not running
+#   baseos-led status                   Print current mode, brightness, vcc-led, and daemon state
 
-UART_DEV=/dev/ttyS1
 LED_POWER=/sys/kernel/debug/regulator/vcc-led/enable
+SOCK=/run/baseos-led.sock
 CFG=/data/led.conf
-CACHE_DIR=/data/led
-CACHE_BIN="$CACHE_DIR/mcu_led"
+LEDD=/usr/sbin/baseos-ledd
 DEFAULT_MODE=LED_G_B
-DEFAULT_BRI=128
+DEFAULT_BRI=3
+
+normalize_bri() {
+	b="${1:-}"
+	case "$b" in ''|*[!0-9]*) echo "$DEFAULT_BRI"; return 0 ;; esac
+	if [ "$b" -le 0 ]; then
+		echo 0
+	elif [ "$b" -le 4 ]; then
+		echo "$b"
+	else
+		[ "$b" -gt 255 ] && b=255
+		echo $(( 1 + (b - 1) * 3 / 254 ))
+	fi
+}
 
 load_cfg() {
 	MODE="$DEFAULT_MODE"
 	BRI="$DEFAULT_BRI"
 	[ -r "$CFG" ] && . "$CFG" 2>/dev/null || :
-	case "$BRI" in
-		''|*[!0-9]*) BRI="$DEFAULT_BRI" ;;
-	esac
-	[ "$BRI" -gt 255 ] && BRI=255
+	BRI="$(normalize_bri "$BRI")"
+	[ "$BRI" -eq 0 ] && BRI="$DEFAULT_BRI"
 }
 
 save_cfg() {
@@ -34,134 +51,94 @@ save_cfg() {
 	printf 'MODE=%s\nBRI=%s\n' "$MODE" "$BRI" > "$CFG" 2>/dev/null || :
 }
 
-set_power() {
-	[ -w "$LED_POWER" ] && printf '%s\n' "$1" > "$LED_POWER" 2>/dev/null || :
+send_cmd() {
+	[ -x "$LEDD" ] || return 1
+	"$LEDD" --send "$1"
 }
 
-ensure_mcu_led() {
-	if [ -x /usr/bin/mcu_led ]; then
-		echo /usr/bin/mcu_led
-		return 0
-	fi
-	if [ -x "$CACHE_BIN" ]; then
-		echo "$CACHE_BIN"
-		return 0
-	fi
-	# Extract mcu_led read-only from stock eMMC SYSTEM once and cache in /data/led/.
-	if [ -x /usr/sbin/baseos-emmc-bridge ]; then
-		was_mounted=0
-		grep -q ' /run/emmc-sys ' /proc/mounts 2>/dev/null && was_mounted=1
-		if [ "$was_mounted" -eq 1 ] || /usr/sbin/baseos-emmc-bridge mount >/dev/null 2>&1; then
-			if [ -f /run/emmc-sys/usr/bin/mcu_led ]; then
-				mkdir -p "$CACHE_DIR" 2>/dev/null || :
-				if cp /run/emmc-sys/usr/bin/mcu_led "$CACHE_BIN.tmp" 2>/dev/null; then
-					chmod 0755 "$CACHE_BIN.tmp" 2>/dev/null || :
-					mv "$CACHE_BIN.tmp" "$CACHE_BIN" 2>/dev/null || :
-				fi
-			fi
-			[ "$was_mounted" -eq 0 ] && /usr/sbin/baseos-emmc-bridge unmount >/dev/null 2>&1 || :
-		fi
-	fi
-	[ -x "$CACHE_BIN" ] && { echo "$CACHE_BIN"; return 0; }
-	return 1
-}
-
-mode_to_id() {
+mode_valid() {
 	case "$1" in
-		LED_G|green)             echo 1 ;;
-		LED_B|blue)              echo 2 ;;
-		LED_R|red)               echo 3 ;;
-		LED_G_B|cyan)            echo 4 ;;
-		LED_R_G|yellow)          echo 5 ;;
-		LED_B_R|magenta)         echo 6 ;;
-		LED_R_B_G|white)         echo 7 ;;
-		LED_SCROLLING|rainbow)   echo 8 ;;
-		LED_OFF|off)             echo 9 ;;
-		LED_BREATH_G)            echo 17 ;;
-		LED_BREATH_B)            echo 18 ;;
-		LED_BREATH_R)            echo 19 ;;
-		LED_BREATH_G_B)          echo 20 ;;
-		LED_BREATH_R_G)          echo 21 ;;
-		LED_BREATH_B_R)          echo 22 ;;
-		LED_BREATH_R_B_G)        echo 23 ;;
-		LED_BREATH|breath)       echo 24 ;;
-		*)                       return 1 ;;
+		LED_G|green|g|1|\
+		LED_B|blue|b|2|\
+		LED_R|red|r|3|\
+		LED_G_B|cyan|c|4|\
+		LED_R_G|yellow|y|5|\
+		LED_B_R|magenta|purple|m|6|\
+		LED_R_B_G|white|w|7|\
+		LED_SCROLLING|rainbow|scroll|8|\
+		LED_OFF|off|9|\
+		LED_BREATH_G|breath_g|17|\
+		LED_BREATH_B|breath_b|18|\
+		LED_BREATH_R|breath_r|19|\
+		LED_BREATH_G_B|breath_c|20|\
+		LED_BREATH_R_G|breath_y|21|\
+		LED_BREATH_B_R|breath_m|22|\
+		LED_BREATH_R_B_G|breath_w|23|\
+		LED_BREATH|breath|24)
+			return 0 ;;
+		*)
+			return 1 ;;
 	esac
 }
 
-run_mcu() {
-	bin="$(ensure_mcu_led 2>/dev/null || true)"
-	[ -n "$bin" ] && [ -e "$UART_DEV" ] || return 1
-	"$bin" "$UART_DEV" "$@" >/dev/null 2>&1
-}
-
-do_apply() {
-	load_cfg
-	if [ "$MODE" = "LED_OFF" ] || [ "$MODE" = "off" ]; then
-		run_mcu chgmode 9 6 || :
-		set_power 0
+do_daemon() {
+	[ -x "$LEDD" ] || return 1
+	if [ -S "$SOCK" ] && pidof baseos-ledd >/dev/null 2>&1; then
 		return 0
 	fi
-	set_power 1
-	id="$(mode_to_id "$MODE" 2>/dev/null || echo 4)"
-	run_mcu init 12 6 || :
-	run_mcu bri "$BRI" 6 || :
-	run_mcu chgmode "$id" 6 || :
+	"$LEDD" --daemon >/dev/null 2>&1 &
 }
 
 do_mode() {
 	m="${1:-}"
-	id="$(mode_to_id "$m" 2>/dev/null)" || {
-		echo "usage: baseos-led mode <LED_OFF|LED_G|LED_B|LED_R|LED_G_B|LED_R_G|LED_B_R|LED_R_B_G|LED_SCROLLING|LED_BREATH_*|LED_BREATH>" >&2
+	if ! mode_valid "$m"; then
+		echo "usage: baseos-led mode <off|green|blue|red|cyan|yellow|magenta|white|rainbow|breath|LED_*>" >&2
 		return 2
-	}
+	fi
 	load_cfg
 	MODE="$m"
 	save_cfg
-	if [ "$id" = "9" ]; then
-		run_mcu chgmode 9 6 || :
-		set_power 0
-	else
-		set_power 1
-		run_mcu init 12 6 || :
-		run_mcu bri "$BRI" 6 || :
-		run_mcu chgmode "$id" 6 || :
-	fi
+	send_cmd "mode $m"
 }
 
 do_bri() {
-	b="${1:-}"
-	case "$b" in ''|*[!0-9]*) echo "usage: baseos-led bri <0-255>" >&2; return 2 ;; esac
-	[ "$b" -le 255 ] || { echo "brightness must be 0-255" >&2; return 2; }
+	raw="${1:-}"
+	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led bri <0-4>" >&2; return 2 ;; esac
+	b="$(normalize_bri "$raw")"
 	load_cfg
+	if [ "$b" -eq 0 ]; then
+		MODE=LED_OFF
+		save_cfg
+		send_cmd "off"
+		return $?
+	fi
 	BRI="$b"
 	save_cfg
-	[ "$MODE" != "LED_OFF" ] && [ "$MODE" != "off" ] && set_power 1
-	run_mcu bri "$BRI" 6 || :
-}
-
-do_stop() {
-	run_mcu chgmode 9 6 || :
-	set_power 0
+	send_cmd "bri $BRI"
 }
 
 do_status() {
 	load_cfg
 	pwr="$(cat "$LED_POWER" 2>/dev/null || echo ?)"
-	has_bin=no
-	[ -x /usr/bin/mcu_led ] || [ -x "$CACHE_BIN" ] && has_bin=yes
-	echo "MODE=$MODE BRI=$BRI VCC_LED=$pwr MCU_LED=$has_bin"
+	daemon=no
+	[ -S "$SOCK" ] && pidof baseos-ledd >/dev/null 2>&1 && daemon=yes
+	echo "MODE=$MODE BRI=$BRI VCC_LED=$pwr DAEMON=$daemon SOCK=$SOCK"
 }
 
 case "${1:-apply}" in
-	apply) do_apply ;;
+	apply|restore) send_cmd "apply" ;;
 	mode) shift; do_mode "${1:-}" ;;
 	bri) shift; do_bri "${1:-}" ;;
+	rgb) shift; send_cmd "rgb ${1:-0} ${2:-0} ${3:-0}" ;;
+	audio) shift; send_cmd "audio $*" ;;
+	beat) shift; send_cmd "beat $*" ;;
+	demo) send_cmd "demo" ;;
 	off) do_mode LED_OFF ;;
-	stop) do_stop ;;
+	stop) send_cmd "stop" ;;
+	daemon) do_daemon ;;
 	status) do_status ;;
 	*)
-		echo "usage: baseos-led {apply|mode <NAME>|bri <0-255>|off|stop|status}" >&2
+		echo "usage: baseos-led {apply|mode <NAME>|bri <0-4>|rgb <r> <g> <b>|audio <lvl> [b m t]|beat <lvl> [color]|demo|restore|off|stop|daemon|status}" >&2
 		exit 2
 		;;
 esac

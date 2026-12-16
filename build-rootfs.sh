@@ -8,7 +8,7 @@ TARGET="${1:-pocket-ais}"
 eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 TOOLS="$HERE/work/tools"
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd \
            fbsplash baseos-control-center dropbearmulti curl sftp-server \
            adbd avahi-daemon; do
   [ -x "$TOOLS/$bin" ] || {
@@ -63,6 +63,7 @@ install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
 install -m 0755 "$TOOLS/gptgrow" "$STAGE/usr/sbin/gptgrow"
 install -m 0755 "$TOOLS/gptslot" "$STAGE/usr/sbin/gptslot"
 install -m 0755 "$TOOLS/baseos-boot-anim" "$STAGE/usr/sbin/baseos-boot-anim"
+install -m 0755 "$TOOLS/baseos-ledd" "$STAGE/usr/sbin/baseos-ledd"
 install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
 install -m 0755 "$TOOLS/dropbearmulti" "$STAGE/usr/sbin/dropbearmulti"
 for n in dropbear dropbearkey dbclient scp; do

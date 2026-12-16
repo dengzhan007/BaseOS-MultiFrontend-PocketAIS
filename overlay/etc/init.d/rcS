@@ -79,11 +79,11 @@ fi
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 	/usr/sbin/baseos-fan apply 2>/dev/null || :
 	/usr/sbin/baseos-rk817-audio watch >/dev/null 2>&1 &
+	/usr/sbin/baseos-ledd --daemon >/dev/null 2>&1 &
 	[ -x /etc/init.d/dev ] && /etc/init.d/dev >/dev/null 2>&1 &
 	[ -s /run/usb-storage-device ] || /usr/sbin/baseos-usb-storage --watch >/dev/null 2>&1 &
 	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 &
 	(
-		/usr/sbin/baseos-led apply >/dev/null 2>&1 || :
 		if /usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1; then
 			if [ ! -f /data/baseos/emmc-roms-hook.prompted ] && [ -x /usr/sbin/baseos-emmc-roms-hook ]; then
 				if [ "$(/usr/sbin/baseos-emmc-roms-hook status 2>/dev/null || true)" = "not-installed" ]; then
