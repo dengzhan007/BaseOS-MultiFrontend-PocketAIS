@@ -11,6 +11,7 @@
 #   work/tools/gptslot                (A/B root slot geometry & flip, static)
 #   work/tools/boot-clock             (boot timing helper, static)
 #   work/tools/baseos-boot-anim       (boot animation helper, static)
+#   work/tools/baseos-ledd            (native UART1 joystick RGB LED daemon, static)
 #   work/tools/fbsplash               (framebuffer splash, static + freetype)
 #   work/tools/baseos-control-center  (native framebuffer control center, static + freetype)
 #   work/tools/boot.ttf               (Lexend primary UI font for fbsplash & control center)
@@ -64,10 +65,11 @@ docker run --rm --platform linux/arm64 \
   gcc $CFLAGS -o /out/gptslot /repo/tools/gptslot.c
   gcc $CFLAGS -o /out/boot-clock /repo/src/boot-clock.c
   gcc $CFLAGS -o /out/baseos-boot-anim /repo/src/baseos-boot-anim.c
+  gcc $CFLAGS -o /out/baseos-ledd /repo/src/baseos-ledd.c
   gcc $CFLAGS -o /out/fbsplash /repo/src/fbsplash.c $FT_FLAGS -lm
   gcc $CFLAGS -o /out/baseos-control-center /repo/src/baseos-control-center.c $FT_FLAGS -lm
 
-  strip /out/gptgrow /out/gptslot /out/boot-clock /out/baseos-boot-anim \
+  strip /out/gptgrow /out/gptslot /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd \
         /out/fbsplash /out/baseos-control-center
 
   # Build static e2fsck (same pinned version & SHA-256 as upstream BaseOS-MultiFrontend).
@@ -102,7 +104,7 @@ docker run --rm --platform linux/arm64 \
   fi
 
   chmod 0755 /out/busybox /out/e2fsck /out/gptgrow /out/gptslot \
-             /out/boot-clock /out/baseos-boot-anim \
+             /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd \
              /out/fbsplash /out/baseos-control-center /out/dropbearmulti
 '
 
@@ -253,7 +255,7 @@ else
 fi
 
 # Verify all binaries are statically linked executables and UI fonts are present.
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd \
            fbsplash baseos-control-center dropbearmulti curl sftp-server \
            adbd avahi-daemon; do
   [ -x "$OUT/$bin" ] || { echo "build-tools: missing executable $OUT/$bin" >&2; exit 1; }
