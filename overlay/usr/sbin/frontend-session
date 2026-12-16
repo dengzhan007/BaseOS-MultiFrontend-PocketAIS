@@ -101,12 +101,19 @@ if [ -s /run/usb-storage-device ]; then
 		storage_wait=$((storage_wait + 1))
 	done
 	if [ -e /run/usb-storage-ready ]; then
-		important_splash -1 "USB STORAGE READY: UNPLUG WHEN IDLE"
+		important_splash -1 "USB STORAGE READY: UNPLUG OR HOLD BACK 2S TO REBOOT"
 	else
 		log "USB storage gadget did not become ready"
-		important_splash -1 "USB STORAGE FAILED: POWER OFF"
+		important_splash -1 "USB STORAGE FAILED: UNPLUG OR HOLD BACK 2S TO REBOOT"
 	fi
-	while :; do sleep 3600; done
+	if [ -x /usr/sbin/baseos-control-center ]; then
+		/usr/sbin/baseos-control-center --wait-usb-exit || true
+	else
+		while :; do sleep 3600; done
+	fi
+	important_splash -1 "EXITING USB STORAGE - REBOOTING"
+	/usr/sbin/baseos-usb-storage --stop 2>/dev/null || true
+	exec /usr/sbin/baseos-reboot
 fi
 
 # The card should already be mounted by rcS; retry here covers slow cards
@@ -538,19 +545,20 @@ EOF
 				export BASEOS_GAMES_DIR BASEOS_SAVES_DIR BASEOS_BIOS_DIR BASEOS_CHEATS_DIR
 				export BASEOS_OVERLAYS_DIR BASEOS_SHADERS_DIR BASEOS_LAUNCHER
 
-				if [ -x /usr/sbin/baseos-frontend-paths ] &&
-				   { { [ -s "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ] &&
-				       [ ! -L "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ] &&
-				       [ ! "$FRONTEND_PROGRAM_ROOT" -nt "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ]; } ||
-				     /usr/sbin/baseos-frontend-paths scan "$SD" "$FRONTEND_PATHMAP_ID" \
-						"$FRONTEND_PROGRAM_ROOT" >/dev/null 2>&1; }; then
-					BASEOS_FRONTEND_PATHMAP=$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf
-					export BASEOS_FRONTEND_PATHMAP
-					if /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
-						"$BASEOS_FRONTEND_PATHMAP" "$BASEOS_USERDATA_DIR" "$BASEOS_INSTANCE_DIR" >/dev/null 2>&1; then
-						log "shared Games/Saves and per-profile userdata paths applied for $SELECTED"
-					else
-						log "WARNING: frontend path map could not be applied for $SELECTED"
+				if [ -x /usr/sbin/baseos-frontend-paths ]; then
+					if { [ -s "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ] &&
+					       [ ! -L "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ] &&
+					       [ ! "$FRONTEND_PROGRAM_ROOT" -nt "$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf" ]; } ||
+					     /usr/sbin/baseos-frontend-paths scan "$SD" "$FRONTEND_PATHMAP_ID" \
+							"$FRONTEND_PROGRAM_ROOT" >/dev/null 2>&1; then
+						BASEOS_FRONTEND_PATHMAP=$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf
+						export BASEOS_FRONTEND_PATHMAP
+						if /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
+							"$BASEOS_FRONTEND_PATHMAP" "$BASEOS_USERDATA_DIR" "$BASEOS_INSTANCE_DIR" >/dev/null 2>&1; then
+							log "shared Games/Saves and per-profile userdata paths applied for $SELECTED"
+						else
+							log "WARNING: frontend path map could not be applied for $SELECTED"
+						fi
 					fi
 				fi
 				log "selected BaseOS frontend profile $SELECTED ($FRONTEND_CATALOG_KIND, priority=$FRONTEND_PRIORITY)"
