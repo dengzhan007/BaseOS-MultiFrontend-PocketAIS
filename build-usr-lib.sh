@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build work/<target>/usr-lib/usr-lib.sqfs (ARM64 shared runtime + Mali-G52 Bifrost)
-# plus usr-share-alsa.tar and ld.so.cache for AISLPC Pocket AIS (RK3562).
+# plus usr-share-alsa.tar, usr-sbin-wifi.tar, baseos-hwtest, and ld.so.cache
+# for AISLPC Pocket AIS (RK3562).
 #
 # Runs natively on an arm64 Debian/Ubuntu host (such as GitHub Actions
 # ubuntu-24.04-arm) without Docker or root privileges.
@@ -16,6 +17,8 @@ WORK="$HERE/work/$TARGET"
 OUT_DIR="$WORK/usr-lib"
 OUT_SQFS="$OUT_DIR/usr-lib.sqfs"
 OUT_ALSA="$OUT_DIR/usr-share-alsa.tar"
+OUT_WIFI_BINS="$OUT_DIR/usr-sbin-wifi.tar"
+OUT_HWTEST="$OUT_DIR/baseos-hwtest"
 OUT_CACHE="$OUT_DIR/ld.so.cache"
 STAMP_FILE="$OUT_DIR/.stamp"
 
@@ -26,17 +29,19 @@ LIBMALI_FILE="$OUT_DIR/$LIBMALI_NAME"
 
 mkdir -p "$OUT_DIR"
 
-SCRIPT_HASH="$(sha256sum "$0" | cut -d' ' -f1)"
+SCRIPT_HASH="$(cat "$0" "$HERE/src/baseos-hwtest.c" | sha256sum | cut -d' ' -f1)"
 if [ "${BASEOS_FORCE_USR_LIB:-0}" != "1" ] \
    && [ -s "$OUT_SQFS" ] \
    && [ -s "$OUT_ALSA" ] \
+   && [ -s "$OUT_WIFI_BINS" ] \
+   && [ -x "$OUT_HWTEST" ] \
    && [ -f "$STAMP_FILE" ] \
    && [ "$(cat "$STAMP_FILE")" = "$SCRIPT_HASH" ]; then
   echo "Reusing cached $OUT_SQFS ($(du -h "$OUT_SQFS" | cut -f1))"
   exit 0
 fi
 
-for cmd in apt-cache apt-get dpkg-deb mksquashfs readelf python3 curl tar; do
+for cmd in apt-cache apt-get dpkg-deb mksquashfs readelf python3 curl tar gcc; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "build-usr-lib: required tool missing: $cmd" >&2
     exit 1
@@ -152,6 +157,9 @@ SEED_GROUPS = [
     (False, ["libminizip1t64", "libminizip1"]),
     (True, ["libncursesw6"]),
     (True, ["libtinfo6"]),
+    # Wi-Fi userspace (wpa_supplicant, wpa_cli, iw)
+    (True, ["wpasupplicant"]),
+    (True, ["iw"]),
 ]
 
 # Mesa/GL/EGL/GBM/Vulkan MUST be excluded so libmali owns EGL/GLES/GBM.
@@ -305,6 +313,36 @@ else
   exit 1
 fi
 
+# Save Wi-Fi userspace binaries (wpa_supplicant, wpa_cli, wpa_passphrase, iw) for rootfs.
+WIFI_STAGE="$TMP/wifi-bins"
+mkdir -p "$WIFI_STAGE/sbin" "$WIFI_STAGE/bin"
+for bin in wpa_supplicant wpa_cli iw; do
+  found=""
+  for dir in "$TMP/extract/sbin" "$TMP/extract/usr/sbin" "$TMP/extract/bin" "$TMP/extract/usr/bin"; do
+    if [ -f "$dir/$bin" ]; then
+      found="$dir/$bin"
+      break
+    fi
+  done
+  if [ -z "$found" ]; then
+    echo "::error::build-usr-lib missing Wi-Fi binary: $bin"
+    echo "build-usr-lib: missing Wi-Fi binary: $bin" >&2
+    exit 1
+  fi
+  install -m 0755 "$found" "$WIFI_STAGE/sbin/$bin"
+done
+for dir in "$TMP/extract/usr/bin" "$TMP/extract/bin" "$TMP/extract/sbin" "$TMP/extract/usr/sbin"; do
+  if [ -f "$dir/wpa_passphrase" ]; then
+    install -m 0755 "$dir/wpa_passphrase" "$WIFI_STAGE/bin/wpa_passphrase"
+    break
+  fi
+done
+tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
+  -cf "$OUT_WIFI_BINS" -C "$WIFI_STAGE" .
+
+# Compile lightweight dynamic ARM64 GPU/ALSA hardware self-test binary.
+gcc -O2 -Wall -Wextra -o "$OUT_HWTEST" "$HERE/src/baseos-hwtest.c" -ldl -lm
+
 # 5. Strip Mesa GL/EGL/GBM/wayland-egl and non-runtime dev/tool files.
 rm -rf \
   "$MLIB"/libEGL* "$MLIB"/libGLES* "$MLIB"/libGL.so* "$MLIB"/libGLX* \
@@ -434,7 +472,16 @@ for so in libmali.so.1 libSDL2-2.0.so.0 libSDL2_image-2.0.so.0 libSDL2_ttf-2.0.s
     exit 1
   fi
 done
-echo "Native ld-linux-aarch64.so.1 --list check OK for all core libraries."
+for bin in "$WIFI_STAGE/sbin/wpa_supplicant" "$WIFI_STAGE/sbin/iw" "$OUT_HWTEST"; do
+  if "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep -q "not found"; then
+    miss="$("$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep "not found" | tr '\n' ';')"
+    echo "::error::build-usr-lib ld.so missing for $(basename "$bin"): $miss"
+    echo "build-usr-lib: ld-linux-aarch64.so.1 reported missing dep for $bin:" >&2
+    "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" >&2
+    exit 1
+  fi
+done
+echo "Native ld-linux-aarch64.so.1 --list check OK for all core libraries and Wi-Fi/hwtest binaries."
 
 # 8. Generate /etc/ld.so.cache if chroot/ldconfig is permitted (sudo or userns).
 FAKEROOT="$TMP/fakeroot"
