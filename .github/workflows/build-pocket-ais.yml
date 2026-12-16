@@ -112,7 +112,7 @@ jobs:
           retention-days: 1
 
   build-pocket-ais:
-    name: Build Pocket AIS Image & .bosupd
+    name: Build Pocket AIS Image & .aisupd
     needs: [ offline-tests, build-uboot-standard ]
     # Native ARM64 runner eliminates QEMU emulation overhead for static arm64 tool builds.
     runs-on: ubuntu-24.04-arm
@@ -165,7 +165,7 @@ jobs:
           name: baseos-pocket-ais-${{ github.run_number }}
           path: |
             work/pocket-ais/baseos-pocket-ais-*.img.zip
-            work/pocket-ais/baseos-pocket-ais-*.bosupd
+            work/pocket-ais/baseos-pocket-ais-*.aisupd
             work/pocket-ais/firmware/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
