@@ -13,13 +13,13 @@
 # partition offsets still point at the old slot until the reboot.
 #
 # Commands:
-#   apply       find and apply a *.bosupd payload (called from rcS)
+#   apply       find and apply a *.aisupd payload (called from rcS)
 #   boot-check  count boots since an update and roll back a slot that never
 #               reaches a frontend session (called from rcS)
 #   confirm     end the trial — the new slot works (called from frontend-session)
 #   status      print the current slot and update state
 #
-# Payload: an uncompressed tar named *.bosupd containing, in order,
+# Payload: an uncompressed tar named *.aisupd containing, in order,
 #   manifest        key=value, ASCII
 #   rootfs.img.gz   gzip of the exact ext4 slot image build-image.sh writes
 # Integrity is a SHA-256 over the decompressed image, published alongside the
@@ -86,7 +86,7 @@ record_update_failure() {
 }
 
 # Keep a failed package for inspection/manual recovery, but remove it from the
-# *.bosupd scan so every boot does not repeat the same rejected or partial
+# *.aisupd scan so every boot does not repeat the same rejected or partial
 # update. The suffix is on the same filesystem, so this is an atomic rename.
 quarantine_payload() {
 	failed_payload="$1"
@@ -157,7 +157,7 @@ boot_compatible() {
 	fi
 	if [ -e "$installed" ] || [ -L "$installed" ]; then
 		installed_generation="$(raw_generation "$installed")" || {
-			EV_REASON="malformed installed native generation"; return 1;
+			EV_REASON="malformed installed native generation"; return 1
 		}
 		if [ ! -f /usr/sbin/native-health ] || [ -L /usr/sbin/native-health ] || [ ! -x /usr/sbin/native-health ]; then
 			EV_REASON="installed native health helper is unavailable"; return 1
@@ -181,7 +181,7 @@ boot_compatible() {
 	fi
 	if [ -e "$running" ] || [ -L "$running" ]; then
 		running_generation="$(raw_generation "$running")" || {
-			EV_REASON="malformed running native generation"; return 1;
+			EV_REASON="malformed running native generation"; return 1
 		}
 		if [ "$running_generation" != "$installed_generation" ]; then
 			EV_REASON="running and installed native boot generations differ"; return 1
@@ -257,7 +257,7 @@ version_newer() {
 # Sets EV_VERSION / EV_BUILD / EV_SHA, and EV_REASON for humans.
 evaluate() {
 	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_REASON=""
-	manifest=/tmp/.bosupd-manifest
+	manifest=/tmp/.aisupd-manifest
 	if ! tar -xOf "$1" manifest > "$manifest" 2>/dev/null || [ ! -s "$manifest" ]; then
 		EV_REASON="not a BaseOS update payload"; return 2
 	fi
@@ -326,7 +326,7 @@ select_payload() {
 	for strict in 1 0; do
 		for dir in $DIRS; do
 			[ -z "$CHOSEN" ] || break
-			for candidate in "$dir"/*.bosupd; do
+			for candidate in "$dir"/*.aisupd; do
 				[ -f "$candidate" ] || continue
 				evaluate "$candidate" "$strict"; verdict=$?
 				if [ "$verdict" -eq 0 ]; then CHOSEN="$candidate"; break; fi
@@ -372,7 +372,7 @@ apply() {
 	# Ordinary boot: no payload anywhere. One failed glob and we are done.
 	any=0
 	for dir in $DIRS; do
-		for candidate in "$dir"/*.bosupd; do
+		for candidate in "$dir"/*.aisupd; do
 			[ -f "$candidate" ] && { any=1; break; }
 		done
 		[ "$any" -eq 1 ] && break
@@ -538,7 +538,7 @@ remove_trial_payload() {
 	scan_dirs
 	for dir in $DIRS; do
 		mountpoint -q "$dir" || continue
-		for candidate in "$dir"/*.bosupd; do
+		for candidate in "$dir"/*.aisupd; do
 			[ -f "$candidate" ] || continue
 			evaluate "$candidate"; verdict=$?
 			[ "$verdict" -ne 2 ] && [ "$EV_SHA" = "$trial_sha" ] \
@@ -591,7 +591,7 @@ status() {
 	load_geometry || have_geometry=0
 	any=0
 	for dir in $DIRS; do
-		for candidate in "$dir"/*.bosupd; do
+		for candidate in "$dir"/*.aisupd; do
 			[ -f "$candidate" ] || continue
 			any=1
 			printf "payload: %s\n" "$candidate"
