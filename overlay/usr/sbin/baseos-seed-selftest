@@ -1,0 +1,36 @@
+#!/bin/sh
+# baseos-seed-selftest -- One-time seeder for the built-in BaseOS-SelfTest
+# frontend when upgrading an existing TF card whose Frontends/ directory is
+# empty. Respects user deletion via /data/baseos/selftest-seeded.
+
+MARKER="/data/baseos/selftest-seeded"
+SRC="/usr/share/baseos/selftest-frontend"
+[ -e "$MARKER" ] && exit 0
+[ -d "$SRC" ] || exit 0
+[ -s /run/usb-storage-device ] && exit 0
+[ -b /dev/mmcblk1p4 ] || exit 0
+
+TMPMNT="/tmp/.seed-selftest-mnt"
+mkdir -p "$TMPMNT"
+if mount -t vfat -o rw,utf8,noatime,shortname=mixed /dev/mmcblk1p4 "$TMPMNT" 2>/dev/null ||
+   mount -t auto -o rw,noatime /dev/mmcblk1p4 "$TMPMNT" 2>/dev/null; then
+	mkdir -p "$TMPMNT/Frontends" 2>/dev/null || :
+	if [ -d "$TMPMNT/Frontends" ] && [ -z "$(ls -A "$TMPMNT/Frontends" 2>/dev/null)" ]; then
+		if cp -r "$SRC" "$TMPMNT/Frontends/BaseOS-SelfTest" 2>/dev/null; then
+			echo 'baseos: seeded built-in BaseOS-SelfTest frontend'
+		fi
+	fi
+	if [ ! -e "$TMPMNT/wifi.conf" ] && [ ! -e "$TMPMNT/wifi.conf.example" ]; then
+		cat > "$TMPMNT/wifi.conf.example" <<'EOF'
+# Rename this file to wifi.conf on the root of BASEOS-AIS to auto-connect Wi-Fi.
+SSID=YourWiFiName
+PSK=YourWiFiPassword
+EOF
+	fi
+	sync 2>/dev/null || :
+	umount "$TMPMNT" 2>/dev/null || :
+	mkdir -p /data/baseos 2>/dev/null || :
+	: > "$MARKER" 2>/dev/null || :
+fi
+rmdir "$TMPMNT" 2>/dev/null || :
+exit 0

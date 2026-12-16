@@ -145,7 +145,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: work/pocket-ais/usr-lib
-          key: pocket-ais-usr-lib-arm64-${{ hashFiles('build-usr-lib.sh') }}
+          key: pocket-ais-usr-lib-arm64-${{ hashFiles('build-usr-lib.sh', 'src/baseos-hwtest.c') }}
           restore-keys: |
             pocket-ais-usr-lib-arm64-
 
@@ -153,7 +153,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools squashfs-tools binutils zip curl file
+            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file
 
       - name: Build Pocket AIS release artifacts
         env:
@@ -167,13 +167,22 @@ jobs:
           gcc -O2 -o /tmp/gptslot tools/gptslot.c
           /tmp/gptslot work/pocket-ais/baseos-pocket-ais.img geometry
 
-      - name: Upload Pocket AIS artifacts
+      - name: Upload Pocket AIS .aisupd update package
         uses: actions/upload-artifact@v4
         with:
-          name: baseos-pocket-ais-${{ github.run_number }}
+          name: baseos-pocket-ais-update-${{ github.run_number }}
+          path: |
+            work/pocket-ais/baseos-pocket-ais-*.aisupd
+            work/pocket-ais/firmware/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Pocket AIS full TF-card image
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseos-pocket-ais-image-${{ github.run_number }}
           path: |
             work/pocket-ais/baseos-pocket-ais-*.img.zip
-            work/pocket-ais/baseos-pocket-ais-*.aisupd
             work/pocket-ais/firmware/SHA256SUMS
           if-no-files-found: error
           retention-days: 14

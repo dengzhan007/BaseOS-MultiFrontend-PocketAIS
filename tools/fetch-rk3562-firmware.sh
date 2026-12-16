@@ -15,7 +15,8 @@ eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 FW_DIR="$HERE/work/$TARGET/firmware"
 WIFI_DIR="$FW_DIR/wifi"
-mkdir -p "$FW_DIR" "$WIFI_DIR/aic8800"
+MOD_DIR="$FW_DIR/modules/5.10.226"
+mkdir -p "$FW_DIR" "$WIFI_DIR/aic8800" "$MOD_DIR"
 
 REF_REPO="${RK3562_FW_REPO:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main}"
 AURKNIX_RAW="${RK3562_AURKNIX_RAW:-https://raw.githubusercontent.com/lcdyk0517/distribution_aurknix/next}"
@@ -79,6 +80,14 @@ if [ "${RK3562_SKIP_WIFI_FW:-0}" != "1" ]; then
   else
     echo "reusing cached wifi/aic8800 ($(find "$WIFI_DIR/aic8800" -type f | wc -l | tr -d ' ') files)"
   fi
+
+  # Fetch matching Linux 5.10.226 Wi-Fi kernel modules from dArkOS4RK3562.
+  fetch_url "$REF_REPO/rootfs/usr/lib/modules/5.10.226/kernel/drivers/net/wireless/rockchip_wlan/rk915/rk915.ko" \
+    "$MOD_DIR/rk915.ko" "modules/5.10.226/rk915.ko"
+  fetch_url "$REF_REPO/rootfs/usr/lib/modules/5.10.226/extra/aic8800-usb/aic_load_fw_usb.ko" \
+    "$MOD_DIR/aic_load_fw_usb.ko" "modules/5.10.226/aic_load_fw_usb.ko"
+  fetch_url "$REF_REPO/rootfs/usr/lib/modules/5.10.226/extra/aic8800-usb/aic8800_fdrv_usb.ko" \
+    "$MOD_DIR/aic8800_fdrv_usb.ko" "modules/5.10.226/aic8800_fdrv_usb.ko"
 fi
 
 # Sanity checks: U-Boot must fit inside the 16 MiB pre-partition gap (LBA 64..32767 = 16,744,448 B).
@@ -101,5 +110,8 @@ fi
   if [ -f "wifi/rk915_fw.bin" ] && [ -f "wifi/rk915_patch.bin" ]; then
     $HASH_CMD wifi/rk915_fw.bin wifi/rk915_patch.bin >> SHA256SUMS
   fi
+  for ko in modules/5.10.226/*.ko; do
+    [ -f "$ko" ] && $HASH_CMD "$ko" >> SHA256SUMS
+  done
 )
 cat "$FW_DIR/SHA256SUMS"

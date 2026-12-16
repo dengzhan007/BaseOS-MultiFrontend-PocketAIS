@@ -1,0 +1,84 @@
+#!/bin/sh
+# baseos-wifi-connect -- Connect wlan0 using /mnt/sdcard/wifi.conf or /data/wpa_supplicant.conf.
+#
+# /mnt/sdcard/wifi.conf supports two formats:
+#   1) Simple key=value:
+#        SSID=MyNetwork
+#        PSK=MyPassword
+#   2) Standard wpa_supplicant.conf (containing network={...})
+#
+# Usage: baseos-wifi-connect [iface]
+
+IFACE="${1:-wlan0}"
+SD_CONF="/mnt/sdcard/wifi.conf"
+DATA_CONF="/data/wpa_supplicant.conf"
+RUN_CONF="/run/wpa_supplicant.conf"
+STATUS_FILE="/run/wifi-status"
+
+[ -d "/sys/class/net/$IFACE" ] || exit 1
+command -v wpa_supplicant >/dev/null 2>&1 || exit 1
+
+build_wpa_conf() {
+	src="$1"
+	if grep -q 'network=' "$src" 2>/dev/null; then
+		cp "$src" "$RUN_CONF"
+		return 0
+	fi
+	ssid="$(sed -n 's/^[[:space:]]*SSID[[:space:]]*=[[:space:]]*//p' "$src" | head -n 1 | tr -d '\r')"
+	psk="$(sed -n 's/^[[:space:]]*PSK[[:space:]]*=[[:space:]]*//p' "$src" | head -n 1 | tr -d '\r')"
+	# Strip optional matching double quotes
+	ssid="${ssid#\"}"; ssid="${ssid%\"}"
+	psk="${psk#\"}"; psk="${psk%\"}"
+	[ -n "$ssid" ] || return 1
+	{
+		echo "ctrl_interface=/run/wpa_supplicant"
+		echo "update_config=1"
+		echo "network={"
+		printf '    ssid="%s"\n' "$ssid"
+		if [ -n "$psk" ]; then
+			printf '    psk="%s"\n' "$psk"
+		else
+			echo "    key_mgmt=NONE"
+		fi
+		echo "}"
+	} > "$RUN_CONF"
+	chmod 600 "$RUN_CONF" 2>/dev/null || :
+	return 0
+}
+
+# Wait briefly for /mnt/sdcard if rcS just mounted it.
+i=0
+while [ "$i" -lt 10 ] && [ ! -f "$SD_CONF" ] && [ ! -f "$DATA_CONF" ]; do
+	sleep 0.5
+	i=$((i + 1))
+done
+
+if [ -f "$SD_CONF" ] && build_wpa_conf "$SD_CONF"; then
+	[ -w /data ] && cp "$RUN_CONF" "$DATA_CONF" 2>/dev/null || :
+elif [ -f "$DATA_CONF" ]; then
+	cp "$DATA_CONF" "$RUN_CONF"
+else
+	echo "unconfigured" > "$STATUS_FILE"
+	exit 0
+fi
+
+ip link set "$IFACE" up 2>/dev/null || :
+
+# Restart wpa_supplicant cleanly if already running.
+if pidof wpa_supplicant >/dev/null 2>&1; then
+	killall wpa_supplicant 2>/dev/null || :
+	sleep 0.3
+fi
+mkdir -p /run/wpa_supplicant
+wpa_supplicant -B -i "$IFACE" -c "$RUN_CONF" >/dev/null 2>&1 || {
+	echo "wpa_failed" > "$STATUS_FILE"
+	exit 1
+}
+
+# Start DHCP client in background.
+if [ -f "/run/udhcpc-$IFACE.pid" ]; then
+	kill "$(cat "/run/udhcpc-$IFACE.pid" 2>/dev/null)" 2>/dev/null || :
+fi
+udhcpc -i "$IFACE" -b -p "/run/udhcpc-$IFACE.pid" -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
+echo "connecting" > "$STATUS_FILE"
+exit 0

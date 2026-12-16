@@ -51,6 +51,10 @@ if [ ! -s /run/usb-storage-device ]; then
 		[ -f /data/update/state ] && /usr/sbin/baseos-update boot-check >/dev/kmsg 2>&1 || :
 		/usr/sbin/baseos-update apply >/dev/kmsg 2>&1 || :
 	fi
+	if [ ! -e /data/baseos/selftest-seeded ] && [ -x /usr/sbin/baseos-seed-selftest ]; then
+		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+		/usr/sbin/baseos-seed-selftest >/dev/kmsg 2>&1 || :
+	fi
 fi
 
 # RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
