@@ -1,7 +1,8 @@
 #!/bin/sh
 # baseos-emmc-bridge -- Read-only runtime bridge to stock AISOS / AisRock / AURKNIX on eMMC.
-# NEVER writes to /dev/mmcblk0. Mounts SYSTEM squashfs read-only on demand,
-# binds TF-card Games/Ports and active Profile Saves, and executes inside chroot.
+# NEVER writes to /dev/mmcblk0. Dynamically scans all eMMC partitions (supporting
+# both single-OS p1/p2 and dual-OS p3/p4 layouts), mounts SYSTEM squashfs read-only
+# on demand, binds TF-card Roms/BIOS/Ports/Saves, and executes inside chroot.
 #
 # Usage:
 #   baseos-emmc-bridge probe
@@ -19,7 +20,7 @@ SD_ROOT=/mnt/sdcard
 is_mounted() { grep -q " $1 " /proc/mounts 2>/dev/null; }
 
 find_system_sqfs() {
-	for part in "${EMMC_DEV}p1" "${EMMC_DEV}p2"; do
+	for part in "${EMMC_DEV}"p*; do
 		[ -b "$part" ] || continue
 		mkdir -p "$EMMC_BOOT_MNT"
 		if mount -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null; then
@@ -36,9 +37,13 @@ find_system_sqfs() {
 }
 
 check_whitelist() {
-	osrel="$SYS_ROOT/etc/os-release"
-	[ -r "$osrel" ] || return 1
-	grep -qiE 'aisos|aisrock|aurknix|rocknix|jelos' "$osrel"
+	for osrel in "$EMMC_BOOT_MNT/os-release" "$SYS_ROOT/usr/lib/os-release" "$SYS_ROOT/etc/os-release"; do
+		[ -r "$osrel" ] || continue
+		if grep -qiE 'aisos|aisrock|aurknix|rocknix|jelos' "$osrel"; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 do_mount() {
@@ -67,20 +72,33 @@ bind_runtime_dirs() {
 		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
 		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
 	done
-	# Redirect writable PortMaster & RetroArch paths to TF card (never eMMC).
-	mkdir -p "$SD_ROOT/Games/Ports" "$SD_ROOT/Saves" /run/emmc-storage /run/emmc-storage/roms/ports /run/emmc-storage/.config
+	# Redirect writable storage, ROMs, BIOS, Ports, and Saves to TF card (never eMMC).
+	roms_src="$SD_ROOT/Roms"
+	[ -d "$roms_src" ] || [ ! -d "$SD_ROOT/Games" ] || roms_src="$SD_ROOT/Games"
+	ports_src="$SD_ROOT/Roms/PORTS"
+	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/ports" ] || ports_src="$SD_ROOT/Roms/ports"
+	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Games/Ports" ] || ports_src="$SD_ROOT/Games/Ports"
+	mkdir -p "$roms_src" "$ports_src" "$SD_ROOT/BIOS" "$SD_ROOT/Saves" \
+	         /run/emmc-storage/roms /run/emmc-storage/saves /run/emmc-storage/.config
 	is_mounted "$SYS_ROOT/storage" || mount --bind /run/emmc-storage "$SYS_ROOT/storage" 2>/dev/null || :
-	is_mounted "$SYS_ROOT/storage/roms/ports" || mount --bind "$SD_ROOT/Games/Ports" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/roms" || mount --bind "$roms_src" "$SYS_ROOT/storage/roms" 2>/dev/null || :
+	mkdir -p "$SYS_ROOT/storage/roms/bios" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/roms/bios" || mount --bind "$SD_ROOT/BIOS" "$SYS_ROOT/storage/roms/bios" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/roms/ports" || mount --bind "$ports_src" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/saves" || mount --bind "$SD_ROOT/Saves" "$SYS_ROOT/storage/saves" 2>/dev/null || :
 }
 
 do_unmount() {
-	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage" 	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" 	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
+	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage/roms/bios" \
+	         "$SYS_ROOT/storage/roms" "$SYS_ROOT/storage/saves" "$SYS_ROOT/storage" \
+	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
+	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
 		is_mounted "$m" && umount -l "$m" 2>/dev/null || :
 	done
 	rm -f "$STATE_FILE"
 }
 
-case "$1" in
+case "${1:-}" in
 	probe)
 		do_mount
 		;;
@@ -91,7 +109,12 @@ case "$1" in
 		shift
 		[ "$#" -gt 0 ] || { echo "usage: baseos-emmc-bridge exec <cmd> [args...]" >&2; exit 2; }
 		do_mount && bind_runtime_dirs || exit 1
-		exec env 			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" 			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" 			HOME=/storage 			PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin 			chroot "$SYS_ROOT" "$@"
+		exec env \
+			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" \
+			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" \
+			HOME=/storage \
+			PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+			chroot "$SYS_ROOT" "$@"
 		;;
 	unmount)
 		do_unmount
