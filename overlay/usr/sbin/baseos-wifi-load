@@ -1,11 +1,15 @@
 #!/bin/sh
 # baseos-wifi-load -- Wi-Fi driver prober for Pocket AIS (RK915 / AIC8800).
-# Caches the detected driver in /data/wifi-driver.cache and kicks off
-# baseos-wifi-connect once wlan* appears.
+# Caches the detected driver in /data/wifi-driver.cache and (for SDIO AIC8800
+# extracted read-only from stock eMMC SYSTEM) caches vermagic-aligned modules
+# in /data/wifi-modules/ on the TF card so subsequent boots take ~1.5s without
+# touching eMMC.
 
 CACHE=/data/wifi-driver.cache
+MODCACHE=/data/wifi-modules
 KVER="$(uname -r 2>/dev/null || echo 5.10.226)"
 MODDIR="/lib/modules/$KVER"
+AIC_FW="/lib/firmware/aic8800"
 
 loaded() { [ -d "/sys/module/$1" ]; }
 
@@ -25,12 +29,45 @@ wlan_up() {
 
 load_ko() {
 	name="$1"
+	shift
 	loaded "$name" && return 0
 	if [ -f "$MODDIR/$name.ko" ]; then
-		insmod "$MODDIR/$name.ko" 2>/dev/null && return 0
+		insmod "$MODDIR/$name.ko" "$@" 2>/dev/null && return 0
 	fi
-	modprobe "$name" 2>/dev/null && return 0
+	modprobe "$name" "$@" 2>/dev/null && return 0
 	return 1
+}
+
+# Binary-safe in-place vermagic patcher for same-series 5.10.226 modules
+# whose vermagic has an extra git suffix (e.g. 5.10.226-ga2c78e4d4c6f-dirty).
+# Preserves exact file size and ELF offsets by NUL-padding the shortened tail.
+patch_vermagic() {
+	ko="$1"
+	want="vermagic=${KVER} SMP mod_unload aarch64"
+	line="$(strings -t d "$ko" 2>/dev/null | awk '/^ *[0-9]+ vermagic=/{print; exit}')"
+	[ -n "$line" ] || return 0
+	off="$(printf '%s\n' "$line" | awk '{print $1}')"
+	cur="$(printf '%s\n' "$line" | sed 's/^ *[0-9]* *//')"
+	[ "$cur" = "$want" ] && return 0
+	cur_len=${#cur}
+	want_len=${#want}
+	[ "$cur_len" -gt "$want_len" ] || return 0
+	pad_len=$((cur_len - want_len))
+	{
+		printf '%s' "$want"
+		dd if=/dev/zero bs=1 count="$pad_len" 2>/dev/null
+	} | dd of="$ko" bs=1 seek="$off" conv=notrunc 2>/dev/null
+}
+
+insmod_aic_sdio_pair() {
+	bsp="$1"
+	fdrv="$2"
+	rmmod aic8800_fdrv_usb 2>/dev/null || busybox rmmod aic8800_fdrv_usb 2>/dev/null || :
+	rmmod aic_load_fw_usb 2>/dev/null || busybox rmmod aic_load_fw_usb 2>/dev/null || :
+	insmod "$bsp" "aic_fw_path=$AIC_FW" 2>/dev/null || return 1
+	sleep 0.8
+	insmod "$fdrv" 2>/dev/null || return 1
+	wlan_up
 }
 
 try_rk915() {
@@ -39,11 +76,15 @@ try_rk915() {
 }
 
 try_aic8800_sdio() {
-	if load_ko aic8800_bsp; then
-		sleep 0.5
-		load_ko aic8800_fdrv && wlan_up && return 0
+	# 1. Fast path: previously cached patched modules on TF card /data.
+	if [ -f "$MODCACHE/aic8800_bsp.ko" ] && [ -f "$MODCACHE/aic8800_fdrv.ko" ]; then
+		insmod_aic_sdio_pair "$MODCACHE/aic8800_bsp.ko" "$MODCACHE/aic8800_fdrv.ko" && return 0
 	fi
-	# Read-only fallback: probe stock eMMC partitions (or SYSTEM squashfs inside them) for 5.10.226 AIC8800 SDIO modules.
+	# 2. Bundled modules in rootfs.
+	if [ -f "$MODDIR/aic8800_bsp.ko" ] && [ -f "$MODDIR/aic8800_fdrv.ko" ]; then
+		insmod_aic_sdio_pair "$MODDIR/aic8800_bsp.ko" "$MODDIR/aic8800_fdrv.ko" && return 0
+	fi
+	# 3. Read-only fallback: extract matching 5.10.226 AIC8800 SDIO modules from stock eMMC SYSTEM.
 	EMMC_MNT=/tmp/.emmc-wifi-ro
 	SYS_MNT=/tmp/.emmc-wifi-sys
 	mkdir -p "$EMMC_MNT" "$SYS_MNT"
@@ -59,17 +100,29 @@ try_aic8800_sdio() {
 				break
 			fi
 		done
-		bsp="$(find "$search_root/lib/modules/$KVER" "$search_root/usr/lib/modules/$KVER" -name 'aic8800_bsp.ko' 2>/dev/null | head -n 1)"
-		fdrv="$(find "$search_root/lib/modules/$KVER" "$search_root/usr/lib/modules/$KVER" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
-		ok=0
+		bsp="$(find "$search_root" -name 'aic8800_bsp.ko' 2>/dev/null | head -n 1)"
+		fdrv="$(find "$search_root" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
+		copied=0
 		if [ -n "$bsp" ] && [ -n "$fdrv" ]; then
-			insmod "$bsp" 2>/dev/null && sleep 0.5 && insmod "$fdrv" 2>/dev/null && ok=1
+			cp -f "$bsp" /tmp/aic8800_bsp.ko 2>/dev/null && \
+			cp -f "$fdrv" /tmp/aic8800_fdrv.ko 2>/dev/null && copied=1
 		fi
 		[ "$sys_mounted" -eq 1 ] && umount "$SYS_MNT" 2>/dev/null || :
 		umount "$EMMC_MNT" 2>/dev/null || :
-		if [ "$ok" -eq 1 ] && wlan_up; then
-			rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
-			return 0
+		if [ "$copied" -eq 1 ]; then
+			patch_vermagic /tmp/aic8800_bsp.ko
+			patch_vermagic /tmp/aic8800_fdrv.ko
+			if insmod_aic_sdio_pair /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko; then
+				if [ -w /data ] && mkdir -p "$MODCACHE" 2>/dev/null; then
+					cp -f /tmp/aic8800_bsp.ko "$MODCACHE/aic8800_bsp.ko" 2>/dev/null || :
+					cp -f /tmp/aic8800_fdrv.ko "$MODCACHE/aic8800_fdrv.ko" 2>/dev/null || :
+					sync 2>/dev/null || :
+				fi
+				rm -f /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko
+				rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
+				return 0
+			fi
+			rm -f /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko
 		fi
 	done
 	rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
