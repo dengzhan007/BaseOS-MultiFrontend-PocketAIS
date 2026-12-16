@@ -4,6 +4,7 @@
 
 /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 /usr/sbin/baseos-fan stop 2>/dev/null || :
+/usr/sbin/baseos-led stop 2>/dev/null || :
 
 sync
 /bin/umount -r /mnt/sdcard 2>/dev/null || :

@@ -1,0 +1,16 @@
+--- a/drivers/power/fuel_gauge/fg_rk817.c
++++ b/drivers/power/fuel_gauge/fg_rk817.c
+@@ -1260,8 +1260,12 @@
+ 	/* Capture the initial decision once, without filling the trace on polls. */
+ 	if (!battery->power_trace_done) {
+ 		ulong start = get_timer(0);
++		int on_src = rk817_bat_read(battery, RK817_ON_SOURCE);
++		bool skip_wait = (on_src >= 0) && (on_src & 0x80) &&
++				 !(on_src & 0x40) && (battery->voltage_usb < 2000);
+ 
+-		while (!online && get_timer(start) < battery->charger_detect_timeout_ms) {
++		while (!online && !skip_wait &&
++		       get_timer(start) < battery->charger_detect_timeout_ms) {
+ 			mdelay(10);
+ 			online = rk817_bat_power_is_online(battery);
+ 		}
