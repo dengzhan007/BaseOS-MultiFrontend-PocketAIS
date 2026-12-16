@@ -111,6 +111,7 @@ SEED_GROUPS = [
     (True, ["libwayland-client0"]),
     (True, ["libwayland-cursor0"]),
     (True, ["libwayland-server0"]),
+    (True, ["libwayland-egl1"]),
     # SDL2 stack
     (True, ["libsdl2-2.0-0"]),
     (True, ["libsdl2-image-2.0-0"]),
@@ -173,7 +174,7 @@ PRUNE_EXACT = {
     "init-system-helpers", "lsb-base", "ncurses-base", "ncurses-bin",
     "libegl-mesa0", "libegl1", "libgles2", "libgles1", "libgl1",
     "libgl1-mesa-dri", "libglx-mesa0", "libglx0", "libglapi-mesa",
-    "libgbm1", "libglvnd0", "libopengl0", "libwayland-egl1", "libvulkan1",
+    "libgbm1", "libglvnd0", "libopengl0", "libvulkan1",
     "mesa-vulkan-drivers", "libopenal-data", "fontconfig-config",
     "libwacom-common", "libwacom-bin", "libglib2.0-data",
 }
@@ -343,11 +344,11 @@ tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
 # Compile lightweight dynamic ARM64 GPU/ALSA hardware self-test binary.
 gcc -O2 -Wall -Wextra -o "$OUT_HWTEST" "$HERE/src/baseos-hwtest.c" -ldl -lm
 
-# 5. Strip Mesa GL/EGL/GBM/wayland-egl and non-runtime dev/tool files.
+# 5. Strip Mesa GL/EGL/GBM and non-runtime dev/tool files (keep real libwayland-egl1 for SDL2).
 rm -rf \
   "$MLIB"/libEGL* "$MLIB"/libGLES* "$MLIB"/libGL.so* "$MLIB"/libGLX* \
   "$MLIB"/libGLdispatch* "$MLIB"/libOpenGL* "$MLIB"/libgbm* \
-  "$MLIB"/libglapi* "$MLIB"/libwayland-egl* \
+  "$MLIB"/libglapi* \
   "$MLIB"/pkgconfig "$MLIB"/cmake "$MLIB"/systemd "$MLIB"/udev \
   "$MLIB"/dri "$MLIB"/vdpau "$MLIB"/va "$MLIB"/gstreamer-* \
   "$MLIB"/perl* "$MLIB"/python*
@@ -366,7 +367,6 @@ for sym in \
   libGLESv2.so libGLESv2.so.2 libGLESv2.so.2.0.0 libGLESv2.so.2.1.0 \
   libGLESv3.so libGLESv3.so.3 \
   libgbm.so libgbm.so.1 libgbm.so.1.0.0 \
-  libwayland-egl.so libwayland-egl.so.1 \
   libOpenCL.so libMaliOpenCL.so; do
   ln -sf libMali.so "$MLIB/$sym"
 done
@@ -413,6 +413,7 @@ required_libs = [
     "libEGL.so.1",
     "libGLESv2.so.2",
     "libgbm.so.1",
+    "libwayland-egl.so.1",
     "libSDL2-2.0.so.0",
     "libSDL2_image-2.0.so.0",
     "libSDL2_ttf-2.0.so.0",
