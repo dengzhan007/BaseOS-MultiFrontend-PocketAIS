@@ -1,6 +1,6 @@
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,74 @@
+@@ -5,11 +5,78 @@
   */
  
  #include <common.h>
@@ -68,6 +68,10 @@
 +			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
 +	} else {
 +		env_set("boot_targets", "mmc1 mmc0");
++		/* Fast path: jump directly to BaseOS extlinux on TF card p1 (skipping boot_android/boot_fit/bootrkp). */
++		env_set("bootcmd",
++			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "
++			"run distro_bootcmd");
 +	}
 +	return 0;
 +}
