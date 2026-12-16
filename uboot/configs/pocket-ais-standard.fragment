@@ -15,3 +15,13 @@ CONFIG_DM_CHARGE_DISPLAY=y
 CONFIG_CHARGE_ANIMATION=y
 CONFIG_SPL_AB=y
 CONFIG_SPL_GZIP=y
+
+# Boot-time trim: disable unused Ethernet, USB Host, SPI Flash, and LVDS/RGB probing.
+# CONFIG_GMAC_ROCKCHIP is not set
+# CONFIG_USB_XHCI_HCD is not set
+# CONFIG_USB_EHCI_HCD is not set
+# CONFIG_USB_OHCI_HCD is not set
+# CONFIG_USB_STORAGE is not set
+# CONFIG_ROCKCHIP_SFC is not set
+# CONFIG_DRM_ROCKCHIP_LVDS is not set
+# CONFIG_DRM_ROCKCHIP_RGB is not set
