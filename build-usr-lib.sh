@@ -158,9 +158,10 @@ SEED_GROUPS = [
     (False, ["libminizip1t64", "libminizip1"]),
     (True, ["libncursesw6"]),
     (True, ["libtinfo6"]),
-    # Wi-Fi userspace (wpa_supplicant, wpa_cli, iw)
+    # Wi-Fi userspace (wpa_supplicant, wpa_cli, iw) & ALSA tools (amixer, aplay)
     (True, ["wpasupplicant"]),
     (True, ["iw"]),
+    (True, ["alsa-utils"]),
 ]
 
 # Mesa/GL/EGL/GBM/Vulkan MUST be excluded so libmali owns EGL/GLES/GBM.
@@ -338,6 +339,22 @@ for dir in "$TMP/extract/usr/bin" "$TMP/extract/bin" "$TMP/extract/sbin" "$TMP/e
     break
   fi
 done
+# Save ALSA userspace binaries (amixer, aplay) for RK817 routing & playback.
+for bin in amixer aplay; do
+  found=""
+  for dir in "$TMP/extract/usr/bin" "$TMP/extract/bin" "$TMP/extract/usr/sbin" "$TMP/extract/sbin"; do
+    if [ -f "$dir/$bin" ]; then
+      found="$dir/$bin"
+      break
+    fi
+  done
+  if [ -z "$found" ]; then
+    echo "::error::build-usr-lib missing ALSA binary: $bin"
+    echo "build-usr-lib: missing ALSA binary: $bin" >&2
+    exit 1
+  fi
+  install -m 0755 "$found" "$WIFI_STAGE/bin/$bin"
+done
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
   -cf "$OUT_WIFI_BINS" -C "$WIFI_STAGE" .
 
@@ -473,7 +490,7 @@ for so in libmali.so.1 libSDL2-2.0.so.0 libSDL2_image-2.0.so.0 libSDL2_ttf-2.0.s
     exit 1
   fi
 done
-for bin in "$WIFI_STAGE/sbin/wpa_supplicant" "$WIFI_STAGE/sbin/iw" "$OUT_HWTEST"; do
+for bin in "$WIFI_STAGE/sbin/wpa_supplicant" "$WIFI_STAGE/sbin/iw" "$WIFI_STAGE/bin/amixer" "$WIFI_STAGE/bin/aplay" "$OUT_HWTEST"; do
   if "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep -q "not found"; then
     miss="$("$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep "not found" | tr '\n' ';')"
     echo "::error::build-usr-lib ld.so missing for $(basename "$bin"): $miss"

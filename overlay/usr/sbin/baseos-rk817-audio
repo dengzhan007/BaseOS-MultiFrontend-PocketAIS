@@ -1,25 +1,174 @@
 #!/bin/sh
-# baseos-rk817-audio -- Switch RK817 Playback Path (HP / SPK) by extcon state.
-# Pocket AIS external amp is wired to RK817 HP path via hp-ctl-gpios.
-CARD=0
-HP=0
+# baseos-rk817-audio -- RK817 audio routing (HP/SPK via extcon) & DAC volume control.
+# Verified on Pocket AIS (RK3562 rockchip-rk817):
+#   - extcon: rk817-sound / cable HEADPHONE (0=speaker, 1=headphone)
+#   - ALSA controls: 'Playback Path' (OFF/SPK/HP), 'Speaker', 'Headphone', 'DAC' (0..255)
+#
+# Usage:
+#   baseos-rk817-audio [apply]            Auto-route HP/SPK by extcon + restore volume
+#   baseos-rk817-audio spk|hp|off         Force playback path
+#   baseos-rk817-audio vol [0-100|+N|-N]  Get or set DAC volume (%) and persist
+#   baseos-rk817-audio watch              Background headphone jack hotplug watcher
+#   baseos-rk817-audio status             Print current path, jack state, and volume
 
-for e in /sys/class/extcon/extcon*; do
-	[ -r "$e/name" ] || continue
-	[ "$(cat "$e/name" 2>/dev/null)" = "rk817-sound" ] || continue
-	for c in "$e"/cable.*; do
-		[ -r "$c/name" ] || continue
-		if [ "$(cat "$c/name" 2>/dev/null)" = "HEADPHONE" ]; then
-			HP="$(cat "$c/state" 2>/dev/null || echo 0)"
+CARD=0
+CFG=/data/audio.conf
+DEFAULT_VOL=85
+
+find_hp_state_node() {
+	for e in /sys/class/extcon/extcon*; do
+		[ -r "$e/name" ] || continue
+		[ "$(cat "$e/name" 2>/dev/null)" = "rk817-sound" ] || continue
+		for c in "$e"/cable.*; do
+			[ -r "$c/name" ] || continue
+			if [ "$(cat "$c/name" 2>/dev/null)" = "HEADPHONE" ]; then
+				echo "$c/state"
+				return 0
+			fi
+		done
+	done
+	return 1
+}
+
+read_hp_state() {
+	node="$(find_hp_state_node 2>/dev/null || true)"
+	if [ -n "$node" ] && [ -r "$node" ]; then
+		cat "$node" 2>/dev/null || echo 0
+	else
+		echo 0
+	fi
+}
+
+load_cfg() {
+	VOLUME="$DEFAULT_VOL"
+	[ -r "$CFG" ] && . "$CFG" 2>/dev/null || :
+	case "$VOLUME" in
+		''|*[!0-9]*) VOLUME="$DEFAULT_VOL" ;;
+	esac
+	[ "$VOLUME" -gt 100 ] && VOLUME=100
+}
+
+save_cfg() {
+	[ -w /data ] || return 0
+	printf 'VOLUME=%s\n' "$VOLUME" > "$CFG" 2>/dev/null || :
+}
+
+apply_volume() {
+	command -v amixer >/dev/null 2>&1 || return 0
+	amixer -c "$CARD" -q sset DAC "${1}%" 2>/dev/null || :
+}
+
+apply_path() {
+	command -v amixer >/dev/null 2>&1 || return 0
+	case "$1" in
+		HP|hp)
+			amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
+			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
+			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
+			;;
+		SPK|spk)
+			amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
+			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
+			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
+			;;
+		OFF|off)
+			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
+			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
+			amixer -c "$CARD" -q sset 'Playback Path' OFF 2>/dev/null || :
+			;;
+	esac
+}
+
+do_apply() {
+	load_cfg
+	hp="$(read_hp_state)"
+	if [ "$hp" = "1" ]; then
+		apply_path HP
+	else
+		apply_path SPK
+	fi
+	apply_volume "$VOLUME"
+}
+
+do_vol() {
+	load_cfg
+	arg="${1:-}"
+	if [ -z "$arg" ]; then
+		echo "${VOLUME}%"
+		return 0
+	fi
+	case "$arg" in
+		+*)
+			delta="${arg#+}"
+			case "$delta" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
+			VOLUME=$((VOLUME + delta))
+			;;
+		-*)
+			delta="${arg#-}"
+			case "$delta" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
+			VOLUME=$((VOLUME - delta))
+			;;
+		*)
+			arg="${arg%\%}"
+			case "$arg" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
+			VOLUME="$arg"
+			;;
+	esac
+	[ "$VOLUME" -lt 0 ] && VOLUME=0
+	[ "$VOLUME" -gt 100 ] && VOLUME=100
+	save_cfg
+	apply_volume "$VOLUME"
+	echo "${VOLUME}%"
+}
+
+do_status() {
+	load_cfg
+	hp="$(read_hp_state)"
+	path="unknown"
+	cur_vol="${VOLUME}%"
+	if command -v amixer >/dev/null 2>&1; then
+		p="$(amixer -c "$CARD" sget 'Playback Path' 2>/dev/null | sed -n "s/.*Item0: '\([^']*\)'.*/\1/p" | head -n 1)"
+		[ -n "$p" ] && path="$p"
+		v="$(amixer -c "$CARD" sget DAC 2>/dev/null | sed -n 's/.*\[\([0-9]*%\)\].*/\1/p' | head -n 1)"
+		[ -n "$v" ] && cur_vol="$v"
+	fi
+	echo "PATH=$path HP_JACK=$hp VOL=$cur_vol"
+}
+
+do_watch() {
+	PIDFILE=/run/baseos-rk817-audio-watch.pid
+	if [ -r "$PIDFILE" ]; then
+		old="$(cat "$PIDFILE" 2>/dev/null || true)"
+		[ -n "$old" ] && kill -0 "$old" 2>/dev/null && exit 0
+	fi
+	echo "$$" > "$PIDFILE" 2>/dev/null || :
+	trap 'rm -f "$PIDFILE"' EXIT
+	last="$(read_hp_state)"
+	do_apply
+	while :; do
+		sleep 1
+		cur="$(read_hp_state)"
+		if [ "$cur" != "$last" ]; then
+			last="$cur"
+			if [ "$cur" = "1" ]; then
+				apply_path HP
+			else
+				apply_path SPK
+			fi
 		fi
 	done
-done
+}
 
-command -v amixer >/dev/null 2>&1 || exit 0
-if [ "$HP" = "1" ]; then
-	amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
-	amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
-else
-	amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
-	amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
-fi
+case "${1:-apply}" in
+	apply) do_apply ;;
+	spk|SPK) apply_path SPK ;;
+	hp|HP) apply_path HP ;;
+	off|OFF) apply_path OFF ;;
+	vol) shift; do_vol "${1:-}" ;;
+	watch) do_watch ;;
+	status) do_status ;;
+	*)
+		echo "usage: baseos-rk817-audio {apply|spk|hp|off|vol [0-100|+N|-N]|watch|status}" >&2
+		exit 2
+		;;
+esac

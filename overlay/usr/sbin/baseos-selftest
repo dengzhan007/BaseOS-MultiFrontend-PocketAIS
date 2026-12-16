@@ -107,9 +107,11 @@ else
 	record FAIL "GPU" "/usr/sbin/baseos-hwtest missing"
 fi
 
-# 3. Audio (RK817 ALSA)
+# 3. Audio (RK817 ALSA + Playback Path)
+[ -x /usr/sbin/baseos-rk817-audio ] && /usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
+aud_st="$(/usr/sbin/baseos-rk817-audio status 2>/dev/null || true)"
 cards="$(tr '\n' ' ' < /proc/asound/cards 2>/dev/null | sed 's/  */ /g')"
-echo "--- Audio cards: $cards ---" >> "$LOG"
+echo "--- Audio cards: $cards | $aud_st ---" >> "$LOG"
 if [ "$SKIP_AUDIO" -eq 1 ]; then
 	record WARN "Audio" "skipped (--no-audio)"
 elif [ -z "$cards" ]; then
@@ -123,7 +125,9 @@ elif [ -x /usr/sbin/baseos-hwtest ]; then
 	} >> "$LOG"
 	if [ "$aud_rc" -eq 0 ]; then
 		adev="$(printf '%s\n' "$aud_out" | sed -n 's/^AUDIO_DEVICE=//p' | head -n 1)"
-		record PASS "Audio" "ALSA chime played (${adev:-default})"
+		apath="$(printf '%s\n' "$aud_st" | sed -n 's/.*PATH=\([^ ]*\).*/\1/p')"
+		avol="$(printf '%s\n' "$aud_st" | sed -n 's/.*VOL=\([^ ]*\).*/\1/p')"
+		record PASS "Audio" "ALSA chime played (${adev:-default} · ${apath:-?} · ${avol:-?})"
 	else
 		err="$(printf '%s\n' "$aud_out" | grep -m1 'AUDIO_FAIL' || printf '%s\n' "$aud_out" | tail -n 1)"
 		record FAIL "Audio" "${err:-playback failed}"
@@ -178,14 +182,19 @@ if [ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge probe >/d
 fi
 record PASS "Storage" "Slot ${slot:-?} · BASEOS-AIS ${sd_free:-?} free · eMMC $emmc_st"
 
-# 6. Power / Thermal / Input
+# 6. Power / Thermal / Fan / Input
 bat_cap="$(cat /sys/class/power_supply/*bat*/capacity 2>/dev/null | head -n 1)"
 bat_st="$(cat /sys/class/power_supply/*bat*/status 2>/dev/null | head -n 1)"
 temp_mc="$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null | head -n 1)"
 temp_c="?"
 [ -n "$temp_mc" ] && temp_c="$((temp_mc / 1000))C"
+fan_st="$(/usr/sbin/baseos-fan status 2>/dev/null || echo 'MODE=none')"
+fan_mode="$(printf '%s\n' "$fan_st" | sed -n 's/.*MODE=\([^ ]*\).*/\1/p')"
+fan_pwm="$(printf '%s\n' "$fan_st" | sed -n 's/.*PWM=\([^ ]*\).*/\1/p')"
+fan_rpm="$(printf '%s\n' "$fan_st" | sed -n 's/.*RPM=\([^ ]*\).*/\1/p')"
+echo "--- Fan: $fan_st ---" >> "$LOG"
 ev_cnt="$(ls /dev/input/event* 2>/dev/null | wc -l | tr -d ' ')"
-record PASS "Hardware" "Bat ${bat_cap:-?}% (${bat_st:-?}) · SoC ${temp_c} · ${ev_cnt} inputs"
+record PASS "Hardware" "Bat ${bat_cap:-?}% (${bat_st:-?}) · SoC ${temp_c} · Fan ${fan_mode:-?}(pwm=${fan_pwm:-?},rpm=${fan_rpm:-?}) · ${ev_cnt} inputs"
 
 # 7. Dev services (SSH / ADB / mDNS)
 svcs=""

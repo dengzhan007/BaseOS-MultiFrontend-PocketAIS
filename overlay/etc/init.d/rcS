@@ -59,7 +59,7 @@ fi
 
 # RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
 /usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
-/usr/sbin/baseos-rk817-audio 2>/dev/null || :
+/usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
 
 # Apply saved fan policy (non-blocking).
 /usr/sbin/baseos-fan apply 2>/dev/null || :
@@ -77,6 +77,8 @@ fi
 (
 	/bin/sleep 2
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+	/usr/sbin/baseos-fan apply 2>/dev/null || :
+	/usr/sbin/baseos-rk817-audio watch >/dev/null 2>&1 &
 	[ -x /etc/init.d/dev ] && /etc/init.d/dev >/dev/null 2>&1 &
 	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 &
 	[ -s /run/usb-storage-device ] || /usr/sbin/baseos-usb-storage --watch >/dev/null 2>&1 &
