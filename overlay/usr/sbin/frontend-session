@@ -48,10 +48,14 @@ fi
 # up far enough to hand off. Keying it here rather than on the frontend exec is
 # deliberate — a card with no frontend is a perfectly healthy OS, and keying it
 # later would make that state look like a failed update and roll back forever.
-# An OS without its dynamic loader is not healthy, whatever is on the card: the
-# /usr/lib image did not mount, and only the rollback can repair that.
-[ -f /data/update/state ] && [ -x /usr/sbin/baseos-update ] && [ -e /lib/ld-linux-aarch64.so.1 ] \
-	&& /usr/sbin/baseos-update confirm 2>/dev/null
+# Only require the dynamic loader when a /usr/lib squashfs image is bundled;
+# static-only Pocket AIS builds do not ship /lib/ld-linux-aarch64.so.1 yet.
+if [ -f /data/update/state ] && [ -x /usr/sbin/baseos-update ] && [ -x /usr/sbin/baseos-control-center ]; then
+	if [ ! -f /usr/share/baseos/usr-lib.sqfs ] || [ -e /lib/ld-linux-aarch64.so.1 ]; then
+		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+		/usr/sbin/baseos-update confirm 2>/dev/null
+	fi
+fi
 
 # 1.236 -> 1.24: two decimals are plenty for a person reading the log.
 seconds() {
