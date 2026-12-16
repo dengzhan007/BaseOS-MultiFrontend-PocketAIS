@@ -918,55 +918,67 @@ static int framebuffer_open(void)
     return 0;
 }
 
+static int s_px(int v)
+{
+    return (fb_lh() >= 700) ? (v * 16 / 10) : v;
+}
+
+static int s_font(int v)
+{
+    return (fb_lh() >= 700) ? (v * 185 / 100) : v;
+}
+
 static void draw_header(const char *title, const char *subtitle)
 {
     int w = fb_lw(), h = fb_lh();
+    int hh = s_px(70);
     fill_rect(0, 0, w, h, colour(9, 15, 24));
-    fill_rect(0, 0, w, 70, colour(18, 35, 52));
-    fill_rect(0, 69, w, 2, colour(41, 190, 165));
-    draw_text(28, 37, header_brand, 24, colour(78, 220, 193));
-    draw_text(28, 61, title, 21, colour(245, 248, 252));
+    fill_rect(0, 0, w, hh, colour(18, 35, 52));
+    fill_rect(0, hh - s_px(2), w, s_px(2), colour(41, 190, 165));
+    draw_text(s_px(28), s_px(37), header_brand, s_font(24), colour(78, 220, 193));
+    draw_text(s_px(28), s_px(61), title, s_font(21), colour(245, 248, 252));
     if (page_diagnostics == 1)
-        draw_text(w - 148, 62, ui_chinese ? "L1 English" : "L1 中文", 13,
+        draw_text(w - s_px(148), s_px(62), ui_chinese ? "L1 English" : "L1 中文", s_font(13),
                   colour(173,190,205));
-    int sub_max = w - 380;
-    if (sub_max < 200) sub_max = 200;
-    int sub_w = text_width(subtitle, 15);
-    int sub_x = w - 28 - (sub_w < sub_max ? sub_w : sub_max);
-    draw_line(sub_x, 43, subtitle, 15, colour(173, 190, 205), sub_max);
+    int sub_max = w - s_px(380);
+    if (sub_max < s_px(200)) sub_max = s_px(200);
+    int sub_w = text_width(subtitle, s_font(15));
+    int sub_x = w - s_px(28) - (sub_w < sub_max ? sub_w : sub_max);
+    draw_line(sub_x, s_px(43), subtitle, s_font(15), colour(173, 190, 205), sub_max);
 }
 
 static void draw_footer(const char *text)
 {
     int h = fb_lh(), w = fb_lw();
-    fill_rect(0, h - 58, w, 58, colour(18, 35, 52));
-    draw_line(24, h - 36, status_text, 14, colour(123, 192, 180), w - 48);
-    draw_line(24, h - 13, text, 14, colour(203, 215, 224), w - 48);
+    int fh = s_px(58);
+    fill_rect(0, h - fh, w, fh, colour(18, 35, 52));
+    draw_line(s_px(24), h - s_px(36), status_text, s_font(14), colour(123, 192, 180), w - s_px(48));
+    draw_line(s_px(24), h - s_px(13), text, s_font(14), colour(203, 215, 224), w - s_px(48));
 }
 
 static void draw_badge(int right_x, int y, const char *text, int px,
                        uint32_t bg, uint32_t fg)
 {
     int tw = text_width(text, px);
-    int bw = tw + 16, bh = px + 9;
+    int bw = tw + s_px(16), bh = px + s_px(9);
     int x = right_x - bw;
     fill_rect(x, y, bw, bh, bg);
-    draw_text(x + 8, y + bh - 7, text, px, fg);
+    draw_text(x + s_px(8), y + bh - s_px(7), text, px, fg);
 }
 
 static void render_selector(void)
 {
     int w = fb_lw();
-    int row_h = 48;
+    int row_h = s_px(48);
     int total = selector_item_count();
     draw_header("Frontend selector", "");
-    draw_text(28, 106, "Installed frontend profiles", 17, colour(157, 177, 194));
+    draw_text(s_px(28), s_px(106), "Installed frontend profiles", s_font(17), colour(157, 177, 194));
     char count[80];
     snprintf(count, sizeof(count), ui_chinese ? "%d 个配置" : "%d profile(s)", entry_count);
-    int count_w = text_width(count, 14);
-    draw_text(w - 30 - count_w, 106, count, 14, colour(157, 177, 194));
+    int count_w = text_width(count, s_font(14));
+    draw_text(w - s_px(30) - count_w, s_px(106), count, s_font(14), colour(157, 177, 194));
 
-    int visible = (fb_lh() - 148) / row_h;
+    int visible = (fb_lh() - s_px(148)) / row_h;
     if (visible < 2) visible = 2;
     if (visible > 6) visible = 6;
     if (selected < offset) offset = selected;
@@ -975,11 +987,11 @@ static void render_selector(void)
     if (offset < 0) offset = 0;
 
     for (int i = 0; i < visible && offset + i < total; ++i) {
-        int index = offset + i, y = 114 + i * row_h;
+        int index = offset + i, y = s_px(114) + i * row_h;
         int is_selected = index == selected;
-        fill_rect(20, y, w - 40, 44,
+        fill_rect(s_px(20), y, w - s_px(40), s_px(44),
                   is_selected ? colour(31, 69, 78) : colour(17, 27, 39));
-        if (is_selected) fill_rect(20, y, 5, 44, colour(63, 220, 183));
+        if (is_selected) fill_rect(s_px(20), y, s_px(5), s_px(44), colour(63, 220, 183));
         if (index < entry_count) {
             Frontend *e = &entries[index];
             int disabled = strcmp(e->status, "disabled") == 0;
@@ -992,16 +1004,16 @@ static void render_selector(void)
                                (ui_chinese ? "原生程序" : "native program");
             char meta[240];
             snprintf(meta, sizeof(meta), "%s · %s / %s", kind, e->package, e->profile);
-            draw_line(38, y + 21, e->label, 19,
+            draw_line(s_px(38), y + s_px(21), e->label, s_font(19),
                       disabled ? colour(145, 155, 165) :
                       is_selected ? colour(255, 255, 255) : colour(216, 226, 235),
-                      w - 210);
-            draw_line(38, y + 39, meta, 14, colour(178, 196, 210), w - 210);
+                      w - s_px(210));
+            draw_line(s_px(38), y + s_px(39), meta, s_font(14), colour(178, 196, 210), w - s_px(210));
             if (entry_is_default(e)) {
-                draw_badge(w - 30, y + 13, ui_chinese ? "默认" : "DEFAULT", 14,
+                draw_badge(w - s_px(30), y + s_px(13), ui_chinese ? "默认" : "DEFAULT", s_font(14),
                            colour(243, 194, 104), colour(28, 32, 38));
             } else if (disabled) {
-                draw_badge(w - 30, y + 13, ui_chinese ? "已禁用" : "DISABLED", 13,
+                draw_badge(w - s_px(30), y + s_px(13), ui_chinese ? "已禁用" : "DISABLED", s_font(13),
                            colour(96, 68, 46), colour(238, 190, 140));
             }
         } else {
@@ -1034,17 +1046,17 @@ static void render_selector(void)
                          ui_chinese ? "切换诊断页和前端选择的显示语言" :
                                       "Change the language of selector and diagnostics");
             }
-            draw_text(38, y + 20, label, 19,
+            draw_text(s_px(38), y + s_px(20), label, s_font(19),
                       is_selected ? colour(255, 255, 255) :
                       action >= 1 ? colour(192, 208, 220) : colour(123, 220, 194));
-            draw_line(38, y + 38, detail, 13, colour(160, 180, 196), w - 75);
+            draw_line(s_px(38), y + s_px(38), detail, s_font(13), colour(160, 180, 196), w - s_px(75));
         }
     }
     if (entry_count == 0) {
-        draw_text(30, 400, ui_chinese ?
+        draw_text(s_px(30), s_px(400), ui_chinese ?
                   "没有找到兼容的前端，请把前端放进 Frontends/" :
                   "No compatible frontend found. Copy one into Frontends/.",
-                  15, colour(240, 190, 112));
+                  s_font(15), colour(240, 190, 112));
     }
     draw_footer(ui_chinese ?
         "A 启动  START 默认  SELECT 启停  L1 删配置  Y 改配置名  R1 改前端名  X 删前端" :
@@ -1057,17 +1069,17 @@ static void render_confirm(void)
     draw_header("Confirm removal", "This cannot be undone");
     Frontend *e = selected < entry_count ? &entries[selected] : NULL;
     if (e) {
-        draw_text(30, 145, confirm_action == CONFIRM_PROFILE ?
+        draw_text(s_px(30), s_px(145), confirm_action == CONFIRM_PROFILE ?
                   "Remove this configuration profile?" : "Delete this frontend package?",
-                  20, colour(245,248,252));
-        draw_line(30, 185, e->label, 19, colour(240,240,240), w - 60);
-        draw_line(30, 217, e->package, 15, colour(170,190,205), w - 60);
-        draw_line(30, 270, confirm_action == CONFIRM_PROFILE ?
+                  s_font(20), colour(245,248,252));
+        draw_line(s_px(30), s_px(185), e->label, s_font(19), colour(240,240,240), w - s_px(60));
+        draw_line(s_px(30), s_px(217), e->package, s_font(15), colour(170,190,205), w - s_px(60));
+        draw_line(s_px(30), s_px(270), confirm_action == CONFIRM_PROFILE ?
                   "The shared program and other profiles will remain." :
                   "All profiles and this program folder will be removed.",
-                  15, colour(215,225,235), w - 60);
-        draw_text(30, 300, "Games, Saves and private instance data are preserved.",
-                  14, colour(100,210,180));
+                  s_font(15), colour(215,225,235), w - s_px(60));
+        draw_text(s_px(30), s_px(300), "Games, Saves and private instance data are preserved.",
+                  s_font(14), colour(100,210,180));
     }
     draw_footer("A Confirm   B Cancel");
     (void)h;
@@ -1113,38 +1125,38 @@ static void render_emmc_hook_prompt(void)
     int w = fb_lw();
     draw_header(ui_chinese ? "首次初始化：eMMC 游戏库共用" : "First-Boot Setup: eMMC TF-Card Hook",
                 diag_subtitle);
-    draw_line(28, 108, ui_chinese ?
+    draw_line(s_px(28), s_px(108), ui_chinese ?
               "检测到内置 eMMC 为 ROCKNIX 系原系统（AISOS / AisRock / AURKNIX）。" :
               "Detected a ROCKNIX-lineage stock OS on internal eMMC (AISOS/AisRock/AURKNIX).",
-              16, colour(236,242,247), w - 56);
-    draw_line(28, 138, ui_chinese ?
+              s_font(16), colour(236,242,247), w - s_px(56));
+    draw_line(s_px(28), s_px(138), ui_chinese ?
               "是否安装「TF 卡游戏库共用脚本」到原系统的 /storage/.config/autostart.sh？" :
               "Install the TF-card ROMs sharing hook into /storage/.config/autostart.sh?",
-              16, colour(123,220,194), w - 56);
+              s_font(16), colour(123,220,194), w - s_px(56));
 
-    fill_rect(24, 166, w - 48, 108, colour(17,27,39));
-    fill_rect(24, 166, 6, 108, colour(54,220,185));
-    draw_text(42, 192, ui_chinese ? "安装（按 A）" : "INSTALL (Press A)", 17, colour(255,255,255));
-    draw_line(42, 218, ui_chinese ?
+    fill_rect(s_px(24), s_px(166), w - s_px(48), s_px(108), colour(17,27,39));
+    fill_rect(s_px(24), s_px(166), s_px(6), s_px(108), colour(54,220,185));
+    draw_text(s_px(42), s_px(192), ui_chinese ? "安装（按 A）" : "INSTALL (Press A)", s_font(17), colour(255,255,255));
+    draw_line(s_px(42), s_px(218), ui_chinese ?
               "仅向原系统可写区 autostart.sh 追加只认 LABEL=BASEOS-AIS 的挂载脚本（不改引导和只读系统）。" :
               "Appends a LABEL=BASEOS-AIS mount hook to writable autostart.sh (never touches boot/SYSTEM).",
-              14, colour(205,220,230), w - 84);
-    draw_line(42, 244, ui_chinese ?
+              s_font(14), colour(205,220,230), w - s_px(84));
+    draw_line(s_px(42), s_px(244), ui_chinese ?
               "按住返回键进原系统可直接玩本卡游戏与 BIOS；换其他 TF 卡或拔卡零影响，诊断页随时可卸载。" :
               "Hold Back to boot stock eMMC with this card's ROMs; zero effect on other cards; removable anytime.",
-              14, colour(205,220,230), w - 84);
+              s_font(14), colour(205,220,230), w - s_px(84));
 
-    fill_rect(24, 288, w - 48, 96, colour(17,27,39));
-    fill_rect(24, 288, 6, 96, colour(140,160,180));
-    draw_text(42, 314, ui_chinese ? "不安装（按 B）" : "SKIP (Press B)", 17, colour(255,255,255));
-    draw_line(42, 340, ui_chinese ?
+    fill_rect(s_px(24), s_px(288), w - s_px(48), s_px(96), colour(17,27,39));
+    fill_rect(s_px(24), s_px(288), s_px(6), s_px(96), colour(140,160,180));
+    draw_text(s_px(42), s_px(314), ui_chinese ? "不安装（按 B）" : "SKIP (Press B)", s_font(17), colour(255,255,255));
+    draw_line(s_px(42), s_px(340), ui_chinese ?
               "保持对内置 eMMC 零写入；按住返回键仍可正常进原系统，但不会自动挂载 BASEOS-AIS 游戏。" :
               "Keeps zero writes to internal eMMC; stock eMMC still boots via Back key without auto-mounting ROMs.",
-              14, colour(185,202,216), w - 84);
-    draw_line(42, 364, ui_chinese ?
+              s_font(14), colour(185,202,216), w - s_px(84));
+    draw_line(s_px(42), s_px(364), ui_chinese ?
               "之后随时可在「BaseOS 诊断」页面一键安装或卸载。" :
               "You can install or uninstall anytime later from BaseOS Diagnostics.",
-              14, colour(185,202,216), w - 84);
+              s_font(14), colour(185,202,216), w - s_px(84));
 
     draw_footer(ui_chinese ?
         "A 安装共用脚本   B 暂不安装（零写入 eMMC）   L1 切换 English" :
@@ -1157,15 +1169,15 @@ static void render_diagnostics(void)
     int w = fb_lw();
     char line[160];
     draw_header("System diagnostics", diag_subtitle);
-    draw_text(28, 104, "Device", 16, colour(123,192,180));
-    draw_line(200, 104, ui_chinese ? diag_device_zh : diag_device_en, 17, colour(236,242,247), w - 230);
+    draw_text(s_px(28), s_px(104), "Device", s_font(16), colour(123,192,180));
+    draw_line(s_px(185), s_px(104), ui_chinese ? diag_device_zh : diag_device_en, s_font(17), colour(236,242,247), w - s_px(215));
     if (uname(&u) == 0) {
-        draw_text(28, 140, "Kernel", 16, colour(123,192,180));
-        draw_line(200, 140, u.release, 16, colour(236,242,247), w - 230);
+        draw_text(s_px(28), s_px(140), "Kernel", s_font(16), colour(123,192,180));
+        draw_line(s_px(185), s_px(140), u.release, s_font(16), colour(236,242,247), w - s_px(215));
     }
-    draw_text(28, 176, ui_chinese ? "前端配置" : "Frontend catalog", 16, colour(123,192,180));
+    draw_text(s_px(28), s_px(176), ui_chinese ? "前端配置" : "Frontend catalog", s_font(16), colour(123,192,180));
     snprintf(line, sizeof(line), ui_chinese ? "%d 个可用配置" : "%d available profile(s)", entry_count);
-    draw_text(200, 176, line, 16, colour(236,242,247));
+    draw_text(s_px(185), s_px(176), line, s_font(16), colour(236,242,247));
 
     int mounted = 0;
     FILE *fp = fopen("/proc/mounts", "r");
@@ -1175,10 +1187,10 @@ static void render_diagnostics(void)
             if (strstr(row, " /mnt/sdcard ")) { mounted = 1; break; }
         fclose(fp);
     }
-    draw_text(28, 212, ui_chinese ? "存储卡" : "Storage", 16, colour(123,192,180));
-    draw_text(200, 212, mounted ? (ui_chinese ? "已挂载，可读写" : "/mnt/sdcard mounted") :
+    draw_text(s_px(28), s_px(212), ui_chinese ? "存储卡" : "Storage", s_font(16), colour(123,192,180));
+    draw_text(s_px(185), s_px(212), mounted ? (ui_chinese ? "已挂载，可读写" : "/mnt/sdcard mounted") :
               (ui_chinese ? "未检测到存储卡" : "No user-data card mounted"),
-              16, colour(236,242,247));
+              s_font(16), colour(236,242,247));
 
     fp = fopen("/sys/class/power_supply/rk817-battery/capacity", "r");
     if (!fp) fp = fopen("/sys/class/power_supply/battery/capacity", "r");
@@ -1188,17 +1200,17 @@ static void render_diagnostics(void)
         if (fgets(battery, sizeof(battery), fp)) battery[strcspn(battery, "\r\n")] = 0;
         fclose(fp);
     }
-    draw_text(28, 248, ui_chinese ? "电量" : "Battery", 16, colour(123,192,180));
+    draw_text(s_px(28), s_px(248), ui_chinese ? "电量" : "Battery", s_font(16), colour(123,192,180));
     snprintf(line, sizeof(line), "%s%%", battery);
-    draw_text(200, 248, line, 16, colour(236,242,247));
-    draw_text(28, 284, ui_chinese ? "启动日志" : "Boot log", 16, colour(123,192,180));
-    draw_line(200, 284, "/mnt/sdcard/baseos-boot.log", 16,
-              colour(236,242,247), w - 230);
+    draw_text(s_px(185), s_px(248), line, s_font(16), colour(236,242,247));
+    draw_text(s_px(28), s_px(284), ui_chinese ? "启动日志" : "Boot log", s_font(16), colour(123,192,180));
+    draw_line(s_px(185), s_px(284), "/mnt/sdcard/baseos-boot.log", s_font(16),
+              colour(236,242,247), w - s_px(215));
 
-    draw_line(28, 316, ui_chinese ?
+    draw_line(s_px(28), s_px(316), ui_chinese ?
               "USB 存储：先接数据线，传完后可直接拔线" :
               "USB storage: connect the cable, unplug when transfers finish",
-              14, colour(157,177,194), w - 56);
+              s_font(14), colour(157,177,194), w - s_px(56));
 
     const char *hook_label = emmc_hook_state == 1 ?
         (ui_chinese ? "卸载 eMMC 共用脚本" : "UNINSTALL EMMC HOOK") :
@@ -1225,13 +1237,13 @@ static void render_diagnostics(void)
         hook_detail
     };
     for (int i = 0; i < 3; ++i) {
-        int y = 330 + i * 40;
+        int y = s_px(330) + i * s_px(40);
         int active = diagnostics_selection == i;
-        fill_rect(22, y, w - 44, 36,
+        fill_rect(s_px(22), y, w - s_px(44), s_px(36),
                   active ? colour(24,77,77) : colour(17,27,39));
-        if (active) fill_rect(22, y, 6, 36, colour(54,220,185));
-        draw_text(42, y + 17, actions[i], 16, colour(255,255,255));
-        draw_line(270, y + 23, details[i], 12, colour(195,215,225), w - 300);
+        if (active) fill_rect(s_px(22), y, s_px(6), s_px(36), colour(54,220,185));
+        draw_text(s_px(42), y + s_px(23), actions[i], s_font(15), colour(255,255,255));
+        draw_line(s_px(250), y + s_px(24), details[i], s_font(12), colour(195,215,225), w - s_px(280));
     }
     draw_footer(ui_chinese ?
         "上下选择  A 确认  B 返回前端选择  L1 切换 English  START 刷新" :
@@ -1311,18 +1323,20 @@ static void draw_button_tile(int cx, int cy, int width, int height,
     uint32_t bg = active ? colour(35, 174, 150) : colour(38, 54, 70);
     uint32_t fg = active ? colour(255, 255, 255) : colour(195, 210, 222);
     fill_rect(cx - width / 2, cy - height / 2, width, height, bg);
-    int tw = text_width(label, 13);
-    draw_text(cx - tw / 2, cy + 5, label, 13, fg);
+    int px = s_font(13);
+    int tw = text_width(label, px);
+    draw_text(cx - tw / 2, cy + px / 3, label, px, fg);
 }
 
 static void draw_stick(int cx, int cy, const char *label, int active)
 {
     uint32_t rim = active ? colour(50, 220, 180) : colour(91, 112, 130);
-    draw_disc(cx, cy, 30, rim);
-    draw_disc(cx, cy, 23, colour(20, 32, 46));
-    draw_disc(cx, cy, 9, active ? colour(50, 220, 180) : colour(125, 145, 160));
-    int tw = text_width(label, 13);
-    draw_text(cx - tw / 2, cy + 52, label, 13,
+    draw_disc(cx, cy, s_px(30), rim);
+    draw_disc(cx, cy, s_px(23), colour(20, 32, 46));
+    draw_disc(cx, cy, s_px(9), active ? colour(50, 220, 180) : colour(125, 145, 160));
+    int px = s_font(13);
+    int tw = text_width(label, px);
+    draw_text(cx - tw / 2, cy + s_px(52), label, px,
               active ? colour(110, 245, 212) : colour(195, 210, 222));
 }
 
@@ -1554,19 +1568,19 @@ static void render_text_entry(void)
                 text_entry_mode == TEXT_ENTRY_RENAME_PROFILE ?
                 "Rename frontend profile" : "Rename frontend folder",
                 "On-device keyboard");
-    draw_text(28, 110, text_entry_mode == TEXT_ENTRY_RENAME_PACKAGE ?
+    draw_text(s_px(28), s_px(110), text_entry_mode == TEXT_ENTRY_RENAME_PACKAGE ?
               (ui_chinese ? "前端文件夹名" : "Frontend folder name") :
-              (ui_chinese ? "配置名称" : "Profile name"), 16,
+              (ui_chinese ? "配置名称" : "Profile name"), s_font(16),
               colour(123,192,180));
-    fill_rect(24, 124, w - 48, 44, colour(23, 39, 54));
-    draw_line(38, 153, text_entry, 22, colour(255,255,255), w - 76);
-    int cell_w = (w - 60) / 10;
+    fill_rect(s_px(24), s_px(124), w - s_px(48), s_px(44), colour(23, 39, 54));
+    draw_line(s_px(38), s_px(153), text_entry, s_font(22), colour(255,255,255), w - s_px(76));
+    int cell_w = (w - s_px(60)) / 10;
     for (int i = 0; i < 46; ++i) {
         int row = i / 10;
         int col = i % 10;
-        int cx = 30 + col * cell_w + cell_w / 2;
-        int cy = 208 + row * 42;
-        int width = cell_w - 4;
+        int cx = s_px(30) + col * cell_w + cell_w / 2;
+        int cy = s_px(208) + row * s_px(42);
+        int width = cell_w - s_px(4);
         const char *key_label = text_keyboard_keys[i];
         char caps_label[2];
         if (text_entry_caps && strlen(key_label) == 1 &&
@@ -1575,7 +1589,7 @@ static void render_text_entry(void)
             caps_label[1] = 0;
             key_label = caps_label;
         }
-        draw_button_tile(cx, cy, width, 32, key_label,
+        draw_button_tile(cx, cy, width, s_px(32), key_label,
                          i == text_entry_cursor ||
                          (text_entry_caps && strcmp(text_keyboard_keys[i], "CAP") == 0));
     }
@@ -1592,40 +1606,40 @@ static void render_button_test(void)
     int face_x = w * 78 / 100;
     int left_stick_x = w * 40 / 100;
     int right_stick_x = w * 60 / 100;
-    int cy = 250;
-    int stick_y = 345;
+    int cy = s_px(250);
+    int stick_y = s_px(345);
     const char *name = last_tested_key < 0 ?
                        (ui_chinese ? "等待按键" : "Waiting for input") :
                        input_key_name(last_tested_key);
     draw_header("Button test", name);
-    draw_text(28, 100, ui_chinese ?
+    draw_text(s_px(28), s_px(100), ui_chinese ?
               "逐个按下按键，对应的格子会亮起" :
-              "Press each control; the matching key lights up.", 16,
+              "Press each control; the matching key lights up.", s_font(16),
               colour(225,235,243));
 
-    draw_button_tile(w * 15 / 100, 140, 76, 30, "L2", is_btn_l2(last_tested_key));
-    draw_button_tile(w * 30 / 100, 140, 76, 30, "L1", is_btn_l1(last_tested_key));
-    draw_button_tile(w * 70 / 100, 140, 76, 30, "R1", is_btn_r1(last_tested_key));
-    draw_button_tile(w * 85 / 100, 140, 76, 30, "R2", is_btn_r2(last_tested_key));
+    draw_button_tile(w * 15 / 100, s_px(140), s_px(76), s_px(30), "L2", is_btn_l2(last_tested_key));
+    draw_button_tile(w * 30 / 100, s_px(140), s_px(76), s_px(30), "L1", is_btn_l1(last_tested_key));
+    draw_button_tile(w * 70 / 100, s_px(140), s_px(76), s_px(30), "R1", is_btn_r1(last_tested_key));
+    draw_button_tile(w * 85 / 100, s_px(140), s_px(76), s_px(30), "R2", is_btn_r2(last_tested_key));
 
-    draw_button_tile(cx - 117, 186, 70, 28, "SELECT", is_btn_select(last_tested_key));
-    draw_button_tile(cx - 39, 186, 70, 28, h700_keys ? "MENU" : "HOME", is_btn_menu(last_tested_key));
-    draw_button_tile(cx + 39, 186, 70, 28, "BACK", is_btn_back(last_tested_key));
-    draw_button_tile(cx + 117, 186, 70, 28, "START", is_btn_start(last_tested_key));
+    draw_button_tile(cx - s_px(117), s_px(186), s_px(70), s_px(28), "SELECT", is_btn_select(last_tested_key));
+    draw_button_tile(cx - s_px(39), s_px(186), s_px(70), s_px(28), h700_keys ? "MENU" : "HOME", is_btn_menu(last_tested_key));
+    draw_button_tile(cx + s_px(39), s_px(186), s_px(70), s_px(28), "BACK", is_btn_back(last_tested_key));
+    draw_button_tile(cx + s_px(117), s_px(186), s_px(70), s_px(28), "START", is_btn_start(last_tested_key));
 
-    draw_button_tile(dpad_x, cy - 32, 42, 30, "UP",
+    draw_button_tile(dpad_x, cy - s_px(32), s_px(44), s_px(30), "UP",
                      last_tested_key == KEY_UP);
-    draw_button_tile(dpad_x, cy + 32, 42, 30, "DOWN",
+    draw_button_tile(dpad_x, cy + s_px(32), s_px(44), s_px(30), "DOWN",
                      last_tested_key == KEY_DOWN);
-    draw_button_tile(dpad_x - 40, cy, 42, 30, "LEFT",
+    draw_button_tile(dpad_x - s_px(44), cy, s_px(44), s_px(30), "LEFT",
                      last_tested_key == KEY_LEFT);
-    draw_button_tile(dpad_x + 40, cy, 42, 30, "RIGHT",
+    draw_button_tile(dpad_x + s_px(44), cy, s_px(44), s_px(30), "RIGHT",
                      last_tested_key == KEY_RIGHT);
 
-    draw_button_tile(face_x, cy - 36, 42, 30, "X", is_btn_x(last_tested_key));
-    draw_button_tile(face_x - 42, cy, 42, 30, "Y", is_btn_y(last_tested_key));
-    draw_button_tile(face_x + 42, cy, 42, 30, "A", is_btn_a(last_tested_key));
-    draw_button_tile(face_x, cy + 36, 42, 30, "B", is_btn_b(last_tested_key));
+    draw_button_tile(face_x, cy - s_px(36), s_px(44), s_px(30), "X", is_btn_x(last_tested_key));
+    draw_button_tile(face_x - s_px(44), cy, s_px(44), s_px(30), "Y", is_btn_y(last_tested_key));
+    draw_button_tile(face_x + s_px(44), cy, s_px(44), s_px(30), "A", is_btn_a(last_tested_key));
+    draw_button_tile(face_x, cy + s_px(36), s_px(44), s_px(30), "B", is_btn_b(last_tested_key));
 
     draw_stick(left_stick_x, stick_y, "L3 / LEFT STICK",
                last_tested_key == BTN_THUMBL ||
