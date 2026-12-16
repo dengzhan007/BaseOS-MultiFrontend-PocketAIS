@@ -4,8 +4,8 @@
 #
 # Produces flashable Rockchip boot artifacts in work/pocket-ais/uboot-<mode>/:
 #   - rk3562-uboot-16m.bin   (full LBA 64..32767 pre-partition blob: redundant idblock + 4 MiB FIT)
-#   - idblock.img            (DDR v1.07 + freshly compiled SPL, <= 512 KiB)
-#   - uboot.img              (4 MiB dual-copy FIT: BL31 v1.21 + OP-TEE BL32 v1.07 + U-Boot + DTB)
+#   - idblock.img            (DDR v1.10 + freshly compiled SPL, <= 512 KiB)
+#   - uboot.img              (4 MiB dual-copy FIT: BL31 v1.23 + OP-TEE BL32 v1.10 + U-Boot + DTB)
 #   - rk3562-download-loader.bin (MaskROM download loader for RKDevTool)
 #   - u-boot-nodtb.bin, u-boot.dtb, u-boot-spl.bin, uboot-<mode>.config, SHA256SUMS
 #
@@ -24,8 +24,8 @@ esac
 UBOOT_REPO="${RK3562_UBOOT_REPO:-https://github.com/lcdyk0517/rk-u-boot.git}"
 UBOOT_BRANCH="${RK3562_UBOOT_BRANCH:-rk3562}"
 UBOOT_COMMIT="${RK3562_UBOOT_COMMIT:-698ce1a00a5530d6a9c12715231c8c1c0e08e591}"
-RKBIN_COMMIT="${RK3562_RKBIN_COMMIT:-7e437acd9d911085d2631eca91c196bc75ae28e0}"
-RKBIN_SHA256="${RK3562_RKBIN_SHA256:-8d8930b585283ce94b73299985f7b7d88db88500caf6a6c1e0e8f505c3e0c56a}"
+RKBIN_COMMIT="${RK3562_RKBIN_COMMIT:-3e288fe814e059dd06833495f845cab04ac20a5c}"
+RKBIN_SHA256="${RK3562_RKBIN_SHA256:-db37f808d90033293e401b5db890aff37e2418a6af14bdfcd8e93ab98397edd8}"
 RKBIN_URL="${RK3562_RKBIN_URL:-https://github.com/rockchip-linux/rkbin/archive/${RKBIN_COMMIT}.tar.gz}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 DTB_URL="${RK3562_DTB_URL:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main/boot/rk3562-ais.dtb}"
@@ -107,7 +107,7 @@ NPROC="$(nproc 2>/dev/null || echo 4)"
 # shellcheck disable=SC2086
 make -C "$SRC" -j"$NPROC" $MAKE_COMMON HOSTCC="gcc -fcommon" u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin
 
-# Fetch & verify pinned rockchip-linux/rkbin (DDR v1.07, BL31 v1.21, BL32 v1.07).
+# Fetch & verify pinned rockchip-linux/rkbin (DDR v1.10-64f5be0109, BL31 v1.23, BL32 v1.10).
 if [ ! -s "$RKBIN_CACHE" ]; then
   echo "Fetching pinned rkbin (${RKBIN_COMMIT})..."
   curl -fL --retry 3 --retry-delay 2 -o "${RKBIN_CACHE}.tmp" "$RKBIN_URL"
@@ -120,14 +120,10 @@ mv "$WORK/rkbin-${RKBIN_COMMIT}" "$RKBIN"
 LOADER_INI="$RKBIN/RKBOOT/RK3562MINIALL.ini"
 TRUST_INI="$RKBIN/RKTRUST/RK3562TRUST.ini"
 
-# Use bundled/override DDR binary if provided; default to rkbin's 920MHz v1.07 or INI default.
+# Allow explicit DDR override; otherwise keep rkbin's RK3562MINIALL.ini default (v1.10).
 if [ -n "${RK3562_DDR_BIN:-}" ] && [ -f "$RK3562_DDR_BIN" ]; then
   mkdir -p "$RKBIN/bin/custom"
   cp -f "$RK3562_DDR_BIN" "$RKBIN/bin/custom/rk3562_ddr.bin"
-  sed -i 's|bin/rk35/rk3562_ddr_[^[:space:]]*\.bin|bin/custom/rk3562_ddr.bin|g' "$LOADER_INI"
-elif [ -f "$SRC/third_party/rkbin/rk3562_ddr_920MHz_v1.07.bin" ]; then
-  mkdir -p "$RKBIN/bin/custom"
-  cp -f "$SRC/third_party/rkbin/rk3562_ddr_920MHz_v1.07.bin" "$RKBIN/bin/custom/rk3562_ddr.bin"
   sed -i 's|bin/rk35/rk3562_ddr_[^[:space:]]*\.bin|bin/custom/rk3562_ddr.bin|g' "$LOADER_INI"
 fi
 
