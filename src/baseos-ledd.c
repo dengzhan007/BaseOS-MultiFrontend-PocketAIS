@@ -4,15 +4,16 @@
  * Speaks the Pocket AIS UART1 (/dev/ttyS1, 9600 8N1) 1-byte MCU protocol
  * directly with zero dependency on stock eMMC binaries, and exposes a
  * low-latency Unix datagram socket (/run/baseos-led.sock) for frontends to
- * drive static modes, RGB frames, and music-reactive lighting.
+ * drive static modes, RGB frames, and smooth music-reactive lighting.
  *
- * Protocol (reverse-engineered from stock Pocket AIS mcu_led):
+ * Hardware-verified Pocket AIS UART1 protocol:
  *   UART:   /dev/ttyS1, 9600 8N1, write-only
  *   Power:  /sys/kernel/debug/regulator/vcc-led/enable (0/1)
  *   Init:   0x20=4, 0x21=8, 0x22=12 (Pocket AIS), 0x23=16 LEDs
  *   Modes:  1=G, 2=B, 3=R, 4=Cyan, 5=Yellow, 6=Magenta, 7=White,
  *           8=Rainbow scroll, 9=Off, 17..23=Breath color, 24=Breath rainbow
- *   Bri:    byte = 51 - level, hardware levels 1..4 (0x32..0x2F)
+ *   Bri:    6 hardware levels 1..6 -> bytes 52..47 (0x34..0x2F, byte = 53 - level)
+ *           (level 1 = dimmest 0x34, level 6 = brightest 0x2F; 0 = off)
  *
  * Usage:
  *   baseos-ledd --daemon                  Run background socket daemon
@@ -45,9 +46,19 @@
 
 #define CMD_INIT_12      0x22
 #define MODE_OFF         9
-#define DEFAULT_MODE_STR "LED_G_B"
+#define BRI_MAX          6
 #define DEFAULT_MODE_ID  4
-#define DEFAULT_BRI      3
+#define DEFAULT_BRI      4
+
+/* Adjacent RGB color wheel: only 1 RGB channel toggles per step */
+static const int k_wheel_modes[6] = {
+	3, /* Red     (R)   */
+	5, /* Yellow  (R+G) */
+	1, /* Green   (G)   */
+	4, /* Cyan    (G+B) */
+	2, /* Blue    (B)   */
+	6  /* Magenta (R+B) */
+};
 
 static volatile sig_atomic_t g_quit = 0;
 
@@ -68,18 +79,22 @@ static int clamp_int(int v, int lo, int hi) {
 	return v;
 }
 
-/* Normalize brightness: 0=off, 1..4=hardware levels, 5..255=legacy scale -> 1..4 */
+/* Normalize brightness: 0=off, 1..6=hardware levels, 7..255=legacy scale -> 1..6 */
 static int normalize_bri(int raw) {
 	if (raw <= 0) return 0;
-	if (raw <= 4) return raw;
+	if (raw <= BRI_MAX) return raw;
 	if (raw > 255) raw = 255;
-	return 1 + ((raw - 1) * 3) / 254;
+	return 1 + ((raw - 1) * (BRI_MAX - 1)) / 254;
+}
+
+static int static_to_breath(int mode_id) {
+	if (mode_id >= 1 && mode_id <= 7) return mode_id + 16;
+	return 24; /* rainbow breath */
 }
 
 static int parse_mode_name(const char *s) {
 	if (!s || !*s) return -1;
 
-	/* Numeric ID directly? */
 	char *end = NULL;
 	long num = strtol(s, &end, 10);
 	if (end && *end == '\0') {
@@ -119,12 +134,16 @@ typedef struct {
 	int cfg_mode;
 	int cfg_bri;
 
-	/* Music-reactive envelope state */
+	/* Smooth music-reactive state */
 	bool audio_active;
+	bool audio_breathing;
 	double env;
 	double prev_env;
-	int beat_palette_idx;
+	int wheel_idx;        /* 0..5 along adjacent color wheel */
+	int target_wheel_idx; /* target hue index for 1-step-at-a-time glide */
 	uint64_t last_beat_ms;
+	uint64_t last_hue_step_ms;
+	uint64_t quiet_since_ms;
 	uint64_t last_audio_ms;
 	uint64_t last_stream_tx_ms;
 } led_ctx_t;
@@ -226,8 +245,9 @@ static void led_set_mode_bri(led_ctx_t *ctx, int mode_id, int bri, int repeat, b
 
 	led_ensure_powered(ctx);
 
-	if (bri >= 1 && bri <= 4 && (force || ctx->cur_bri != bri)) {
-		uint8_t b = (uint8_t)(51 - bri);
+	if (bri >= 1 && bri <= BRI_MAX && (force || ctx->cur_bri != bri)) {
+		/* Hardware-verified 6 levels: level 1..6 -> bytes 52..47 (0x34..0x2F) */
+		uint8_t b = (uint8_t)(53 - bri);
 		uart_send_byte(ctx, b, repeat);
 		ctx->cur_bri = bri;
 		if (repeat == 1) usleep(1500);
@@ -262,6 +282,7 @@ static void load_cfg(led_ctx_t *ctx) {
 static void apply_saved(led_ctx_t *ctx) {
 	load_cfg(ctx);
 	ctx->audio_active = false;
+	ctx->audio_breathing = false;
 	if (ctx->cfg_mode == MODE_OFF) {
 		led_power_off(ctx);
 		return;
@@ -269,7 +290,7 @@ static void apply_saved(led_ctx_t *ctx) {
 	led_set_mode_bri(ctx, ctx->cfg_mode, ctx->cfg_bri, 6, true);
 }
 
-/* Map 0..255 RGB to (7-color mode_id, 0..4 hardware brightness) */
+/* Map 0..255 RGB to (7-color mode_id, 0..6 hardware brightness) */
 static void rgb_to_mcu(int r, int g, int b, int *out_mode, int *out_bri) {
 	r = clamp_int(r, 0, 255);
 	g = clamp_int(g, 0, 255);
@@ -279,110 +300,127 @@ static void rgb_to_mcu(int r, int g, int b, int *out_mode, int *out_bri) {
 	if (g > peak) peak = g;
 	if (b > peak) peak = b;
 
-	if (peak < 20) {
+	if (peak < 16) {
 		*out_mode = MODE_OFF;
 		*out_bri = 0;
 		return;
 	}
 
-	if (peak < 85) *out_bri = 1;
-	else if (peak < 150) *out_bri = 2;
-	else if (peak < 210) *out_bri = 3;
-	else *out_bri = 4;
+	*out_bri = 1 + ((peak - 16) * (BRI_MAX - 1)) / 239;
+	*out_bri = clamp_int(*out_bri, 1, BRI_MAX);
 
 	int thresh = peak / 2;
 	int mask = ((r >= thresh) ? 1 : 0) |
 	           ((g >= thresh) ? 2 : 0) |
 	           ((b >= thresh) ? 4 : 0);
 
-	/* mask bits: bit0=R, bit1=G, bit2=B */
 	static const int mask_to_mode[8] = {
-		MODE_OFF, /* 0: none */
-		3,        /* 1: R */
-		1,        /* 2: G */
-		5,        /* 3: R+G (Yellow) */
-		2,        /* 4: B */
-		6,        /* 5: R+B (Magenta) */
-		4,        /* 6: G+B (Cyan) */
-		7         /* 7: R+G+B (White) */
+		MODE_OFF, 3, 1, 5, 2, 6, 4, 7
 	};
 	*out_mode = mask_to_mode[mask];
 }
 
-static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int mid, int treb) {
-	static const int beat_palette[] = { 4, 6, 2, 5, 1, 3, 7 };
-	const int palette_len = (int)(sizeof(beat_palette) / sizeof(beat_palette[0]));
+/* Advance wheel_idx by at most 1 adjacent step toward target_idx */
+static int step_wheel_toward(int cur, int target) {
+	if (cur == target) return cur;
+	int cw  = (target - cur + 6) % 6;
+	int ccw = (cur - target + 6) % 6;
+	return (cw <= ccw) ? ((cur + 1) % 6) : ((cur + 5) % 6);
+}
 
+static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int mid, int treb) {
 	uint64_t t = now_ms();
 	lvl = clamp_int(lvl, 0, 100);
 
 	if (!ctx->audio_active) {
 		ctx->audio_active = true;
+		ctx->audio_breathing = false;
 		ctx->env = lvl;
 		ctx->prev_env = lvl;
+		ctx->wheel_idx = 3; /* Start at Cyan */
+		ctx->target_wheel_idx = 3;
+		ctx->quiet_since_ms = 0;
 	} else {
 		ctx->prev_env = ctx->env;
+		/* Smooth attack + gentle decay to avoid harsh jumps */
 		if ((double)lvl > ctx->env)
-			ctx->env = ctx->env * 0.25 + (double)lvl * 0.75;
+			ctx->env = ctx->env * 0.45 + (double)lvl * 0.55;
 		else
-			ctx->env = ctx->env * 0.78 + (double)lvl * 0.22;
+			ctx->env = ctx->env * 0.84 + (double)lvl * 0.16;
 	}
 	ctx->last_audio_ms = t;
 
-	int bri;
-	if (ctx->env < 8.0) bri = 0;
-	else if (ctx->env < 33.0) bri = 1;
-	else if (ctx->env < 58.0) bri = 2;
-	else if (ctx->env < 82.0) bri = 3;
-	else bri = 4;
+	/* Quiet passage -> smoothly enter native MCU hardware breathing after 1.5s */
+	if (ctx->env < 10.0) {
+		if (ctx->quiet_since_ms == 0) ctx->quiet_since_ms = t;
+		if (t - ctx->quiet_since_ms >= 1500) {
+			if (!ctx->audio_breathing) {
+				int bm = static_to_breath(k_wheel_modes[ctx->wheel_idx]);
+				led_set_mode_bri(ctx, bm, 2, 2, false);
+				ctx->audio_breathing = true;
+			}
+			return;
+		}
+	} else {
+		ctx->quiet_since_ms = 0;
+		ctx->audio_breathing = false;
+	}
 
-	int mode;
-	if (bri == 0) {
-		mode = MODE_OFF;
-	} else if (has_bands) {
+	/* Map envelope 0..100 to 6 hardware levels 1..6 (never hard-blinks to OFF mid-song) */
+	int bri;
+	if (ctx->env < 20.0) bri = 1;
+	else if (ctx->env < 36.0) bri = 2;
+	else if (ctx->env < 52.0) bri = 3;
+	else if (ctx->env < 68.0) bri = 4;
+	else if (ctx->env < 84.0) bri = 5;
+	else bri = 6;
+
+	/* Pick target hue on the 6-step color wheel, stepping only 1 adjacent hue at a time */
+	if (has_bands) {
 		bass = clamp_int(bass, 0, 100);
 		mid  = clamp_int(mid, 0, 100);
 		treb = clamp_int(treb, 0, 100);
-		if (lvl >= 88 && bass >= 68 && treb >= 58) {
-			mode = 7; /* White peak flash */
-		} else if (bass >= mid + 8 && bass >= treb + 8) {
-			mode = (bass >= 72) ? 3 : 6; /* Red on heavy bass, Magenta on warm bass */
-		} else if (treb >= mid + 8 && treb >= bass + 8) {
-			mode = (treb >= 72) ? 2 : 4; /* Blue on sharp treble, Cyan otherwise */
-		} else if (mid >= bass && mid >= treb) {
-			mode = (mid >= 65) ? 5 : 1;  /* Yellow on punchy mid, Green otherwise */
-		} else {
-			mode = 4; /* Cyan balanced */
+		if (bass >= mid + 10 && bass >= treb + 10) {
+			ctx->target_wheel_idx = (bass >= 75) ? 0 : 5; /* Red / Magenta */
+		} else if (mid >= bass + 6 && mid >= treb + 6) {
+			ctx->target_wheel_idx = (mid >= 70) ? 1 : 2;  /* Yellow / Green */
+		} else if (treb >= bass + 10 && treb >= mid + 10) {
+			ctx->target_wheel_idx = (treb >= 75) ? 4 : 3; /* Blue / Cyan */
 		}
 	} else {
-		if (((double)lvl - ctx->prev_env >= 20.0) && (t - ctx->last_beat_ms >= 220)) {
-			ctx->beat_palette_idx = (ctx->beat_palette_idx + 1) % palette_len;
+		/* Advance 1 adjacent wheel step on clear beats (min 350 ms between hue shifts) */
+		if (((double)lvl - ctx->prev_env >= 18.0) && (t - ctx->last_beat_ms >= 350)) {
+			ctx->target_wheel_idx = (ctx->wheel_idx + 1) % 6;
 			ctx->last_beat_ms = t;
 		}
-		mode = beat_palette[ctx->beat_palette_idx];
 	}
 
+	if (ctx->wheel_idx != ctx->target_wheel_idx && (t - ctx->last_hue_step_ms >= 180)) {
+		ctx->wheel_idx = step_wheel_toward(ctx->wheel_idx, ctx->target_wheel_idx);
+		ctx->last_hue_step_ms = t;
+	}
+
+	int mode = k_wheel_modes[ctx->wheel_idx];
 	if (mode == ctx->cur_mode && bri == ctx->cur_bri) return;
-	if (t - ctx->last_stream_tx_ms < 15) return;
+	if (t - ctx->last_stream_tx_ms < 25) return;
 
 	led_set_mode_bri(ctx, mode, bri, 1, false);
 	ctx->last_stream_tx_ms = t;
 }
 
 static void run_demo(led_ctx_t *ctx) {
-	/* 4-second simulated music pulse across bass/mid/treble and bri 1..4 */
-	static const struct { int lvl, b, m, t, ms; } seq[] = {
-		{ 90, 95, 30, 20, 160 }, { 50, 50, 20, 15, 140 }, { 20, 20, 10, 10, 120 },
-		{ 85, 30, 90, 30, 160 }, { 45, 20, 50, 20, 140 }, { 15, 10, 20, 10, 120 },
-		{ 92, 25, 35, 95, 160 }, { 55, 20, 30, 60, 140 }, {  5,  0,  0,  0, 120 },
-		{ 96, 85, 70, 75, 180 }, { 65, 65, 40, 30, 140 }, { 35, 40, 25, 20, 140 },
-		{ 88, 90, 25, 20, 160 }, { 60, 25, 80, 30, 140 }, { 92, 30, 35, 90, 160 },
-		{ 70, 55, 55, 55, 140 }, { 30, 30, 30, 30, 140 }, {  0,  0,  0,  0, 160 },
-	};
+	/* Smooth 6-level brightness ramp + adjacent color-wheel glide (~5s) */
 	ctx->audio_active = false;
-	for (size_t i = 0; i < sizeof(seq) / sizeof(seq[0]) && !g_quit; i++) {
-		handle_audio(ctx, seq[i].lvl, 1, seq[i].b, seq[i].m, seq[i].t);
-		usleep((useconds_t)seq[i].ms * 1000);
+	ctx->audio_breathing = false;
+	led_ensure_powered(ctx);
+
+	static const int ramp[] = { 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 };
+	for (int w = 0; w < 6 && !g_quit; w++) {
+		int mode = k_wheel_modes[w];
+		for (size_t i = 0; i < sizeof(ramp) / sizeof(ramp[0]) && !g_quit; i++) {
+			led_set_mode_bri(ctx, mode, ramp[i], 1, false);
+			usleep(75000); /* 75 ms per brightness step -> smooth 6-level pulse */
+		}
 	}
 	apply_saved(ctx);
 }
@@ -405,6 +443,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	}
 	if (!strcasecmp(verb, "stop") || !strcasecmp(verb, "off")) {
 		ctx->audio_active = false;
+		ctx->audio_breathing = false;
 		led_power_off(ctx);
 		return;
 	}
@@ -413,10 +452,11 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			int m = parse_mode_name(arg1);
 			if (m > 0) {
 				ctx->audio_active = false;
+				ctx->audio_breathing = false;
 				if (m == MODE_OFF) {
 					led_power_off(ctx);
 				} else {
-					int bri = (ctx->cur_bri >= 1 && ctx->cur_bri <= 4) ? ctx->cur_bri : ctx->cfg_bri;
+					int bri = (ctx->cur_bri >= 1 && ctx->cur_bri <= BRI_MAX) ? ctx->cur_bri : ctx->cfg_bri;
 					led_set_mode_bri(ctx, m, bri, 3, true);
 				}
 			}
@@ -427,6 +467,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		if (sscanf(cmd, "%*s %d", &a) == 1) {
 			int bri = normalize_bri(a);
 			ctx->audio_active = false;
+			ctx->audio_breathing = false;
 			if (bri == 0) {
 				led_power_off(ctx);
 			} else {
@@ -442,6 +483,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			int m = MODE_OFF, bri = 0;
 			rgb_to_mcu(a, b, c, &m, &bri);
 			ctx->audio_active = false;
+			ctx->audio_breathing = false;
 			uint64_t t = now_ms();
 			if (m == ctx->cur_mode && bri == ctx->cur_bri) return;
 			if (t - ctx->last_stream_tx_ms < 15) return;
@@ -459,11 +501,11 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "beat")) {
 		int n = sscanf(cmd, "%*s %d %63s", &a, arg1);
 		if (n >= 1) {
-			int bri = normalize_bri(a <= 4 ? a : (1 + (clamp_int(a, 1, 100) * 3) / 100));
-			if (a <= 0) bri = 0;
+			int bri = (a <= 0) ? 0 : (a <= BRI_MAX ? a : (1 + (clamp_int(a, 1, 100) * (BRI_MAX - 1)) / 100));
 			int m = (n >= 2) ? parse_mode_name(arg1) : ctx->cur_mode;
 			if (m <= 0) m = DEFAULT_MODE_ID;
 			ctx->audio_active = false;
+			ctx->audio_breathing = false;
 			led_set_mode_bri(ctx, m, bri, 1, false);
 		}
 		return;
