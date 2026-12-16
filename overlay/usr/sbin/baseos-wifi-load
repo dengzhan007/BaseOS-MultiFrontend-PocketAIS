@@ -43,25 +43,36 @@ try_aic8800_sdio() {
 		sleep 0.5
 		load_ko aic8800_fdrv && wlan_up && return 0
 	fi
-	# Read-only fallback: probe stock eMMC rootfs for matching 5.10.226 AIC8800 SDIO modules.
+	# Read-only fallback: probe stock eMMC partitions (or SYSTEM squashfs inside them) for 5.10.226 AIC8800 SDIO modules.
 	EMMC_MNT=/tmp/.emmc-wifi-ro
-	mkdir -p "$EMMC_MNT"
-	for part in /dev/mmcblk0p3 /dev/mmcblk0p2; do
+	SYS_MNT=/tmp/.emmc-wifi-sys
+	mkdir -p "$EMMC_MNT" "$SYS_MNT"
+	for part in /dev/mmcblk0p3 /dev/mmcblk0p2 /dev/mmcblk0p1; do
 		[ -b "$part" ] || continue
 		mount -o ro "$part" "$EMMC_MNT" 2>/dev/null || continue
-		bsp="$(find "$EMMC_MNT/lib/modules/$KVER" "$EMMC_MNT/usr/lib/modules/$KVER" -name 'aic8800_bsp.ko' 2>/dev/null | head -n 1)"
-		fdrv="$(find "$EMMC_MNT/lib/modules/$KVER" "$EMMC_MNT/usr/lib/modules/$KVER" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
+		search_root="$EMMC_MNT"
+		sys_mounted=0
+		for sq in "$EMMC_MNT/SYSTEM" "$EMMC_MNT/AISROCK_SYSTEM" "$EMMC_MNT/AISOS_SYSTEM"; do
+			if [ -f "$sq" ] && mount -t squashfs -o loop,ro "$sq" "$SYS_MNT" 2>/dev/null; then
+				search_root="$SYS_MNT"
+				sys_mounted=1
+				break
+			fi
+		done
+		bsp="$(find "$search_root/lib/modules/$KVER" "$search_root/usr/lib/modules/$KVER" -name 'aic8800_bsp.ko' 2>/dev/null | head -n 1)"
+		fdrv="$(find "$search_root/lib/modules/$KVER" "$search_root/usr/lib/modules/$KVER" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
 		ok=0
 		if [ -n "$bsp" ] && [ -n "$fdrv" ]; then
 			insmod "$bsp" 2>/dev/null && sleep 0.5 && insmod "$fdrv" 2>/dev/null && ok=1
 		fi
+		[ "$sys_mounted" -eq 1 ] && umount "$SYS_MNT" 2>/dev/null || :
 		umount "$EMMC_MNT" 2>/dev/null || :
 		if [ "$ok" -eq 1 ] && wlan_up; then
-			rmdir "$EMMC_MNT" 2>/dev/null || :
+			rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
 			return 0
 		fi
 	done
-	rmdir "$EMMC_MNT" 2>/dev/null || :
+	rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
 	return 1
 }
 
