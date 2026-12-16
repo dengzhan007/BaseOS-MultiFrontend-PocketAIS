@@ -103,8 +103,10 @@ link_bb /bin \
 
 link_bb /sbin \
   blkid blockdev devmem fdisk fsck getty halt hwclock ifconfig init insmod ip klogd \
-  losetup lsmod mdev mkfs.vfat mkswap modprobe pivot_root poweroff reboot route swapoff \
+  losetup lsmod mdev mkfs.vfat mkswap modprobe pivot_root route swapoff \
   swapon switch_root sysctl syslogd udhcpc
+ln -sf /usr/sbin/baseos-poweroff "$STAGE/sbin/poweroff"
+ln -sf /usr/sbin/baseos-reboot "$STAGE/sbin/reboot"
 
 link_bb /usr/bin \
   awk basename chvt clear cmp cut dirname du env expr find free head hexdump id \
