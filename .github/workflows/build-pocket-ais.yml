@@ -145,7 +145,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: work/pocket-ais/usr-lib
-          key: pocket-ais-usr-lib-arm64-${{ hashFiles('build-usr-lib.sh') }}
+          key: pocket-ais-usr-lib-arm64-${{ hashFiles('build-usr-lib.sh', 'src/baseos-hwtest.c') }}
           restore-keys: |
             pocket-ais-usr-lib-arm64-
 
@@ -153,7 +153,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools squashfs-tools binutils zip curl file
+            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file
 
       - name: Build Pocket AIS release artifacts
         env:
