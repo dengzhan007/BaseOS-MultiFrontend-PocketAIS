@@ -167,13 +167,22 @@ jobs:
           gcc -O2 -o /tmp/gptslot tools/gptslot.c
           /tmp/gptslot work/pocket-ais/baseos-pocket-ais.img geometry
 
-      - name: Upload Pocket AIS artifacts
+      - name: Upload Pocket AIS .aisupd update package
         uses: actions/upload-artifact@v4
         with:
-          name: baseos-pocket-ais-${{ github.run_number }}
+          name: baseos-pocket-ais-update-${{ github.run_number }}
+          path: |
+            work/pocket-ais/baseos-pocket-ais-*.aisupd
+            work/pocket-ais/firmware/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Pocket AIS full TF-card image
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseos-pocket-ais-image-${{ github.run_number }}
           path: |
             work/pocket-ais/baseos-pocket-ais-*.img.zip
-            work/pocket-ais/baseos-pocket-ais-*.aisupd
             work/pocket-ais/firmware/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
