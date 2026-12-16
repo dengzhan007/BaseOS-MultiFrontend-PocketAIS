@@ -27,8 +27,11 @@ refuse_emmc() {
 }
 
 home_key_held_sysfs() {
-  # Check RK3562 GPIO1_D4 (gpio1 pin 28 = Linux gpiochip1 offset 28, or gpio 60)
-  # if exported, or return 1 when unavailable.
+  # Prefer evdev EVIOCGKEY (BTN_MODE) because gpio-keys owns GPIO1_D4 and
+  # blocks /sys/class/gpio/gpio60 export on Linux 5.10.
+  if [ -x /usr/sbin/baseos-control-center ] && /usr/sbin/baseos-control-center --home-held; then
+    return 0
+  fi
   for g in /sys/class/gpio/gpio60/value; do
     if [ -r "$g" ] && [ "$(cat "$g" 2>/dev/null || echo 1)" = "0" ]; then
       return 0
@@ -142,6 +145,18 @@ do_start() {
   echo "baseos-usb-storage: exported $dev via UDC $udc"
 }
 
+
+do_stop() {
+  G="/sys/kernel/config/usb_gadget/baseos_ums"
+  if [ -d "$G" ]; then
+    [ -w "$G/UDC" ] && echo "" > "$G/UDC" 2>/dev/null || true
+    [ -w "$G/functions/mass_storage.usb0/lun.0/file" ] && \
+      echo "" > "$G/functions/mass_storage.usb0/lun.0/file" 2>/dev/null || true
+  fi
+  rm -f "$RUN_DIR/usb-storage-ready" "$RUN_DIR/usb-storage-failed" 2>/dev/null || true
+  sync
+}
+
 read_usb_online() {
   for p in /sys/class/power_supply/*usb*/online /sys/class/power_supply/*ac*/online /sys/class/power_supply/rk817-charger/online; do
     if [ -r "$p" ]; then
@@ -171,9 +186,10 @@ do_watch() {
 case "${1:-}" in
   --should-enter) do_should_enter ;;
   --start) shift; do_start "$@" ;;
+  --stop) do_stop ;;
   --watch) do_watch ;;
   *)
-    echo "usage: baseos-usb-storage {--should-enter|--start [--dry-run] [dev]|--watch}" >&2
+    echo "usage: baseos-usb-storage {--should-enter|--start [--dry-run] [dev]|--stop|--watch}" >&2
     exit 2
     ;;
 esac
