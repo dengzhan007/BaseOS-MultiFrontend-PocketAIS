@@ -2042,10 +2042,204 @@ static int run_ui(void)
     return 0;
 }
 
+
+
+static int home_key_held(void)
+{
+    DIR *dir = opendir("/dev/input");
+    struct dirent *de;
+    int held = 0;
+    if (!dir) return 0;
+
+    while ((de = readdir(dir)) != NULL) {
+        char path[FIELD];
+        unsigned long keybits[(KEY_MAX + 8 * sizeof(unsigned long)) /
+                              (8 * sizeof(unsigned long))];
+        unsigned long state[(KEY_MAX + 8 * sizeof(unsigned long)) /
+                            (8 * sizeof(unsigned long))];
+        int fd;
+        if (strncmp(de->d_name, "event", 5) != 0) continue;
+        if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >= (int)sizeof(path))
+            continue;
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        memset(keybits, 0, sizeof(keybits));
+        memset(state, 0, sizeof(state));
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
+            bit_set(keybits, BTN_MODE) &&
+            ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0 &&
+            bit_set(state, BTN_MODE)) {
+            held = 1;
+        }
+        close(fd);
+        if (held) break;
+    }
+    closedir(dir);
+    return held;
+}
+
+static int read_sysfs_line(const char *path, char *buf, size_t len)
+{
+    FILE *fp = fopen(path, "r");
+    if (!fp) return 0;
+    if (!fgets(buf, (int)len, fp)) {
+        fclose(fp);
+        return 0;
+    }
+    fclose(fp);
+    size_t n = strlen(buf);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+        buf[--n] = '\0';
+    return 1;
+}
+
+static int usb_udc_state(void)
+{
+    DIR *dir = opendir("/sys/class/udc");
+    struct dirent *de;
+    int result = -1;
+    if (!dir) return -1;
+    while ((de = readdir(dir)) != NULL) {
+        char path[FIELD], buf[64];
+        if (de->d_name[0] == '.') continue;
+        if (snprintf(path, sizeof(path), "/sys/class/udc/%s/state", de->d_name) >= (int)sizeof(path))
+            continue;
+        if (!read_sysfs_line(path, buf, sizeof(buf))) continue;
+        if (strcmp(buf, "configured") == 0 || strcmp(buf, "addressed") == 0) {
+            result = 1;
+            break;
+        }
+        if (strcmp(buf, "not attached") == 0)
+            result = 0;
+    }
+    closedir(dir);
+    return result;
+}
+
+static int usb_vbus_online(void)
+{
+    DIR *dir = opendir("/sys/class/power_supply");
+    struct dirent *de;
+    int result = -1;
+    if (!dir) return -1;
+    while ((de = readdir(dir)) != NULL) {
+        char path[FIELD], buf[32];
+        if (de->d_name[0] == '.') continue;
+        if (!strstr(de->d_name, "usb") && !strstr(de->d_name, "USB") &&
+            !strstr(de->d_name, "ac") && strcmp(de->d_name, "rk817-charger") != 0)
+            continue;
+        if (snprintf(path, sizeof(path), "/sys/class/power_supply/%s/online", de->d_name) >= (int)sizeof(path))
+            continue;
+        if (!read_sysfs_line(path, buf, sizeof(buf))) continue;
+        if (strcmp(buf, "1") == 0) {
+            result = 1;
+            break;
+        }
+        if (strcmp(buf, "0") == 0)
+            result = 0;
+    }
+    closedir(dir);
+    return result;
+}
+
+static int wait_usb_exit(void)
+{
+    struct pollfd pfds[MAX_INPUTS];
+    int nfds = 0;
+    DIR *dir = opendir("/dev/input");
+    struct dirent *de;
+
+    if (dir) {
+        while ((de = readdir(dir)) != NULL && nfds < MAX_INPUTS) {
+            char path[FIELD];
+            unsigned long evbits[1] = {0};
+            int fd;
+            if (strncmp(de->d_name, "event", 5) != 0) continue;
+            if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >= (int)sizeof(path))
+                continue;
+            fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            if (ioctl(fd, EVIOCGBIT(0, sizeof(evbits)), evbits) < 0 ||
+                !bit_set(evbits, EV_KEY)) {
+                close(fd);
+                continue;
+            }
+            pfds[nfds].fd = fd;
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds++;
+        }
+        closedir(dir);
+    }
+
+    struct timespec ts_start, ts_now;
+    clock_gettime(CLOCK_MONOTONIC, &ts_start);
+    int was_connected = 0;
+    int unplug_ticks = 0;
+    long last_check_ms = -500;
+    int back_down = 0;
+    long back_down_ms = 0;
+
+    for (;;) {
+        int timeout_ms = 200;
+        if (nfds > 0) {
+            int ret = poll(pfds, (nfds_t)nfds, timeout_ms);
+            clock_gettime(CLOCK_MONOTONIC, &ts_now);
+            long elapsed_ms = (ts_now.tv_sec - ts_start.tv_sec) * 1000L +
+                              (ts_now.tv_nsec - ts_start.tv_nsec) / 1000000L;
+            if (ret > 0) {
+                for (int i = 0; i < nfds; i++) {
+                    struct input_event ev;
+                    if (!(pfds[i].revents & POLLIN)) continue;
+                    while (read(pfds[i].fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                        if (ev.type == EV_KEY && baseos_is_back_key((int)ev.code)) {
+                            if (ev.value == 1 && elapsed_ms >= 1000) {
+                                back_down = 1;
+                                back_down_ms = elapsed_ms;
+                            } else if (ev.value == 0) {
+                                back_down = 0;
+                            }
+                        }
+                    }
+                }
+            }
+            if (back_down && (elapsed_ms - back_down_ms >= 1500))
+                break;
+        } else {
+            usleep(200000);
+            clock_gettime(CLOCK_MONOTONIC, &ts_now);
+        }
+
+        long elapsed_ms = (ts_now.tv_sec - ts_start.tv_sec) * 1000L +
+                          (ts_now.tv_nsec - ts_start.tv_nsec) / 1000000L;
+        if (elapsed_ms - last_check_ms >= 500) {
+            last_check_ms = elapsed_ms;
+            int udc = usb_udc_state();
+            int vbus = usb_vbus_online();
+            if (udc == 1 || vbus == 1) {
+                was_connected = 1;
+                unplug_ticks = 0;
+            } else if (was_connected && udc == 0 && vbus == 0) {
+                unplug_ticks++;
+                if (unplug_ticks >= 2) break;
+            } else {
+                unplug_ticks = 0;
+            }
+        }
+    }
+
+    for (int i = 0; i < nfds; i++) close(pfds[i].fd);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--boot-held") == 0)
         return boot_selector_held() ? 0 : 1;
+    if (argc == 2 && strcmp(argv[1], "--home-held") == 0)
+        return home_key_held() ? 0 : 1;
+    if (argc == 2 && strcmp(argv[1], "--wait-usb-exit") == 0)
+        return wait_usb_exit();
     if (argc == 2 && strcmp(argv[1], "--diagnostics") == 0) {
         page_diagnostics = 1;
         diagnostics_selection = 0;
@@ -2053,6 +2247,6 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "--selector") == 0)
         return run_ui();
-    fprintf(stderr, "usage: %s [--selector|--diagnostics|--boot-held]\n", argv[0]);
+    fprintf(stderr, "usage: %s [--selector|--diagnostics|--boot-held|--home-held|--wait-usb-exit]\n", argv[0]);
     return 2;
 }
