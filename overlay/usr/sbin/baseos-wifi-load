@@ -1,31 +1,91 @@
 #!/bin/sh
-# baseos-wifi-load -- SDIO Wi-Fi prober for Pocket AIS (RK915 / AIC8800D80).
-# Caches the detected driver per unit serial in /data/wifi-driver.cache.
+# baseos-wifi-load -- Wi-Fi driver prober for Pocket AIS (RK915 / AIC8800).
+# Caches the detected driver in /data/wifi-driver.cache and kicks off
+# baseos-wifi-connect once wlan* appears.
 
 CACHE=/data/wifi-driver.cache
+KVER="$(uname -r 2>/dev/null || echo 5.10.226)"
+MODDIR="/lib/modules/$KVER"
+
 loaded() { [ -d "/sys/module/$1" ]; }
+
+wlan_present() {
+	ls /sys/class/net/wlan* >/dev/null 2>&1
+}
 
 wlan_up() {
 	i=0
-	while [ "$i" -lt 10 ]; do
-		ls /sys/class/net/wlan* >/dev/null 2>&1 && return 0
+	while [ "$i" -lt 12 ]; do
+		wlan_present && return 0
 		sleep 0.5
 		i=$((i + 1))
 	done
 	return 1
 }
 
+load_ko() {
+	name="$1"
+	loaded "$name" && return 0
+	if [ -f "$MODDIR/$name.ko" ]; then
+		insmod "$MODDIR/$name.ko" 2>/dev/null && return 0
+	fi
+	modprobe "$name" 2>/dev/null && return 0
+	return 1
+}
+
 try_rk915() {
-	loaded rk915 || modprobe rk915 2>/dev/null || return 1
+	load_ko rk915 || return 1
 	wlan_up
 }
 
-try_aic8800() {
-	loaded aic8800_bsp || modprobe aic8800_bsp 2>/dev/null || return 1
+try_aic8800_sdio() {
+	if load_ko aic8800_bsp; then
+		sleep 0.5
+		load_ko aic8800_fdrv && wlan_up && return 0
+	fi
+	# Read-only fallback: probe stock eMMC rootfs for matching 5.10.226 AIC8800 SDIO modules.
+	EMMC_MNT=/tmp/.emmc-wifi-ro
+	mkdir -p "$EMMC_MNT"
+	for part in /dev/mmcblk0p3 /dev/mmcblk0p2; do
+		[ -b "$part" ] || continue
+		mount -o ro "$part" "$EMMC_MNT" 2>/dev/null || continue
+		bsp="$(find "$EMMC_MNT/lib/modules/$KVER" "$EMMC_MNT/usr/lib/modules/$KVER" -name 'aic8800_bsp.ko' 2>/dev/null | head -n 1)"
+		fdrv="$(find "$EMMC_MNT/lib/modules/$KVER" "$EMMC_MNT/usr/lib/modules/$KVER" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
+		ok=0
+		if [ -n "$bsp" ] && [ -n "$fdrv" ]; then
+			insmod "$bsp" 2>/dev/null && sleep 0.5 && insmod "$fdrv" 2>/dev/null && ok=1
+		fi
+		umount "$EMMC_MNT" 2>/dev/null || :
+		if [ "$ok" -eq 1 ] && wlan_up; then
+			rmdir "$EMMC_MNT" 2>/dev/null || :
+			return 0
+		fi
+	done
+	rmdir "$EMMC_MNT" 2>/dev/null || :
+	return 1
+}
+
+try_aic8800_usb() {
+	load_ko aic_load_fw_usb || return 1
 	sleep 0.5
-	loaded aic8800_fdrv || modprobe aic8800_fdrv 2>/dev/null || return 1
+	load_ko aic8800_fdrv_usb || return 1
 	wlan_up
 }
+
+finish_ok() {
+	drv="$1"
+	[ -n "$drv" ] && [ -w /data ] && echo "$drv" > "$CACHE" 2>/dev/null || :
+	echo "$drv" > /run/wifi-driver 2>/dev/null || :
+	if [ -x /usr/sbin/baseos-wifi-connect ]; then
+		/usr/sbin/baseos-wifi-connect >/dev/null 2>&1 &
+	fi
+	exit 0
+}
+
+# Already ready (built-in or previously loaded).
+if wlan_present; then
+	finish_ok "builtin"
+fi
 
 # Wait briefly for SDIO host controller.
 i=0
@@ -37,19 +97,23 @@ done
 if [ -r "$CACHE" ]; then
 	cached="$(cat "$CACHE" 2>/dev/null)"
 	case "$cached" in
-		rk915)   try_rk915 && exit 0 ;;
-		aic8800) try_aic8800 && exit 0 ;;
+		rk915)       try_rk915 && finish_ok rk915 ;;
+		aic8800)     try_aic8800_sdio && finish_ok aic8800 ;;
+		aic8800-usb) try_aic8800_usb && finish_ok aic8800-usb ;;
 	esac
 fi
 
+# RK915 probe checks silicon ID and backs off cleanly on AIC8800 boards.
 if try_rk915; then
-	[ -w /data ] && echo rk915 > "$CACHE" 2>/dev/null || :
-	exit 0
+	finish_ok rk915
 fi
 
-if try_aic8800; then
-	[ -w /data ] && echo aic8800 > "$CACHE" 2>/dev/null || :
-	exit 0
+if try_aic8800_sdio; then
+	finish_ok aic8800
+fi
+
+if try_aic8800_usb; then
+	finish_ok aic8800-usb
 fi
 
 exit 1
