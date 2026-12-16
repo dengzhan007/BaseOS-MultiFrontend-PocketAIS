@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build full release artifacts for AISLPC Pocket AIS (RK3562):
 #   work/<target>/baseos-<target>-<version>.img.zip   (flash once to TF card)
-#   work/<target>/baseos-<target>-<version>.bosupd    (A/B in-place update)
+#   work/<target>/baseos-<target>-<version>.aisupd    (A/B in-place update)
 #
 # Usage: ./build-all.sh [target ...]
 set -eu
@@ -48,7 +48,7 @@ echo
 echo "=== release artifacts for $VERSION ==="
 for target in $TARGETS; do
   work="$HERE/work/$target"
-  for artifact in "baseos-$target-$VERSION.img.zip" "baseos-$target-$VERSION.bosupd"; do
+  for artifact in "baseos-$target-$VERSION.img.zip" "baseos-$target-$VERSION.aisupd"; do
     [ -f "$work/$artifact" ] || continue
     printf "  %-48s %s\n" "$artifact" "$(du -h "$work/$artifact" | cut -f1)"
   done
@@ -58,7 +58,7 @@ echo
 echo "=== SHA-256 ==="
 for target in $TARGETS; do
   work="$HERE/work/$target"
-  for artifact in "baseos-$target-$VERSION.img.zip" "baseos-$target-$VERSION.bosupd"; do
+  for artifact in "baseos-$target-$VERSION.img.zip" "baseos-$target-$VERSION.aisupd"; do
     path="$work/$artifact"
     [ -f "$path" ] || continue
     if command -v sha256sum >/dev/null 2>&1; then

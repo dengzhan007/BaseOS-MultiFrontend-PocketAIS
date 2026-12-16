@@ -43,6 +43,16 @@ if [ -x /usr/sbin/baseos-usb-storage ] && /usr/sbin/baseos-usb-storage --should-
 	/usr/sbin/baseos-usb-storage --start /dev/mmcblk1p4 >/dev/kmsg 2>&1 &
 fi
 
+# First-boot TF card p4 expansion & A/B .aisupd system update (skip when PC owns p4 via UMS).
+if [ ! -s /run/usb-storage-device ]; then
+	[ -x /usr/sbin/expand-storage ] && /usr/sbin/expand-storage >/dev/kmsg 2>&1 || :
+	if [ -x /usr/sbin/baseos-update ]; then
+		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+		[ -f /data/update/state ] && /usr/sbin/baseos-update boot-check >/dev/kmsg 2>&1 || :
+		/usr/sbin/baseos-update apply >/dev/kmsg 2>&1 || :
+	fi
+fi
+
 # RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
 /usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
 /usr/sbin/baseos-rk817-audio 2>/dev/null || :

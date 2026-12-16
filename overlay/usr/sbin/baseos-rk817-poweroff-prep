@@ -7,8 +7,17 @@ command -v i2cset >/dev/null 2>&1 || exit 0
 i2cset -f -y 0 0x20 0x99 0x00 2>/dev/null || :
 i2cset -f -y 0 0x20 0xa4 0x00 2>/dev/null || :
 
-if [ "$1" = "--poweroff" ]; then
+if [ "${1:-}" = "--poweroff" ]; then
 	sync
-	i2cset -f -y 0 0x20 0xf4 0x01 2>/dev/null || :
+	cur=""
+	if command -v i2cget >/dev/null 2>&1; then
+		cur="$(i2cget -f -y 0 0x20 0xf4 2>/dev/null || true)"
+	fi
+	if [ -n "$cur" ]; then
+		val=$(( cur | 0x01 ))
+		i2cset -f -y 0 0x20 0xf4 "$(printf '0x%02x' "$val")" 2>/dev/null || :
+	else
+		i2cset -f -y 0 0x20 0xf4 0x01 2>/dev/null || :
+	fi
 	sync
 fi

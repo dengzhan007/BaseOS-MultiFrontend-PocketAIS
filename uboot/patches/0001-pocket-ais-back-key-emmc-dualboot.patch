@@ -1,11 +1,12 @@
-diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
-index 96ae859..35d53ad 100644
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,42 @@
+@@ -5,11 +5,74 @@
   */
  
  #include <common.h>
++#include <dm.h>
++#include <dm/uclass.h>
++#include <asm/gpio.h>
 +#include <asm/io.h>
  #include <dwc3-uboot.h>
  #include <usb.h>
@@ -13,15 +14,44 @@ index 96ae859..35d53ad 100644
  DECLARE_GLOBAL_DATA_PTR;
  
 +/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, bit 0, active-low). */
++#define POCKET_AIS_CRU_PERIGATE1	0xff130304UL
++#define POCKET_AIS_CRU_PERIGATE16	0xff130340UL
++#define POCKET_AIS_CRU_PERIGATE17	0xff130344UL
++#define POCKET_AIS_IOC_GPIO2A_IOMUX	0xff060020UL
++#define POCKET_AIS_IOC_GPIO2A_PULL	0xff060090UL
++#define POCKET_AIS_GPIO2_DDR_L		0xff630008UL
 +#define POCKET_AIS_GPIO2_EXT_PORT	0xff630070UL
 +#define POCKET_AIS_BACK_KEY_BIT		BIT(0)
 +
 +static bool pocket_ais_back_key_held(void)
 +{
-+	if (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT)
++	struct udevice *gpio_dev = NULL;
++	int ret, dm_val = 1, raw_val = 1;
++
++	/* Un-gate PCLK/DCLK for PERI GPIO2 in CRU + probe DM gpio2. */
++	writel(BIT(18), (void *)POCKET_AIS_CRU_PERIGATE1);
++	writel(BIT(28), (void *)POCKET_AIS_CRU_PERIGATE16);
++	writel(0x001b0000UL, (void *)POCKET_AIS_CRU_PERIGATE17);
++	ret = uclass_get_device_by_seq(UCLASS_GPIO, 2, &gpio_dev);
++
++	/* Force GPIO2_A0 to GPIO input with internal pull-up. */
++	writel(0x000f0000UL, (void *)POCKET_AIS_IOC_GPIO2A_IOMUX);
++	writel(0x00030001UL, (void *)POCKET_AIS_IOC_GPIO2A_PULL);
++	writel(BIT(16), (void *)POCKET_AIS_GPIO2_DDR_L);
++	udelay(50);
++
++	if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev)) {
++		gpio_get_ops(gpio_dev)->direction_input(gpio_dev, 0);
++		dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 0);
++	}
++	raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
++	if (dm_val && raw_val)
 +		return false;
 +	udelay(1000);
-+	return (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) == 0;
++	if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev))
++		dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 0);
++	raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
++	return (dm_val == 0) || (raw_val == 0);
 +}
 +
 +int rk_board_late_init(void)
@@ -35,7 +65,7 @@ index 96ae859..35d53ad 100644
 +		env_set("rkimg_bootdev", "mmc dev 0; setenv devtype mmc; setenv devnum 0");
 +		env_set("bootcmd",
 +			"mmc dev 0; setenv devtype mmc; setenv devnum 0; "
-+			"run distro_bootcmd; boot_android mmc 0; boot_fit; bootrkp");
++			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
 +	} else {
 +		env_set("boot_targets", "mmc1 mmc0");
 +	}

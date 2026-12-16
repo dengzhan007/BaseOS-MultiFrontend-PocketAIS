@@ -1,21 +1,26 @@
-diff --git a/arch/arm/mach-rockchip/spl.c b/arch/arm/mach-rockchip/spl.c
-index e770c57..1a70d81 100644
 --- a/arch/arm/mach-rockchip/spl.c
 +++ b/arch/arm/mach-rockchip/spl.c
-@@ -387,6 +387,12 @@ static int spl_rockchip_dnl_key_pressed(void)
+@@ -387,6 +387,19 @@
  #endif
  }
  
 +static int spl_pocket_ais_back_key_pressed(void)
 +{
-+	/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, bit 0, active-low). */
++	/* Un-gate PERI GPIO2 in CRU, set GPIO2_A0 IOMUX/pull-up/input, read ext_port bit 0. */
++	writel(BIT(18), (void *)0xff130304UL);
++	writel(BIT(28), (void *)0xff130340UL);
++	writel(0x001b0000UL, (void *)0xff130344UL);
++	writel(0x000f0000UL, (void *)0xff060020UL);
++	writel(0x00030001UL, (void *)0xff060090UL);
++	writel(BIT(16), (void *)0xff630008UL);
++	udelay(50);
 +	return (readl((void *)0xff630070UL) & BIT(0)) == 0;
 +}
 +
  #ifdef CONFIG_SPL_DM_FUEL_GAUGE
  bool spl_is_low_power(void)
  {
-@@ -409,7 +415,7 @@ bool spl_is_low_power(void)
+@@ -409,7 +422,7 @@
  
  void spl_next_stage(struct spl_image_info *spl)
  {
@@ -24,16 +29,16 @@ index e770c57..1a70d81 100644
  	uint32_t reg_boot_mode;
  	int i = 0;
  
-@@ -419,6 +425,12 @@ void spl_next_stage(struct spl_image_info *spl)
+@@ -418,6 +431,12 @@
+ 		spl->next_stage = SPL_NEXT_STAGE_UBOOT;
  		goto out;
  	}
- 
++
 +	if (spl_pocket_ais_back_key_pressed()) {
 +		i = 4;
 +		spl->next_stage = SPL_NEXT_STAGE_UBOOT;
 +		goto out;
 +	}
-+
+ 
  	if (gd->console_evt == 0x03) {
  		i = 1;
- 		spl->next_stage = SPL_NEXT_STAGE_UBOOT;

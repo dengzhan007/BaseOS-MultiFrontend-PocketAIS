@@ -6,7 +6,7 @@
 
 开发测试阶段同时验证标准版与极速模式，正式发布拆分为两档产物：
 
-1. **标准版（纯 TF 卡镜像 `.img.zip` + 无损 A/B 升级包 `.bosupd`）**
+1. **标准版（纯 TF 卡镜像 `.img.zip` + 无损 A/B 升级包 `.aisupd`）**
    - 不改动内置 4GB eMMC，刷入 TF 卡即用。
    - **默认启动 TF 卡 BaseOS**；开机按住 **Back 键（`GPIO2_A0`）** 直接切换启动 eMMC 内的原版系统。
    - **eMMC Runtime Bridge**：首帧后按需以**只读（`ro`）**方式挂载 eMMC 中的原版 AISOS / AisRock / AURKNIX `SYSTEM` 镜像，通过轻量 `chroot` 无缝运行 **PortMaster（PORTS）**、官方核心与 `retrohandle_toolchain` 原生软件，存档与配置全部重定向到 TF 卡当前 Profile 隔离目录。

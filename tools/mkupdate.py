@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a BaseOS `.bosupd` system-update payload from a composed RK3562 image.
+"""Build a BaseOS `.aisupd` system-update payload from a composed RK3562 image.
 
 The payload is the active rootfs slot (p2) of a finished image, gzipped, plus a
 manifest. Applying it writes those exact bytes into the *inactive* slot of an

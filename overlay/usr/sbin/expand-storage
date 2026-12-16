@@ -41,10 +41,10 @@ partprobe "$DISK" >> "$LOG" 2>&1 || blockdev --rereadpt "$DISK" >> "$LOG" 2>&1 |
 
 # Fresh empty FAT32 across the whole (now full-size) partition.
 if command -v mkfs.exfat >/dev/null 2>&1; then
-	MKFS_CMD="mkfs.exfat -L BASEOS"
+	MKFS_CMD="mkfs.exfat -L BASEOS-AIS"
 	FS_TYPE="exfat"
 else
-	MKFS_CMD="mkfs.vfat -F 32 -n BASEOS"
+	MKFS_CMD="mkfs.vfat -n BASEOS-AIS"
 	FS_TYPE="vfat"
 fi
 if ! $MKFS_CMD "$CARD" >> "$LOG" 2>&1; then
