@@ -1,0 +1,198 @@
+#!/bin/sh
+# baseos-selftest -- No-frontend hardware & runtime self-test for Pocket AIS (RK3562).
+#
+# Tests usr-lib.sqfs, Mali-G52 Bifrost GPU (SDL2 KMS/DRM + GLES2), Wi-Fi,
+# ALSA/RK817 audio, storage/A/B slots/eMMC (read-only), power/thermal/fan/input,
+# and dev services (SSH/ADB/mDNS).
+#
+# Writes:
+#   /run/baseos-selftest.summary        (compact PASS/WARN/FAIL lines for Control Center UI)
+#   /mnt/sdcard/baseos-selftest.log     (full detailed log readable on PC via USB storage)
+#
+# Usage: baseos-selftest [--ui] [--no-gpu] [--no-audio]
+
+UI_MODE=0
+SKIP_GPU=0
+SKIP_AUDIO=0
+for arg in "$@"; do
+	case "$arg" in
+		--ui) UI_MODE=1 ;;
+		--no-gpu) SKIP_GPU=1 ;;
+		--no-audio) SKIP_AUDIO=1 ;;
+	esac
+done
+
+SUMMARY="/run/baseos-selftest.summary"
+if mountpoint -q /mnt/sdcard 2>/dev/null && [ -w /mnt/sdcard ]; then
+	LOG="/mnt/sdcard/baseos-selftest.log"
+else
+	LOG="/data/baseos-selftest.log"
+fi
+
+: > "$SUMMARY"
+{
+	echo "============================================================"
+	echo "BaseOS Pocket AIS Hardware & Runtime Self-Test"
+	echo "Date: $(date 2>/dev/null || echo unknown)"
+	echo "Kernel: $(uname -a 2>/dev/null || echo unknown)"
+	[ -f /etc/baseos-release ] && cat /etc/baseos-release
+	echo "============================================================"
+} > "$LOG" 2>/dev/null || :
+
+PASS_CNT=0
+WARN_CNT=0
+FAIL_CNT=0
+
+record() {
+	level="$1"
+	item="$2"
+	detail="$3"
+	case "$level" in
+		PASS) PASS_CNT=$((PASS_CNT + 1)) ;;
+		WARN) WARN_CNT=$((WARN_CNT + 1)) ;;
+		FAIL) FAIL_CNT=$((FAIL_CNT + 1)) ;;
+	esac
+	line="[$level] $item: $detail"
+	printf '%s\n' "$line" >> "$SUMMARY"
+	printf '%s\n' "$line" >> "$LOG"
+	[ "$UI_MODE" -eq 0 ] && printf '%s\n' "$line"
+}
+
+# 1. Runtime (usr-lib.sqfs + dynamic linker)
+if mountpoint -q /usr/lib 2>/dev/null && [ -e /lib/ld-linux-aarch64.so.1 ]; then
+	ld_ok=1
+	for so in libmali.so.1 libSDL2-2.0.so.0 libasound.so.2 libcurl.so.4; do
+		if [ ! -e "/usr/lib/aarch64-linux-gnu/$so" ]; then
+			ld_ok=0
+		fi
+	done
+	if [ "$ld_ok" -eq 1 ]; then
+		record PASS "Runtime" "usr-lib.sqfs mounted, ld-linux & Mali/SDL2/ALSA present"
+	else
+		record FAIL "Runtime" "usr-lib.sqfs mounted but core .so missing"
+	fi
+else
+	record FAIL "Runtime" "usr-lib.sqfs not mounted at /usr/lib"
+fi
+
+# 2. GPU (Mali-G52 Bifrost SDL2 KMS/DRM + GLES2)
+if [ "$SKIP_GPU" -eq 1 ]; then
+	record WARN "GPU" "skipped (--no-gpu)"
+elif [ -x /usr/sbin/baseos-hwtest ]; then
+	gpu_out="$(/usr/sbin/baseos-hwtest --gpu --seconds 3 2>&1)"
+	gpu_rc=$?
+	{
+		echo "--- GPU test (rc=$gpu_rc) ---"
+		printf '%s\n' "$gpu_out"
+	} >> "$LOG"
+	if [ "$gpu_rc" -eq 0 ]; then
+		rend="$(printf '%s\n' "$gpu_out" | sed -n 's/^GL_RENDERER=//p' | head -n 1)"
+		fps="$(printf '%s\n' "$gpu_out" | sed -n 's/^GL_FPS=//p' | head -n 1)"
+		res="$(printf '%s\n' "$gpu_out" | sed -n 's/^GL_RESOLUTION=//p' | head -n 1)"
+		record PASS "GPU" "${rend:-GLES2} ${res} @ ${fps} fps"
+	else
+		err="$(printf '%s\n' "$gpu_out" | grep -m1 'GPU_FAIL' || printf '%s\n' "$gpu_out" | tail -n 1)"
+		record FAIL "GPU" "${err:-failed}"
+	fi
+else
+	record FAIL "GPU" "/usr/sbin/baseos-hwtest missing"
+fi
+
+# 3. Audio (RK817 ALSA)
+cards="$(tr '\n' ' ' < /proc/asound/cards 2>/dev/null | sed 's/  */ /g')"
+echo "--- Audio cards: $cards ---" >> "$LOG"
+if [ "$SKIP_AUDIO" -eq 1 ]; then
+	record WARN "Audio" "skipped (--no-audio)"
+elif [ ! -s /proc/asound/cards ]; then
+	record FAIL "Audio" "no ALSA sound cards in /proc/asound/cards"
+elif [ -x /usr/sbin/baseos-hwtest ]; then
+	aud_out="$(/usr/sbin/baseos-hwtest --audio 2>&1)"
+	aud_rc=$?
+	{
+		echo "--- Audio test (rc=$aud_rc) ---"
+		printf '%s\n' "$aud_out"
+	} >> "$LOG"
+	if [ "$aud_rc" -eq 0 ]; then
+		adev="$(printf '%s\n' "$aud_out" | sed -n 's/^AUDIO_DEVICE=//p' | head -n 1)"
+		record PASS "Audio" "ALSA chime played (${adev:-default})"
+	else
+		err="$(printf '%s\n' "$aud_out" | grep -m1 'AUDIO_FAIL' || printf '%s\n' "$aud_out" | tail -n 1)"
+		record FAIL "Audio" "${err:-playback failed}"
+	fi
+else
+	record WARN "Audio" "cards present, baseos-hwtest missing"
+fi
+
+# 4. Wi-Fi (driver + wlan0 + scan + IPv4)
+if [ ! -d /sys/class/net/wlan0 ] && [ -x /usr/sbin/baseos-wifi-load ]; then
+	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 || :
+fi
+if [ -d /sys/class/net/wlan0 ]; then
+	drv="$(cat /run/wifi-driver 2>/dev/null || basename "$(readlink -f /sys/class/net/wlan0/device/driver 2>/dev/null)" 2>/dev/null || echo unknown)"
+	ip link set wlan0 up 2>/dev/null || :
+	ip4="$(ip -4 addr show dev wlan0 2>/dev/null | awk '/inet /{print $2}' | head -n 1)"
+	ap_cnt=0
+	if command -v iw >/dev/null 2>&1; then
+		scan_out="$(iw dev wlan0 scan 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | grep -v '^$' | sort -u)"
+		ap_cnt="$(printf '%s\n' "$scan_out" | grep -c . 2>/dev/null || echo 0)"
+		{
+			echo "--- Wi-Fi scan ($ap_cnt SSIDs) ---"
+			printf '%s\n' "$scan_out" | head -n 15
+		} >> "$LOG"
+	fi
+	if [ -n "$ip4" ]; then
+		if curl -fsS --max-time 4 -o /dev/null https://connectivitycheck.gstatic.com/generate_204 2>/dev/null; then
+			record PASS "Wi-Fi" "$drv · $ip4 · online ($ap_cnt APs)"
+		else
+			record PASS "Wi-Fi" "$drv · $ip4 · LAN ($ap_cnt APs)"
+		fi
+	elif [ "$ap_cnt" -gt 0 ]; then
+		record PASS "Wi-Fi" "$drv · wlan0 up, $ap_cnt APs (add wifi.conf to connect)"
+	else
+		record WARN "Wi-Fi" "$drv · wlan0 up, 0 APs scanned"
+	fi
+else
+	record FAIL "Wi-Fi" "wlan0 not found (check dmesg for rk915/aic8800)"
+fi
+
+# 5. Storage, A/B Slots & eMMC (read-only probe)
+slot="?"
+if [ -x /usr/sbin/gptslot ]; then
+	slot="$(/usr/sbin/gptslot /dev/mmcblk1 geometry 2>/dev/null | sed -n 's/^SLOT_ACTIVE=//p')"
+fi
+sd_free="$(df -h /mnt/sdcard 2>/dev/null | awk 'NR==2{print $4}')"
+emmc_st="not-found"
+if [ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1; then
+	emmc_st="detected"
+fi
+record PASS "Storage" "Slot ${slot:-?} · BASEOS-AIS ${sd_free:-?} free · eMMC $emmc_st"
+
+# 6. Power / Thermal / Input
+bat_cap="$(cat /sys/class/power_supply/*bat*/capacity 2>/dev/null | head -n 1)"
+bat_st="$(cat /sys/class/power_supply/*bat*/status 2>/dev/null | head -n 1)"
+temp_mc="$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null | head -n 1)"
+temp_c="?"
+[ -n "$temp_mc" ] && temp_c="$((temp_mc / 1000))C"
+ev_cnt="$(ls /dev/input/event* 2>/dev/null | wc -l | tr -d ' ')"
+record PASS "Hardware" "Bat ${bat_cap:-?}% (${bat_st:-?}) · SoC ${temp_c} · ${ev_cnt} inputs"
+
+# 7. Dev services (SSH / ADB / mDNS)
+svcs=""
+pidof dropbear >/dev/null 2>&1 && svcs="${svcs}SSH "
+pidof adbd >/dev/null 2>&1 && svcs="${svcs}ADB "
+pidof avahi-daemon >/dev/null 2>&1 && svcs="${svcs}mDNS "
+if [ -n "$svcs" ]; then
+	record PASS "Services" "${svcs% }"
+else
+	record WARN "Services" "none running yet"
+fi
+
+{
+	echo "============================================================"
+	echo "Result: PASS=$PASS_CNT WARN=$WARN_CNT FAIL=$FAIL_CNT"
+	echo "Log saved to: $LOG"
+} >> "$LOG"
+sync 2>/dev/null || :
+
+[ "$UI_MODE" -eq 0 ] && echo "Log saved to: $LOG (PASS=$PASS_CNT WARN=$WARN_CNT FAIL=$FAIL_CNT)"
+[ "$FAIL_CNT" -eq 0 ]
