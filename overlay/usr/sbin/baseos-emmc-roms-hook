@@ -59,10 +59,8 @@ emit_hook_block() {
     _dev="$(blkid -L BASEOS-AIS 2>/dev/null || true)"
   fi
   [ -n "$_dev" ] && [ -b "$_dev" ] || exit 0
-  if grep -qE '^/dev/mmcblk1p1[[:space:]]+/storage/roms[[:space:]]' /proc/mounts 2>/dev/null; then
-    umount -l /storage/roms 2>/dev/null || true
-  fi
-  _mnt="$(awk -v d="$_dev" '$1 == d { print $2; exit }' /proc/mounts 2>/dev/null || true)"
+  # Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
+  _mnt="$(awk -v d="$_dev" '$1 == d && $2 != "/storage/roms" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
   if [ -z "$_mnt" ]; then
     _mnt="/var/media/BASEOS-AIS"
     mkdir -p "$_mnt"
@@ -73,8 +71,12 @@ emit_hook_block() {
     [ -d "$_c" ] && { _roms="$_c"; break; }
   done
   [ -n "$_roms" ] || exit 0
+  # Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms so BaseOS Roms/ takes over cleanly.
+  if grep -q ' /storage/roms ' /proc/mounts 2>/dev/null; then
+    umount -l /storage/roms 2>/dev/null || true
+  fi
   mkdir -p /storage/roms
-  grep -q ' /storage/roms ' /proc/mounts 2>/dev/null || mount --bind "$_roms" /storage/roms 2>/dev/null || exit 0
+  mount --bind "$_roms" /storage/roms 2>/dev/null || exit 0
   for _b in "$_mnt/BIOS" "$_mnt/bios"; do
     if [ -d "$_b" ]; then
       mkdir -p /storage/roms/bios
@@ -105,12 +107,17 @@ mount_emmc_storage() {
     return 0
   fi
   dev=""
-  if [ -b /dev/disk/by-label/STORAGE ]; then
+  if command -v blkid >/dev/null 2>&1; then
+    dev="$(blkid /dev/mmcblk0p* 2>/dev/null | awk -F: '/LABEL="STORAGE"/{print $1; exit}' || true)"
+  fi
+  if [ -z "$dev" ] && [ -b /dev/disk/by-label/STORAGE ]; then
     cand="$(readlink -f /dev/disk/by-label/STORAGE 2>/dev/null || true)"
     case "$cand" in /dev/mmcblk0p*) dev="$cand" ;; esac
   fi
-  if [ -z "$dev" ] && [ -b /dev/mmcblk0p2 ]; then
-    dev="/dev/mmcblk0p2"
+  if [ -z "$dev" ]; then
+    for cand in /dev/mmcblk0p4 /dev/mmcblk0p2; do
+      [ -b "$cand" ] && { dev="$cand"; break; }
+    done
   fi
   [ -n "$dev" ] && [ -b "$dev" ] || return 1
   mkdir -p "$STORAGE_MNT"
