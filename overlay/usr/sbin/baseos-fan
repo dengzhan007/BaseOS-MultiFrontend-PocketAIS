@@ -3,7 +3,8 @@
 # Usage:
 #   baseos-fan smart          Enable kernel thermal smart curve (45/55/65C)
 #   baseos-fan set <1-255>    Manual PWM speed
-#   baseos-fan off            Turn fan off
+#   baseos-fan off            Turn fan off and persist MODE=off
+#   baseos-fan stop           Stop fan for shutdown/reboot without changing saved mode
 #   baseos-fan toggle         Cycle: smart -> off -> high (255) -> smart
 #   baseos-fan apply          Restore persisted config from /data/fan.conf
 #   baseos-fan status         Print current mode, PWM, smart flag, and RPM
@@ -55,6 +56,10 @@ case "${1:-}" in
 		set_smart 0
 		set_pwm 0
 		;;
+	stop)
+		set_smart 0
+		set_pwm 0
+		;;
 	toggle)
 		case "$MODE" in
 			smart)  exec "$0" off ;;
@@ -76,7 +81,7 @@ case "${1:-}" in
 		echo "MODE=$MODE PWM=$cur_pwm SMART=$cur_smart RPM=$cur_rpm"
 		;;
 	*)
-		echo "usage: baseos-fan {smart|set <1-255>|off|toggle|apply|status}" >&2
+		echo "usage: baseos-fan {smart|set <1-255>|off|stop|toggle|apply|status}" >&2
 		exit 2
 		;;
 esac
