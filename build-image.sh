@@ -121,6 +121,12 @@ BaseOS-MultiFrontend for AISLPC Pocket AIS (RK3562)
 - Hold HOME key while plugging USB-C to enter exclusive USB Mass Storage mode
 EOF
 mcopy -i "$BASEOS_IMG" "$TMP/README.txt" ::/README.txt
+cat > "$TMP/wifi.conf.example" <<'EOF'
+# Rename this file to wifi.conf on the root of BASEOS-AIS to auto-connect Wi-Fi.
+SSID=YourWiFiName
+PSK=YourWiFiPassword
+EOF
+mcopy -i "$BASEOS_IMG" "$TMP/wifi.conf.example" ::/wifi.conf.example
 dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
 
 echo "composed $OUT ($(du -h "$OUT" | cut -f1))"
