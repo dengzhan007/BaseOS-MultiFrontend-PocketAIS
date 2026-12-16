@@ -1,14 +1,22 @@
-diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
-index e863044..77528e4 100644
 --- a/arch/arm/mach-rockchip/board.c
 +++ b/arch/arm/mach-rockchip/board.c
-@@ -531,9 +531,22 @@ int board_late_init(void)
+@@ -531,9 +531,32 @@
  #ifdef CONFIG_ROCKCHIP_USB_BOOT
  	boot_from_udisk();
  #endif
-+/* Pocket AIS HOME key: GPIO1_D4 (gpio1 @ 0xff620000, v2 ext_port @ 0x70, bit 28, active-low). */
++	/* Pocket AIS HOME key: GPIO1_D4 (gpio1 @ 0xff620000, v2 ext_port @ 0x70, bit 28, active-low). */
 +	{
 +		static int pocket_ais_home_held;
++		struct udevice *gpio_dev;
++
++		/* Ensure gpio1 clocks are enabled via DM before touching MMIO. */
++		uclass_get_device_by_name(UCLASS_GPIO, "gpio@ff620000", &gpio_dev);
++		/* Force GPIO1_D4 to GPIO input with internal pull-up. */
++		writel(0x000f0000UL, (void *)0xff06001cUL);
++		writel(0x03000100UL, (void *)0xff06008cUL);
++		writel(BIT(28), (void *)0xff62000cUL);
++		udelay(50);
++
 +		if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
 +			udelay(1000);
 +			if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
@@ -26,7 +34,7 @@ index e863044..77528e4 100644
  
  #ifdef CONFIG_ROCKCHIP_MINIDUMP
  	rk_minidump_init();
-@@ -1547,6 +1560,8 @@ char *board_fdt_chosen_bootargs(void *fdt)
+@@ -1547,6 +1570,8 @@
  	/* Add after extlinux has replaced bootargs, so diagnostics reach Linux. */
  	charge_display_add_bootargs();
  #endif
