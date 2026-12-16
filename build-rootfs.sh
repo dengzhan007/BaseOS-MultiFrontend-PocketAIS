@@ -84,7 +84,23 @@ if [ -d "$WIFI_FW" ]; then
     mkdir -p "$STAGE/lib/firmware/aic8800"
     cp -f "$WIFI_FW"/aic8800/* "$STAGE/lib/firmware/aic8800/"
     chmod 0644 "$STAGE/lib/firmware/aic8800/"*
+    ln -sf aic8800 "$STAGE/lib/firmware/aic8800DC"
+    ln -sf aic8800 "$STAGE/lib/firmware/aic8800D80"
   fi
+fi
+
+# Stage Linux 5.10.226 Wi-Fi kernel modules (strip debug symbols to save ~10 MiB).
+MOD_SRC="$WORK/firmware/modules/5.10.226"
+if [ -d "$MOD_SRC" ]; then
+  mkdir -p "$STAGE/lib/modules/5.10.226"
+  for ko in "$MOD_SRC"/*.ko; do
+    [ -f "$ko" ] || continue
+    dst="$STAGE/lib/modules/5.10.226/$(basename "$ko")"
+    install -m 0644 "$ko" "$dst"
+    if command -v strip >/dev/null 2>&1; then
+      strip --strip-debug "$dst" 2>/dev/null || true
+    fi
+  done
 fi
 
 # Stage ARM64 shared runtime (usr-lib.sqfs), dynamic linker compat symlink,
@@ -103,6 +119,12 @@ EOF
   if [ -s "$USR_LIB_DIR/usr-share-alsa.tar" ]; then
     mkdir -p "$STAGE/usr/share"
     tar -xf "$USR_LIB_DIR/usr-share-alsa.tar" -C "$STAGE/usr/share"
+  fi
+  if [ -s "$USR_LIB_DIR/usr-sbin-wifi.tar" ]; then
+    tar -xf "$USR_LIB_DIR/usr-sbin-wifi.tar" -C "$STAGE/usr"
+  fi
+  if [ -x "$USR_LIB_DIR/baseos-hwtest" ]; then
+    install -m 0755 "$USR_LIB_DIR/baseos-hwtest" "$STAGE/usr/sbin/baseos-hwtest"
   fi
 fi
 
