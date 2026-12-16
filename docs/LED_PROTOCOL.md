@@ -4,11 +4,11 @@
 
 - **Power gate**: `/sys/kernel/debug/regulator/vcc-led/enable` (`0` = off, `1` = on)
 - **Serial port**: `/dev/ttyS1`, **`9600 8N1`**, write-only, single-byte commands (~1.04 ms/byte)
-- **Command bytes**:
+- **Command bytes (hardware-verified)**:
   - `0x20..0x23` (32..35): LED count init (`4 / 8 / 12 / 16`; Pocket AIS uses `12` -> `0x22`)
   - `0x01..0x09` (1..9): `1=Green`, `2=Blue`, `3=Red`, `4=Cyan`, `5=Yellow`, `6=Magenta`, `7=White`, `8=Rainbow scroll`, `9=Off`
-  - `0x11..0x18` (17..24): Breathing modes (`17..23` single-color breath, `24` rainbow breath)
-  - `0x2F..0x32` (47..50): 4 hardware brightness levels (`byte = 51 - level`, where `level = 1..4`)
+  - `0x11..0x18` (17..24): Native MCU stepless breathing (`17..23` single-color breath, `24` rainbow breath)
+  - `0x2F..0x34` (47..52): **6 hardware brightness levels** (`byte = 53 - level`, where `1` = dimmest `0x34` .. `6` = brightest `0x2F`)
 
 ## Frontend Socket API (`/run/baseos-led.sock`)
 
@@ -16,13 +16,13 @@
 
 | Command | Example | Behavior |
 | --- | --- | --- |
-| `audio <lvl>` | `audio 82` | Smooth envelope follower + automatic beat-triggered color cycling (`lvl` 0..100); auto-restores saved mode after 3s silence |
-| `audio <lvl> <bass> <mid> <treb>` | `audio 85 90 40 20` | 3-band music reactive (bass -> Red/Magenta, mid -> Green/Yellow, treble -> Blue/Cyan, peak -> White) |
-| `rgb <r> <g> <b>` | `rgb 255 80 0` | Quantizes 0..255 RGB to 7-color palette + 4 hardware brightness levels (0 = off) |
-| `beat <lvl> [color]` | `beat 4 red` | Direct 1-byte beat pulse |
-| `mode <name>` | `mode cyan` / `mode rainbow` | Static or built-in MCU effect |
-| `bri <1-4>` | `bri 3` | Hardware brightness level (`0` = off) |
-| `demo` | `demo` | Built-in 4-second simulated music pulse demo |
+| `audio <lvl>` | `audio 82` | Smooth 6-level envelope (`1..6`, no harsh flash-to-black) + adjacent color-wheel stepping (`R->Y->G->C->B->M`); enters native MCU breathing after 1.5s quiet, auto-restores saved mode after 3s silence |
+| `audio <lvl> <bass> <mid> <treb>` | `audio 85 90 40 20` | 3-band smooth wheel glide toward bass (Red/Magenta), mid (Yellow/Green), or treble (Cyan/Blue) |
+| `rgb <r> <g> <b>` | `rgb 255 80 0` | Quantizes 0..255 RGB to 7-color palette + 6 hardware brightness levels (0 = off) |
+| `beat <lvl> [color]` | `beat 6 red` | Direct 1-byte beat pulse |
+| `mode <name>` | `mode cyan` / `mode rainbow` | Static or built-in MCU stepless animation |
+| `bri <1-6>` | `bri 4` | Hardware brightness level (`0` = off, `1` = dimmest .. `6` = brightest) |
+| `demo` | `demo` | Built-in 5-second smooth 6-level ramp + adjacent color-wheel demo |
 | `restore` | `restore` | Restore persisted `/data/led.conf` state |
 | `off` / `stop` | `off` | Turn off LEDs and cut `vcc-led` power |
 
@@ -46,7 +46,7 @@ s.sendto(b"audio 85 90 35 20", "/run/baseos-led.sock")
 
 ```sh
 baseos-led demo
-baseos-led bri 4
+baseos-led bri 6
 baseos-led mode cyan
 baseos-led rgb 0 255 180
 baseos-led audio 85 90 35 20
