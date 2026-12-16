@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble work/<target>/rootfs.tar from overlay/ and compiled work/tools/.
+# Assemble work/<target>/rootfs.tar from overlay/, work/tools/, and Wi-Fi firmware.
 # Usage: ./build-rootfs.sh [target]
 set -eu
 
@@ -8,9 +8,17 @@ TARGET="${1:-pocket-ais}"
 eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 TOOLS="$HERE/work/tools"
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim fbsplash baseos-control-center; do
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim \
+           fbsplash baseos-control-center dropbearmulti curl sftp-server \
+           adbd avahi-daemon; do
   [ -x "$TOOLS/$bin" ] || {
     echo "build-rootfs: missing $TOOLS/$bin — run ./build-tools.sh first" >&2
+    exit 1
+  }
+done
+for asset in ca-certificates.crt boot.ttf boot-cjk.ttc; do
+  [ -s "$TOOLS/$asset" ] || {
+    echo "build-rootfs: missing $TOOLS/$asset — run ./build-tools.sh first" >&2
     exit 1
   }
 done
@@ -30,25 +38,54 @@ mkdir -p "$STAGE"
 
 # Base FHS directory layout.
 mkdir -p \
-  "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/etc" \
-  "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/share/baseos" \
+  "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/lib/firmware" \
+  "$STAGE/etc" "$STAGE/etc/ssl/certs" \
+  "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/libexec" \
+  "$STAGE/usr/share/baseos" \
   "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
-  "$STAGE/mnt" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
+  "$STAGE/mnt" "$STAGE/mnt/sdcard" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
   "$STAGE/data" "$STAGE/root" "$STAGE/storage"
 chmod 1777 "$STAGE/tmp"
 
 # Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
 cp -a "$HERE/overlay/." "$STAGE/"
 
-# Install compiled static aarch64 binaries.
+# Install compiled static aarch64 binaries and UI fonts.
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
+ln -sf /bin/busybox "$STAGE/usr/bin/busybox"
 install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
+install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/baseos/boot.ttf"
+install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
+install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
+install -m 0644 "$TOOLS/ca-certificates.crt" "$STAGE/etc/ssl/certs/ca-certificates.crt"
 install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
 install -m 0755 "$TOOLS/gptgrow" "$STAGE/usr/sbin/gptgrow"
 install -m 0755 "$TOOLS/gptslot" "$STAGE/usr/sbin/gptslot"
 install -m 0755 "$TOOLS/baseos-boot-anim" "$STAGE/usr/sbin/baseos-boot-anim"
 install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
+install -m 0755 "$TOOLS/dropbearmulti" "$STAGE/usr/sbin/dropbearmulti"
+for n in dropbear dropbearkey dbclient scp; do
+  ln -sf dropbearmulti "$STAGE/usr/sbin/$n"
+done
+ln -sf ../sbin/dropbearmulti "$STAGE/usr/bin/scp"
+install -m 0755 "$TOOLS/sftp-server" "$STAGE/usr/libexec/sftp-server"
+install -m 0755 "$TOOLS/adbd" "$STAGE/usr/sbin/adbd"
+install -m 0755 "$TOOLS/avahi-daemon" "$STAGE/usr/sbin/avahi-daemon"
+
+# Stage RK915 + AIC8800 SDIO Wi-Fi firmware blobs when fetched.
+WIFI_FW="$WORK/firmware/wifi"
+if [ -d "$WIFI_FW" ]; then
+  for f in "$WIFI_FW"/rk915_*.bin; do
+    [ -f "$f" ] || continue
+    install -m 0644 "$f" "$STAGE/lib/firmware/$(basename "$f")"
+  done
+  if [ -d "$WIFI_FW/aic8800" ] && [ -n "$(find "$WIFI_FW/aic8800" -maxdepth 1 -type f 2>/dev/null)" ]; then
+    mkdir -p "$STAGE/lib/firmware/aic8800"
+    cp -f "$WIFI_FW"/aic8800/* "$STAGE/lib/firmware/aic8800/"
+    chmod 0644 "$STAGE/lib/firmware/aic8800/"*
+  fi
+fi
 
 # Populate BusyBox applet symlinks without clobbering overlay scripts.
 link_bb() {
@@ -60,7 +97,7 @@ link_bb() {
 
 link_bb /bin \
   sh ash base64 cat chgrp chmod chown cp date dd df dmesg echo egrep false fgrep \
-  grep gunzip gzip hostname kill ln ls mkdir mknod mktemp more mount mv nice pidof \
+  grep gunzip gzip hostname ionice kill ln ls mkdir mknod mktemp more mount mountpoint mv nice pidof \
   ping ps pwd rm rmdir sed sh sleep stat stty su sync tar touch true umount uname \
   usleep vi watch zcat
 
@@ -71,8 +108,8 @@ link_bb /sbin \
 
 link_bb /usr/bin \
   awk basename chvt clear cmp cut dirname du env expr find free head hexdump id \
-  killall less logger md5sum mkfifo nproc od printf readlink realpath reset seq \
-  sha256sum sort strings tail tee test time top tr tty uniq uptime wc which xargs yes
+  flock killall less logger md5sum mkfifo nohup nproc od pgrep pkill printf readlink realpath renice reset seq setsid \
+  sha256sum sort strings tail tee test time timeout top tr tty uniq uptime wc which xargs yes
 
 link_bb /usr/sbin \
   chroot crond i2cdetect i2cdump i2cget i2cset ntpd rdate

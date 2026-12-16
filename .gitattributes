@@ -1,0 +1,23 @@
+# Enforce LF line endings for all scripts, overlay files, patches, and sources
+# so Windows checkouts never introduce CRLF into BusyBox/ash shell scripts.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.patch text eol=lf
+*.conf text eol=lf
+*.fragment text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+overlay/** text eol=lf
+*.bin binary
+*.dtb binary
+*.img binary
+*.png binary
+*.ttf binary
+*.zip binary
+*.gz binary
+*.xz binary

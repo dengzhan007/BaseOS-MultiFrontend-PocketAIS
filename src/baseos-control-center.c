@@ -1,7 +1,6 @@
 /*
- * BaseOS H700 framebuffer frontend selector / diagnostic control center.
- * The H700 kernel has no fbcon; this UI draws directly to /dev/fb0.
- * It does not launch or modify frontend binaries.
+ * BaseOS Pocket AIS (RK3562) framebuffer frontend selector / diagnostic control center.
+ * Draws directly to /dev/fb0; does not launch or modify frontend binaries.
  */
 #define _DEFAULT_SOURCE
 #include <ctype.h>
@@ -48,7 +47,13 @@ typedef struct {
     int priority;
 } Frontend;
 
-typedef struct { int fd; BaseOSInputState state; } Input;
+typedef struct {
+    int fd;
+    BaseOSInputState state;
+    struct input_absinfo abs_lx, abs_ly, abs_rx, abs_ry;
+    int has_lx, has_ly, has_rx, has_ry;
+    int lx_dir, ly_dir;
+} Input;
 
 static Frontend entries[MAX_ENTRIES];
 static Input inputs[MAX_INPUTS];
@@ -75,9 +80,21 @@ static int text_entry_mode;
 static int text_entry_cursor;
 static int text_entry_caps;
 static char text_entry[48];
-/* RG34XX/H700 vendor button layout: L2/R2 report BTN_SELECT/BTN_START and
- * MENU reports BTN_TL2, so the on-screen names cannot follow the Linux names. */
-static int h700_keys = 1;
+/* Pocket AIS uses standard Linux Gamepad Nintendo ABXY layout (h700_keys = 0). */
+static int h700_keys = 0;
+
+static int is_btn_a(int k)      { return h700_keys ? (k == BTN_SOUTH)  : (k == BTN_EAST); }
+static int is_btn_b(int k)      { return h700_keys ? (k == BTN_EAST)   : (k == BTN_SOUTH); }
+static int is_btn_x(int k)      { return k == BTN_NORTH; }
+static int is_btn_y(int k)      { return h700_keys ? (k == BTN_C)      : (k == BTN_WEST); }
+static int is_btn_l1(int k)     { return h700_keys ? (k == BTN_WEST)   : (k == BTN_TL); }
+static int is_btn_r1(int k)     { return h700_keys ? (k == BTN_Z)      : (k == BTN_TR); }
+static int is_btn_l2(int k)     { return h700_keys ? (k == BTN_SELECT) : (k == BTN_TL2); }
+static int is_btn_r2(int k)     { return h700_keys ? (k == BTN_START)  : (k == BTN_TR2); }
+static int is_btn_select(int k) { return h700_keys ? (k == BTN_TL)     : (k == BTN_SELECT); }
+static int is_btn_start(int k)  { return h700_keys ? (k == BTN_TR)     : (k == BTN_START); }
+static int is_btn_menu(int k)   { return h700_keys ? (k == BTN_TL2)    : (k == BTN_MODE); }
+static int is_btn_back(int k)   { return k == BTN_POCKET_AIS_BACK; }
 static char status_text[160] = "Ready";
 static char current_default_id[64] = "auto";
 static volatile sig_atomic_t running = 1;
@@ -93,9 +110,6 @@ static void toggle_ui_language(void);
 
 static void stop_ui(int sig) { (void)sig; running = 0; }
 
-/* Key state rebuilt from the event stream itself. EVIOCGKEY on the H700
- * nodes has not been dependable, and the button-test exit chord is the only
- * way out of that page, so the UI must not depend on the ioctl alone. */
 static unsigned char key_down_bits[KEY_MAX / 8 + 1];
 
 static long long now_ms(void)
@@ -163,9 +177,8 @@ static int open_inputs(void)
             continue;
         }
         Input *input = &inputs[input_count++];
+        memset(input, 0, sizeof(*input));
         input->fd = fd;
-        input->state.hat_x = 0;
-        input->state.hat_y = 0;
         struct input_absinfo absinfo;
         if (bit_set(absbits, ABS_HAT0X) &&
             ioctl(fd, EVIOCGABS(ABS_HAT0X), &absinfo) == 0)
@@ -173,6 +186,14 @@ static int open_inputs(void)
         if (bit_set(absbits, ABS_HAT0Y) &&
             ioctl(fd, EVIOCGABS(ABS_HAT0Y), &absinfo) == 0)
             input->state.hat_y = absinfo.value;
+        if (bit_set(absbits, ABS_X) && ioctl(fd, EVIOCGABS(ABS_X), &input->abs_lx) == 0)
+            input->has_lx = 1;
+        if (bit_set(absbits, ABS_Y) && ioctl(fd, EVIOCGABS(ABS_Y), &input->abs_ly) == 0)
+            input->has_ly = 1;
+        if (bit_set(absbits, ABS_RX) && ioctl(fd, EVIOCGABS(ABS_RX), &input->abs_rx) == 0)
+            input->has_rx = 1;
+        if (bit_set(absbits, ABS_RY) && ioctl(fd, EVIOCGABS(ABS_RY), &input->abs_ry) == 0)
+            input->has_ry = 1;
     }
     closedir(dir);
     return input_count;
@@ -208,11 +229,11 @@ static int boot_selector_held(void)
     int held = 0;
 
     if (diag) {
-        fprintf(diag, "\\n=== boot input probe ===\\n");
+        fprintf(diag, "\n=== boot input probe ===\n");
         fflush(diag);
     }
     if (!dir) {
-        if (diag) { fprintf(diag, "opendir /dev/input failed: %s\\n", strerror(errno)); fclose(diag); }
+        if (diag) { fprintf(diag, "opendir /dev/input failed: %s\n", strerror(errno)); fclose(diag); }
         return 0;
     }
 
@@ -229,29 +250,29 @@ static int boot_selector_held(void)
             (int)sizeof(path)) continue;
         fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) {
-            if (diag) fprintf(diag, "%s open failed: %s\\n", path, strerror(errno));
+            if (diag) fprintf(diag, "%s open failed: %s\n", path, strerror(errno));
             continue;
         }
         memset(keybits, 0, sizeof(keybits));
         memset(state, 0, sizeof(state));
         (void)ioctl(fd, EVIOCGNAME(sizeof(name)), name);
         int caps_ok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0;
-        has_west = caps_ok && bit_set(keybits, BTN_WEST);
-        has_z = caps_ok && bit_set(keybits, BTN_Z);
+        has_west = caps_ok && (bit_set(keybits, BTN_TL) || bit_set(keybits, BTN_WEST));
+        has_z = caps_ok && (bit_set(keybits, BTN_TR) || bit_set(keybits, BTN_Z));
         int state_ok = ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0;
         if (state_ok) {
-            down_west = bit_set(state, BTN_WEST);
-            down_z = bit_set(state, BTN_Z);
+            down_west = bit_set(state, BTN_TL) || bit_set(state, BTN_WEST);
+            down_z = bit_set(state, BTN_TR) || bit_set(state, BTN_Z);
         }
         if (diag)
-            fprintf(diag, "%s name=%.120s caps=%s L1(BTN_WEST)=%d/%d R1(BTN_Z)=%d/%d\\n",
+            fprintf(diag, "%s name=%.120s caps=%s L1=%d/%d R1=%d/%d\n",
                     de->d_name, name, caps_ok ? "ok" : "error",
                     has_west, down_west, has_z, down_z);
         if ((has_west && down_west) || (has_z && down_z)) held = 1;
         close(fd);
     }
     closedir(dir);
-    if (diag) { fprintf(diag, "selector_held=%d\\n", held); fclose(diag); }
+    if (diag) { fprintf(diag, "selector_held=%d\n", held); fclose(diag); }
     return held;
 }
 
@@ -272,7 +293,7 @@ static uint32_t colour(uint8_t r, uint8_t g, uint8_t b)
 }
 
 static int panel_rot_ccw = 0;
-static char header_brand[72] = "BASEOS / H700";
+static char header_brand[72] = "BASEOS / POCKET AIS";
 static char diag_subtitle[72] = "BaseOS / Pocket AIS";
 static char diag_device_en[96] = "AISLPC Pocket AIS / Rockchip RK3562";
 static char diag_device_zh[96] = "AISLPC Pocket AIS / 瑞芯微 RK3562";
@@ -283,6 +304,7 @@ static void load_device_identity(void)
     if (!fp) return;
     char line[256];
     char model[48] = "";
+    char soc[32] = "";
     while (fgets(line, sizeof(line), fp)) {
         size_t len = strlen(line);
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
@@ -298,6 +320,8 @@ static void load_device_identity(void)
             if (n >= sizeof(model)) n = sizeof(model) - 1;
             memcpy(model, v, n);
             model[n] = '\0';
+        } else if (strncmp(line, "BASEOS_SOC=", 11) == 0) {
+            snprintf(soc, sizeof(soc), "%s", line + 11);
         }
     }
     fclose(fp);
@@ -309,8 +333,13 @@ static void load_device_identity(void)
         upper[i] = '\0';
         snprintf(header_brand, sizeof(header_brand), "BASEOS / %s", upper);
         snprintf(diag_subtitle, sizeof(diag_subtitle), "BaseOS / %s", model);
-        snprintf(diag_device_en, sizeof(diag_device_en), "Anbernic %s / Allwinner H700", model);
-        snprintf(diag_device_zh, sizeof(diag_device_zh), "Anbernic %s / 全志 H700", model);
+        if (strcmp(soc, "h700") == 0) {
+            snprintf(diag_device_en, sizeof(diag_device_en), "Anbernic %s / Allwinner H700", model);
+            snprintf(diag_device_zh, sizeof(diag_device_zh), "Anbernic %s / 全志 H700", model);
+        } else {
+            snprintf(diag_device_en, sizeof(diag_device_en), "AISLPC %s / Rockchip RK3562", model);
+            snprintf(diag_device_zh, sizeof(diag_device_zh), "AISLPC %s / 瑞芯微 RK3562", model);
+        }
     }
 }
 
@@ -465,10 +494,6 @@ static void draw_text(int x, int baseline, const char *s, int px, uint32_t fg)
     }
 }
 
-/* Advance width of a string in the loaded face. Only printable ASCII has
- * glyphs in boot.ttf, so anything else is skipped here exactly as draw_text
- * skips it while drawing; measuring and drawing must agree or a name is cut
- * at the wrong place. */
 static int text_width(const char *s, int px)
 {
     int width = 0;
@@ -491,8 +516,6 @@ static int text_width(const char *s, int px)
     return width;
 }
 
-/* Draw one line clipped to max_width. A clipped line ends in "..." so a long
- * profile or package id reads as truncated instead of as a different name. */
 static void draw_line(int x, int baseline, const char *s, int px,
                       uint32_t fg, int max_width)
 {
@@ -554,9 +577,6 @@ static int find_entry_by_id(const char *id)
 
 static int selector_item_count(void)
 {
-    /* create, diagnostics, language. Renaming a profile and renaming the
-     * whole frontend folder are key shortcuts on the frontend rows, so they
-     * no longer occupy rows of their own. */
     return entry_count + 3;
 }
 
@@ -612,9 +632,6 @@ static int load_catalog(void)
         fclose(fp);
     }
 
-    /* Stable partition: enabled entries remain in discovery order, followed
-     * by disabled entries. Disabled frontends remain manageable but cannot
-     * crowd active choices at the top of the selector. */
     Frontend ordered[MAX_ENTRIES];
     int out = 0;
     for (int pass = 0; pass < 2; ++pass) {
@@ -630,7 +647,7 @@ static int load_catalog(void)
     if (old_selected_index >= 0) selected = old_selected_index;
     else if (prior_action >= 0) selected = entry_count + prior_action;
     else if (selected < 0) selected = 0;
-    if (entry_count == 0) selected = 1; /* open diagnostics when no frontend exists */
+    if (entry_count == 0) selected = 1;
     if (selected >= selector_item_count()) selected = selector_item_count() - 1;
     if (selected < 0) selected = 0;
 
@@ -715,7 +732,6 @@ static void reload_catalog(void)
     load_catalog();
 }
 
-
 typedef struct { const char *en; const char *zh; } UiTranslation;
 
 static const UiTranslation ui_translations[] = {
@@ -744,9 +760,8 @@ static const UiTranslation ui_translations[] = {
     {"Games, Saves and private instance data are preserved.", "Games、Saves 和各配置的独立数据会保留。"},
     {"A Confirm   B Cancel", "A 确认  B 取消"},
     {"System diagnostics", "系统诊断"},
-    {"BaseOS / RG34XX", "BaseOS / RG34XX"},
+    {"BaseOS / Pocket AIS", "BaseOS / Pocket AIS"},
     {"Device", "设备"},
-    {"Anbernic RG34XX / Allwinner H700", "Anbernic RG34XX / 全志 H700"},
     {"Kernel", "内核"},
     {"Frontend catalog", "前端列表"},
     {"Storage", "存储"},
@@ -754,7 +769,7 @@ static const UiTranslation ui_translations[] = {
     {"No user-data card mounted", "未挂载用户数据卡"},
     {"Battery", "电量"},
     {"USB Mass Storage", "USB 大容量存储"},
-    {"Hold MENU while powering on", "开机时按住 MENU"},
+    {"Hold HOME while plugging USB-C", "按住 HOME 键插入 USB-C"},
     {"Boot log", "启动日志"},
     {"BUTTON TEST", "按键测试"},
     {"Press A to test every button, trigger and analog stick", "按 A 测试所有按键、扳机和摇杆"},
@@ -773,20 +788,12 @@ static const UiTranslation ui_translations[] = {
     {"D-pad Down", "十字键 下"},
     {"D-pad Left", "十字键 左"},
     {"D-pad Right", "十字键 右"},
-    {"X / West", "X / 左侧"},
-    {"L1 / Select", "L1 / 选择"},
-    {"R1 / Start", "R1 / 开始"},
-    {"L2 / Menu", "L2 / 菜单"},
-    {"Left stick X axis", "左摇杆 X 轴"},
-    {"Left stick Y axis", "左摇杆 Y 轴"},
-    {"Right stick X axis", "右摇杆 X 轴"},
-    {"Right stick Y axis", "右摇杆 Y 轴"},
     {"Exit: hold SELECT + START (press one, then the other)", "退出：按住 SELECT + START（先按一个再按另一个也可以）"},
     {"Create frontend profile", "新建前端配置"},
     {"Rename frontend profile", "重命名前端配置"},
     {"On-device keyboard", "设备键盘"},
     {"Profile name", "配置名称"},
-    {"D-pad Move   A Select   B Backspace   START Save   MENU Exit", "十字键移动  A 输入  B 退格  START 保存  MENU 退出"},
+    {"D-pad Move   A Select   B Backspace   START Save   MENU Exit", "十字键移动  A 输入  B 退格  START 保存  HOME/BACK 退出"},
     {"Press buttons and move sticks; hold SELECT then START to exit", "按键或移动摇杆；退出请按住 SELECT 再按 START"},
     {"A Open button test   B Frontend selector   START Refresh", "A 打开按键测试  B 返回前端选择  START 刷新"},
     {"A Open/Launch", "A 打开/启动"},
@@ -888,7 +895,6 @@ static void set_status(const char *message)
     snprintf(status_text, sizeof(status_text), "%s", message ? message : "");
 }
 
-
 static int framebuffer_open(void)
 {
     fb_fd = open("/dev/fb0", O_RDWR);
@@ -907,9 +913,6 @@ static int framebuffer_open(void)
     if (!fb_canvas) return -1;
     if (FT_Init_FreeType(&ft_lib) != 0) return -1;
     if (FT_New_Face(ft_lib, FONT, 0, &ft_face) != 0) return -1;
-    /* Chinese defaults to on; keep the Latin face for the existing visual style
-     * and use WenQuanYi only for non-ASCII glyphs. The font is optional at runtime
-     * so an older system still opens the selector in English-compatible mode. */
     (void)FT_New_Face(ft_lib, CJK_FONT, 0, &ft_cjk_face);
     load_device_identity();
     return 0;
@@ -926,9 +929,6 @@ static void draw_header(const char *title, const char *subtitle)
     if (page_diagnostics == 1)
         draw_text(w - 148, 62, ui_chinese ? "L1 English" : "L1 中文", 13,
                   colour(173,190,205));
-    /* Right-aligned status line. It used to start at a fixed x with a fixed
-     * width, which clipped long package ids mid-glyph; measure first so the
-     * text sits against the margin and ends in "..." when it cannot fit. */
     int sub_max = w - 380;
     if (sub_max < 200) sub_max = 200;
     int sub_w = text_width(subtitle, 15);
@@ -959,8 +959,6 @@ static void render_selector(void)
     int w = fb_lw();
     int row_h = 48;
     int total = selector_item_count();
-    /* The default is shown on the row it belongs to, not in the header: a
-     * title far from the list reads like a status of the whole page. */
     draw_header("Frontend selector", "");
     draw_text(28, 106, "Installed frontend profiles", 17, colour(157, 177, 194));
     char count[80];
@@ -1075,11 +1073,9 @@ static void render_confirm(void)
     (void)h;
 }
 
-
 #define EMMC_ROMS_HOOK "/usr/sbin/baseos-emmc-roms-hook"
 #define EMMC_PROMPT_PENDING "/run/baseos-emmc-roms-prompt-pending"
 
-/* -1 = unsupported/unavailable, 0 = not installed, 1 = installed */
 static int emmc_hook_state = -1;
 
 static void refresh_emmc_hook_state(void)
@@ -1256,9 +1252,6 @@ static const char *input_key_name(int key)
         case BTN_TR2: return "Extra trigger";
         case BTN_SOUTH: return "A";
         case BTN_EAST: return "B";
-        /* The vendor DT wires the printed X to BTN_NORTH and the printed Y to
-         * BTN_C, the opposite of the usual naming. Report what the shell says,
-         * or the prompts send the user to the wrong button. */
         case BTN_NORTH: return "X";
         case BTN_C: return "Y";
         case BTN_MODE: return "Mode";
@@ -1276,19 +1269,20 @@ static const char *input_key_name(int key)
         }
     }
     switch (key) {
-    case BTN_WEST: return "X / West";
+    case BTN_WEST: return "Y";
     case BTN_Z: return "R1";
-    case BTN_TL: return "L1 / Select";
-    case BTN_TR: return "R1 / Start";
-    case BTN_TL2: return "L2 / Menu";
+    case BTN_TL: return "L1";
+    case BTN_TR: return "R1";
+    case BTN_TL2: return "L2";
     case BTN_TR2: return "R2";
-    case BTN_SOUTH: return "A";
-    case BTN_EAST: return "B";
+    case BTN_SOUTH: return "B";
+    case BTN_EAST: return "A";
     case BTN_C: return "C";
-    case BTN_NORTH: return "Y";
+    case BTN_NORTH: return "X";
     case BTN_START: return "Start";
     case BTN_SELECT: return "Select";
-    case BTN_MODE: return "Mode";
+    case BTN_MODE: return "HOME";
+    case BTN_POCKET_AIS_BACK: return "Back";
     case BTN_THUMBL: return "L3 / Left stick click";
     case BTN_THUMBR: return "R3 / Right stick click";
     case TEST_AXIS_LX: return "Left stick X axis";
@@ -1472,9 +1466,6 @@ static void finish_profile_text_entry(void)
         if (renamed >= 0) selected = renamed;
         set_status("Profile renamed");
     } else if (text_entry_mode == TEXT_ENTRY_RENAME_PACKAGE) {
-        /* The entry pointer dies with the catalog reload below, so keep the
-         * identifiers before renaming. A managed package changes its profile
-         * ids; a compatibility package keeps them and only the folder moves. */
         char kept_profile[64], renamed_id[64], previous_id[64];
         snprintf(kept_profile, sizeof(kept_profile), "%s", entry->profile);
         snprintf(previous_id, sizeof(previous_id), "%s", entry->id);
@@ -1506,22 +1497,22 @@ static void handle_text_entry_key(int key)
         text_entry_cursor = row * 10 + col;
         return;
     }
-    if (key == BTN_EAST) {
+    if (is_btn_b(key)) {
         size_t len = strlen(text_entry);
         if (len) text_entry[len - 1] = 0;
         return;
     }
-    if (key == BTN_TL2) {
+    if (is_btn_menu(key) || is_btn_back(key)) {
         text_entry_mode = TEXT_ENTRY_NONE;
         page_diagnostics = 0;
         set_status("Cancelled");
         return;
     }
-    if (baseos_is_start_key(key)) {
+    if (is_btn_start(key)) {
         finish_profile_text_entry();
         return;
     }
-    if (key != BTN_SOUTH) return;
+    if (!is_btn_a(key)) return;
 
     const char *selected_key = text_keyboard_keys[text_entry_cursor];
     if (strcmp(selected_key, "CAP") == 0) {
@@ -1576,9 +1567,6 @@ static void render_text_entry(void)
         int cx = 30 + col * cell_w + cell_w / 2;
         int cy = 208 + row * 42;
         int width = cell_w - 4;
-        if (row == 4 && col >= 4) width = cell_w - 4;
-        /* The keyboard types in upper case when CAP is on, so the keycaps
-         * have to show it too; function keys keep their labels. */
         const char *key_label = text_keyboard_keys[i];
         char caps_label[2];
         if (text_entry_caps && strlen(key_label) == 1 &&
@@ -1592,8 +1580,8 @@ static void render_text_entry(void)
                          (text_entry_caps && strcmp(text_keyboard_keys[i], "CAP") == 0));
     }
     draw_footer(ui_chinese ?
-        "方向键 移动  A 输入  B 退格  START 保存  MENU 退出" :
-        "D-pad Move  A Select  B Backspace  START Save  MENU Exit");
+        "方向键 移动  A 输入  B 退格  START 保存  HOME/BACK 退出" :
+        "D-pad Move  A Select  B Backspace  START Save  HOME/BACK Exit");
 }
 
 static void render_button_test(void)
@@ -1609,26 +1597,22 @@ static void render_button_test(void)
     const char *name = last_tested_key < 0 ?
                        (ui_chinese ? "等待按键" : "Waiting for input") :
                        input_key_name(last_tested_key);
-    /* The last key belongs in the header: the bottom of the page is already
-     * taken by the stick labels and the footer. */
     draw_header("Button test", name);
     draw_text(28, 100, ui_chinese ?
               "逐个按下按键，对应的格子会亮起" :
               "Press each control; the matching key lights up.", 16,
               colour(225,235,243));
 
-    /* Shoulder controls and the device-specific H700 labels. */
-    draw_button_tile(w * 15 / 100, 140, 76, 30, "L2", last_tested_key == BTN_SELECT);
-    draw_button_tile(w * 30 / 100, 140, 76, 30, "L1", last_tested_key == BTN_WEST);
-    draw_button_tile(w * 70 / 100, 140, 76, 30, "R1", last_tested_key == BTN_Z);
-    draw_button_tile(w * 85 / 100, 140, 76, 30, "R2", last_tested_key == BTN_START);
+    draw_button_tile(w * 15 / 100, 140, 76, 30, "L2", is_btn_l2(last_tested_key));
+    draw_button_tile(w * 30 / 100, 140, 76, 30, "L1", is_btn_l1(last_tested_key));
+    draw_button_tile(w * 70 / 100, 140, 76, 30, "R1", is_btn_r1(last_tested_key));
+    draw_button_tile(w * 85 / 100, 140, 76, 30, "R2", is_btn_r2(last_tested_key));
 
-    /* Select / Menu / Start cluster. */
-    draw_button_tile(cx - 78, 186, 70, 28, "SELECT", last_tested_key == BTN_TL);
-    draw_button_tile(cx, 186, 70, 28, "MENU", last_tested_key == BTN_TL2);
-    draw_button_tile(cx + 78, 186, 70, 28, "START", last_tested_key == BTN_TR);
+    draw_button_tile(cx - 117, 186, 70, 28, "SELECT", is_btn_select(last_tested_key));
+    draw_button_tile(cx - 39, 186, 70, 28, h700_keys ? "MENU" : "HOME", is_btn_menu(last_tested_key));
+    draw_button_tile(cx + 39, 186, 70, 28, "BACK", is_btn_back(last_tested_key));
+    draw_button_tile(cx + 117, 186, 70, 28, "START", is_btn_start(last_tested_key));
 
-    /* Four-way D-pad. */
     draw_button_tile(dpad_x, cy - 32, 42, 30, "UP",
                      last_tested_key == KEY_UP);
     draw_button_tile(dpad_x, cy + 32, 42, 30, "DOWN",
@@ -1638,15 +1622,11 @@ static void render_button_test(void)
     draw_button_tile(dpad_x + 40, cy, 42, 30, "RIGHT",
                      last_tested_key == KEY_RIGHT);
 
-    /* Face buttons, labelled with the printed names in the Nintendo layout
-     * used by this shell: X on top, Y on the left, A on the right, B below. */
-    draw_button_tile(face_x, cy - 36, 42, 30, "X", last_tested_key == BTN_NORTH);
-    draw_button_tile(face_x - 42, cy, 42, 30, "Y", last_tested_key == BTN_C);
-    draw_button_tile(face_x + 42, cy, 42, 30, "A", last_tested_key == BTN_SOUTH);
-    draw_button_tile(face_x, cy + 36, 42, 30, "B", last_tested_key == BTN_EAST);
+    draw_button_tile(face_x, cy - 36, 42, 30, "X", is_btn_x(last_tested_key));
+    draw_button_tile(face_x - 42, cy, 42, 30, "Y", is_btn_y(last_tested_key));
+    draw_button_tile(face_x + 42, cy, 42, 30, "A", is_btn_a(last_tested_key));
+    draw_button_tile(face_x, cy + 36, 42, 30, "B", is_btn_b(last_tested_key));
 
-    /* Analog sticks and their push buttons are shown even on models without
-     * physical sticks, so the same page documents the full H700 control set. */
     draw_stick(left_stick_x, stick_y, "L3 / LEFT STICK",
                last_tested_key == BTN_THUMBL ||
                last_tested_key == TEST_AXIS_LX || last_tested_key == TEST_AXIS_LY);
@@ -1669,7 +1649,6 @@ static void render(void)
     else if (page_diagnostics == 4) render_emmc_hook_prompt();
     else if (confirm_mode) render_confirm();
     else render_selector();
-    /* Compose off-screen, then update the visible framebuffer in one copy. */
     if (fb_mem && fb_canvas && fb_frame_size)
         memcpy(fb_mem, fb_canvas, fb_frame_size);
 }
@@ -1691,12 +1670,36 @@ static int next_key(int timeout_ms)
         while (read(inputs[i].fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_KEY) note_key_event(ev.code, ev.value);
             if (ev.type == EV_ABS) {
-                switch (ev.code) {
-                case ABS_X: return TEST_AXIS_LX;
-                case ABS_Y: return TEST_AXIS_LY;
-                case ABS_RX: return TEST_AXIS_RX;
-                case ABS_RY: return TEST_AXIS_RY;
-                default: break;
+                const struct input_absinfo *ai = NULL;
+                int test_code = -1;
+                if (ev.code == ABS_X && inputs[i].has_lx)       { ai = &inputs[i].abs_lx; test_code = TEST_AXIS_LX; }
+                else if (ev.code == ABS_Y && inputs[i].has_ly)  { ai = &inputs[i].abs_ly; test_code = TEST_AXIS_LY; }
+                else if (ev.code == ABS_RX && inputs[i].has_rx) { ai = &inputs[i].abs_rx; test_code = TEST_AXIS_RX; }
+                else if (ev.code == ABS_RY && inputs[i].has_ry) { ai = &inputs[i].abs_ry; test_code = TEST_AXIS_RY; }
+                if (ai) {
+                    int center = (ai->minimum + ai->maximum) / 2;
+                    int half = (ai->maximum - ai->minimum) / 2;
+                    if (half < 16) half = 1024;
+                    int delta = ev.value - center;
+                    int abs_delta = delta < 0 ? -delta : delta;
+                    if (page_diagnostics == 2) {
+                        if (abs_delta > half * 40 / 100) return test_code;
+                        continue;
+                    }
+                    if (ev.code == ABS_Y) {
+                        int dir = abs_delta > half * 55 / 100 ? (delta < 0 ? -1 : 1)
+                                : (abs_delta < half * 25 / 100 ? 0 : inputs[i].ly_dir);
+                        int prev = inputs[i].ly_dir;
+                        inputs[i].ly_dir = dir;
+                        if (dir != 0 && dir != prev) return dir < 0 ? KEY_UP : KEY_DOWN;
+                    } else if (ev.code == ABS_X) {
+                        int dir = abs_delta > half * 55 / 100 ? (delta < 0 ? -1 : 1)
+                                : (abs_delta < half * 25 / 100 ? 0 : inputs[i].lx_dir);
+                        int prev = inputs[i].lx_dir;
+                        inputs[i].lx_dir = dir;
+                        if (dir != 0 && dir != prev) return dir < 0 ? KEY_LEFT : KEY_RIGHT;
+                    }
+                    continue;
                 }
             }
             int key = baseos_map_input_event(&inputs[i].state,
@@ -1721,9 +1724,6 @@ static void remember_profile_source(int index)
         snprintf(profile_source_id, sizeof(profile_source_id), "%s", entries[index].id);
 }
 
-/* Create/Rename act on one frontend, and picking that frontend must not depend
- * on where the cursor happened to rest last. The row shows the current source
- * and the left/right keys walk it, so the choice is visible and deliberate. */
 static int profile_source_usable(const Frontend *entry)
 {
     return strcmp(entry->status, "disabled") != 0 &&
@@ -1749,12 +1749,12 @@ static void cycle_profile_source(int direction)
 static void handle_selector_key(int key)
 {
     if (confirm_mode) {
-        if (key == BTN_EAST) {
+        if (is_btn_b(key)) {
             confirm_mode = CONFIRM_NONE;
             set_status("Cancelled");
             return;
         }
-        if (key == BTN_SOUTH && selected < entry_count) {
+        if (is_btn_a(key) && selected < entry_count) {
             Frontend *e = &entries[selected];
             const char *action = confirm_action == CONFIRM_PROFILE ?
                                  "uninstall" : frontend_delete_action(e);
@@ -1770,9 +1770,6 @@ static void handle_selector_key(int key)
     }
 
     if (key == KEY_UP || key == BTN_DPAD_UP) {
-        /* The list wraps: UP on the first row lands on the last one. Moving
-         * the cursor must not retarget the "create profile" source: that
-         * choice belongs to the row and is changed with left/right only. */
         selected = selected > 0 ? selected - 1 : selector_item_count() - 1;
     } else if (key == KEY_DOWN || key == BTN_DPAD_DOWN) {
         selected = selected + 1 < selector_item_count() ? selected + 1 : 0;
@@ -1782,9 +1779,9 @@ static void handle_selector_key(int key)
     } else if ((key == KEY_RIGHT || key == BTN_DPAD_RIGHT) &&
                selected == entry_count) {
         cycle_profile_source(1);
-    } else if (key == BTN_EAST) {
+    } else if (is_btn_b(key)) {
         running = 0;
-    } else if (key == BTN_SOUTH) {
+    } else if (is_btn_a(key)) {
         if (selected < entry_count) {
             if (strcmp(entries[selected].status, "disabled") != 0) {
                 if (write_selection(entries[selected].id) == 0)
@@ -1804,7 +1801,7 @@ static void handle_selector_key(int key)
         } else {
             toggle_ui_language();
         }
-    } else if (baseos_is_start_key(key)) {
+    } else if (is_btn_start(key)) {
         if (selected < entry_count && strcmp(entries[selected].status,"disabled") != 0) {
             if (run_manager("set-default", entries[selected].id) == 0 &&
                 write_selection(entries[selected].id) == 0) {
@@ -1814,7 +1811,7 @@ static void handle_selector_key(int key)
                 set_status("Could not save default profile");
             }
         }
-    } else if (baseos_is_select_key(key)) {
+    } else if (is_btn_select(key)) {
         if (selected < entry_count) {
             const char *action = strcmp(entries[selected].status,"disabled") == 0 ?
                                  "enable-package" : "disable-package";
@@ -1825,28 +1822,26 @@ static void handle_selector_key(int key)
                 set_status("Could not change frontend status");
             }
         }
-    } else if (key == BTN_WEST) {
+    } else if (is_btn_l1(key)) {
         if (selected < entry_count && (strcmp(entries[selected].kind,"managed") == 0 ||
             strcmp(entries[selected].kind,"compat") == 0)) {
             remember_profile_source(selected);
             confirm_action = CONFIRM_PROFILE;
             confirm_mode = 1;
         }
-    } else if (key == BTN_C) {
-        /* Printed Y: rename the selected profile, the way X deletes. */
+    } else if (is_btn_y(key)) {
         if (selected < entry_count && (strcmp(entries[selected].kind,"managed") == 0 ||
             strcmp(entries[selected].kind,"compat") == 0)) {
             remember_profile_source(selected);
             begin_profile_text_entry(TEXT_ENTRY_RENAME_PROFILE);
         }
-    } else if (key == BTN_Z) {
-        /* Printed R1: rename the frontend folder itself. */
+    } else if (is_btn_r1(key)) {
         if (selected < entry_count && (strcmp(entries[selected].kind,"managed") == 0 ||
             strcmp(entries[selected].kind,"compat") == 0)) {
             remember_profile_source(selected);
             begin_profile_text_entry(TEXT_ENTRY_RENAME_PACKAGE);
         }
-    } else if (key == BTN_NORTH) {
+    } else if (is_btn_x(key)) {
         if (selected < entry_count && frontend_delete_action(&entries[selected])) {
             remember_profile_source(selected);
             confirm_action = CONFIRM_PACKAGE;
@@ -1864,9 +1859,9 @@ static void handle_diagnostics_key(int key)
             diagnostics_selection = (diagnostics_selection + 2) % 3;
         } else if (key == KEY_DOWN || key == BTN_DPAD_DOWN) {
             diagnostics_selection = (diagnostics_selection + 1) % 3;
-        } else if (key == BTN_WEST) {
+        } else if (is_btn_l1(key)) {
             toggle_ui_language();
-        } else if (key == BTN_SOUTH) {
+        } else if (is_btn_a(key)) {
             if (diagnostics_selection == 0) {
                 page_diagnostics = 2;
                 last_tested_key = -1;
@@ -1891,26 +1886,23 @@ static void handle_diagnostics_key(int key)
                     set_status(ui_chinese ? "未检测到 ROCKNIX 系 eMMC 原系统" : "No supported ROCKNIX eMMC OS detected");
                 }
             }
-        } else if (key == BTN_EAST) {
+        } else if (is_btn_b(key)) {
             page_diagnostics = 0;
             set_status("Frontend selector");
-        } else if (baseos_is_start_key(key)) {
+        } else if (is_btn_start(key)) {
             reload_catalog();
             refresh_emmc_hook_state();
             set_status("Diagnostics refreshed");
         }
     } else if (page_diagnostics == 2) {
-        /* A and B are testable inputs, so leaving needs a deliberate chord.
-         * The two presses rarely land in the same event: accept either order,
-         * as long as the second one follows within a little over a second. */
         long long now = now_ms();
         int select_down = key_is_down(BTN_TL) || key_is_down(BTN_SELECT);
         int start_down = key_is_down(BTN_TR) || key_is_down(BTN_START);
         int chord = 0;
-        if (baseos_is_select_key(key)) {
+        if (is_btn_select(key)) {
             last_select_ms = now;
             chord = start_down;
-        } else if (baseos_is_start_key(key)) {
+        } else if (is_btn_start(key)) {
             chord = select_down ||
                     (last_select_ms && now - last_select_ms <= 1200);
         }
@@ -1925,16 +1917,16 @@ static void handle_diagnostics_key(int key)
     } else if (page_diagnostics == 3) {
         handle_text_entry_key(key);
     } else if (page_diagnostics == 4) {
-        if (key == BTN_WEST) {
+        if (is_btn_l1(key)) {
             toggle_ui_language();
-        } else if (key == BTN_SOUTH) {
+        } else if (is_btn_a(key)) {
             int rc = run_emmc_roms_hook("prompt-first-boot", "--choice", "yes");
             refresh_emmc_hook_state();
             page_diagnostics = 0;
             set_status(rc == 0 ?
                 (ui_chinese ? "已安装 eMMC 共用脚本，按住返回键进原系统可识别游戏" : "Installed eMMC TF-card ROMs hook") :
                 (ui_chinese ? "安装失败，可稍后在诊断页面重试" : "Install failed; retry in Diagnostics"));
-        } else if (key == BTN_EAST) {
+        } else if (is_btn_b(key)) {
             run_emmc_roms_hook("prompt-first-boot", "--choice", "no");
             refresh_emmc_hook_state();
             page_diagnostics = 0;
@@ -1947,12 +1939,17 @@ static void detect_key_layout(void)
 {
     FILE *fp = fopen("/etc/baseos-release", "r");
     char line[160];
-    if (!fp) return;  /* every current target is H700; keep the vendor layout */
+    if (!fp) return;
     while (fgets(line, sizeof(line), fp)) {
         line[strcspn(line, "\r\n")] = 0;
-        if (strncmp(line, "BASEOS_PLATFORM=", 16) != 0) continue;
-        h700_keys = strcmp(line + 16, "h700") == 0;
-        break;
+        if (strncmp(line, "BASEOS_PLATFORM=", 16) == 0) {
+            h700_keys = strcmp(line + 16, "h700") == 0;
+            break;
+        }
+        if (strncmp(line, "BASEOS_SOC=", 11) == 0) {
+            h700_keys = strcmp(line + 11, "h700") == 0;
+            break;
+        }
     }
     fclose(fp);
 }

@@ -1,8 +1,16 @@
 #!/bin/sh
-# Build Pocket AIS RK3562 U-Boot & SPL from pinned lcdyk0517/rk-u-boot source.
+# Build and package Pocket AIS RK3562 U-Boot & SPL from pinned lcdyk0517/rk-u-boot
+# and rockchip-linux/rkbin sources.
+#
+# Produces flashable Rockchip boot artifacts in work/pocket-ais/uboot-<mode>/:
+#   - rk3562-uboot-16m.bin   (full LBA 64..32767 pre-partition blob: redundant idblock + 4 MiB FIT)
+#   - idblock.img            (DDR v1.07 + freshly compiled SPL, <= 512 KiB)
+#   - uboot.img              (4 MiB dual-copy FIT: BL31 v1.21 + OP-TEE BL32 v1.07 + U-Boot + DTB)
+#   - rk3562-download-loader.bin (MaskROM download loader for RKDevTool)
+#   - u-boot-nodtb.bin, u-boot.dtb, u-boot-spl.bin, uboot-<mode>.config, SHA256SUMS
 #
 # Usage:
-#   ./uboot/build-uboot.sh standard   # Stage 1: stripped U-Boot + Back-key eMMC dual-boot
+#   ./uboot/build-uboot.sh standard   # Stage 1: stripped U-Boot + Back/HOME shortcuts
 #   ./uboot/build-uboot.sh falcon     # Stage 2: Falcon Mode SPL (CONFIG_SPL_KERNEL_BOOT=y)
 set -eu
 
@@ -16,14 +24,19 @@ esac
 UBOOT_REPO="${RK3562_UBOOT_REPO:-https://github.com/lcdyk0517/rk-u-boot.git}"
 UBOOT_BRANCH="${RK3562_UBOOT_BRANCH:-rk3562}"
 UBOOT_COMMIT="${RK3562_UBOOT_COMMIT:-698ce1a00a5530d6a9c12715231c8c1c0e08e591}"
+RKBIN_COMMIT="${RK3562_RKBIN_COMMIT:-7e437acd9d911085d2631eca91c196bc75ae28e0}"
+RKBIN_SHA256="${RK3562_RKBIN_SHA256:-8d8930b585283ce94b73299985f7b7d88db88500caf6a6c1e0e8f505c3e0c56a}"
+RKBIN_URL="${RK3562_RKBIN_URL:-https://github.com/rockchip-linux/rkbin/archive/${RKBIN_COMMIT}.tar.gz}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 DTB_URL="${RK3562_DTB_URL:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main/boot/rk3562-ais.dtb}"
 
 WORK="$HERE/work/uboot-$MODE"
 SRC="$WORK/src"
+RKBIN_CACHE="$HERE/work/rkbin-${RKBIN_COMMIT}.tar.gz"
+RKBIN="$WORK/rkbin"
 OUT="$HERE/work/pocket-ais/uboot-$MODE"
 rm -rf "$WORK" "$OUT"
-mkdir -p "$WORK" "$OUT"
+mkdir -p "$WORK" "$OUT" "$HERE/work"
 
 echo "Cloning $UBOOT_REPO ($UBOOT_BRANCH @ ${UBOOT_COMMIT})..."
 git init -q "$SRC"
@@ -94,6 +107,81 @@ NPROC="$(nproc 2>/dev/null || echo 4)"
 # shellcheck disable=SC2086
 make -C "$SRC" -j"$NPROC" $MAKE_COMMON HOSTCC="gcc -fcommon" u-boot-nodtb.bin u-boot.dtb spl/u-boot-spl.bin
 
+# Fetch & verify pinned rockchip-linux/rkbin (DDR v1.07, BL31 v1.21, BL32 v1.07).
+if [ ! -s "$RKBIN_CACHE" ]; then
+  echo "Fetching pinned rkbin (${RKBIN_COMMIT})..."
+  curl -fL --retry 3 --retry-delay 2 -o "${RKBIN_CACHE}.tmp" "$RKBIN_URL"
+  mv "${RKBIN_CACHE}.tmp" "$RKBIN_CACHE"
+fi
+echo "$RKBIN_SHA256  $RKBIN_CACHE" | sha256sum -c -
+tar -xzf "$RKBIN_CACHE" -C "$WORK"
+mv "$WORK/rkbin-${RKBIN_COMMIT}" "$RKBIN"
+
+LOADER_INI="$RKBIN/RKBOOT/RK3562MINIALL.ini"
+TRUST_INI="$RKBIN/RKTRUST/RK3562TRUST.ini"
+
+# Use bundled/override DDR binary if provided; default to rkbin's 920MHz v1.07 or INI default.
+if [ -n "${RK3562_DDR_BIN:-}" ] && [ -f "$RK3562_DDR_BIN" ]; then
+  mkdir -p "$RKBIN/bin/custom"
+  cp -f "$RK3562_DDR_BIN" "$RKBIN/bin/custom/rk3562_ddr.bin"
+  sed -i 's|bin/rk35/rk3562_ddr_[^[:space:]]*\.bin|bin/custom/rk3562_ddr.bin|g' "$LOADER_INI"
+elif [ -f "$SRC/third_party/rkbin/rk3562_ddr_920MHz_v1.07.bin" ]; then
+  mkdir -p "$RKBIN/bin/custom"
+  cp -f "$SRC/third_party/rkbin/rk3562_ddr_920MHz_v1.07.bin" "$RKBIN/bin/custom/rk3562_ddr.bin"
+  sed -i 's|bin/rk35/rk3562_ddr_[^[:space:]]*\.bin|bin/custom/rk3562_ddr.bin|g' "$LOADER_INI"
+fi
+
+# Seed .cc so make.sh (invoked by scripts/fit.sh) uses our CROSS_COMPILE instead of ../prebuilts/.
+printf '%s\n' "$CROSS_COMPILE" > "$SRC/.cc"
+
+echo "Packaging idblock.img, MaskROM loader & 4 MiB dual-copy FIT uboot.img..."
+(
+  cd "$SRC"
+  ./scripts/fit.sh --ini-trust "$TRUST_INI" --ini-loader "$LOADER_INI" --spl-new --chip RK3562
+)
+
+IDBLOCK=""
+for cand in "$RKBIN/idblock.img" "$SRC/idblock.img"; do
+  if [ -s "$cand" ]; then
+    IDBLOCK="$cand"
+    break
+  fi
+done
+LOADER_BIN="$(find "$SRC" "$RKBIN" -maxdepth 1 -type f -name 'rk3562*loader*.bin' -print -quit)"
+[ -n "$IDBLOCK" ] || { echo "build-uboot: idblock.img was not generated" >&2; exit 1; }
+[ -s "$LOADER_BIN" ] || { echo "build-uboot: rk3562 loader binary was not generated" >&2; exit 1; }
+[ -s "$SRC/uboot.img" ] || { echo "build-uboot: uboot.img was not generated" >&2; exit 1; }
+
+IDBLOCK_SIZE="$(wc -c < "$IDBLOCK")"
+if [ "$IDBLOCK_SIZE" -gt $((512 * 1024)) ]; then
+  echo "build-uboot: idblock.img exceeds 512 KiB redundant slot ($IDBLOCK_SIZE bytes)" >&2
+  exit 1
+fi
+
+UBOOT_IMG_SIZE="$(wc -c < "$SRC/uboot.img")"
+if [ "$UBOOT_IMG_SIZE" -ne $((4 * 1024 * 1024)) ]; then
+  echo "build-uboot: unexpected uboot.img size: $UBOOT_IMG_SIZE (expected 4194304)" >&2
+  exit 1
+fi
+
+# Verify BL31 and OP-TEE are present in the generated FIT.
+"$SRC/tools/dumpimage" -l "$SRC/uboot.img" > "$OUT/uboot-fit.txt"
+grep -q 'ARM Trusted Firmware' "$OUT/uboot-fit.txt" || { echo "build-uboot: BL31 missing from FIT" >&2; exit 1; }
+grep -q 'OP-TEE' "$OUT/uboot-fit.txt" || { echo "build-uboot: OP-TEE missing from FIT" >&2; exit 1; }
+
+# Assemble the 16 MiB pre-partition blob (disk LBA 64..32767 = 16,744,448 bytes):
+#   blob sector 0     -> disk LBA 64    (primary idblock.img)
+#   blob sector 1024  -> disk LBA 1088  (redundant idblock.img, +512 KiB)
+#   blob sector 16320 -> disk LBA 16384 (4 MiB uboot.img FIT @ 8 MiB)
+UBOOT_16M="$OUT/rk3562-uboot-16m.bin"
+truncate -s $((16 * 1024 * 1024 - 64 * 512)) "$UBOOT_16M"
+dd if="$IDBLOCK" of="$UBOOT_16M" bs=512 seek=0 conv=notrunc status=none
+dd if="$IDBLOCK" of="$UBOOT_16M" bs=512 seek=1024 conv=notrunc status=none
+dd if="$SRC/uboot.img" of="$UBOOT_16M" bs=512 seek=16320 conv=notrunc status=none
+
+cp "$IDBLOCK" "$OUT/idblock.img"
+cp "$LOADER_BIN" "$OUT/rk3562-download-loader.bin"
+cp "$SRC/uboot.img" "$OUT/uboot.img"
 cp "$SRC/u-boot-nodtb.bin" "$OUT/"
 cp "$SRC/u-boot.dtb" "$OUT/"
 cp "$SRC/spl/u-boot-spl.bin" "$OUT/"
@@ -101,8 +189,9 @@ cp "$SRC/.config" "$OUT/uboot-$MODE.config"
 
 (
   cd "$OUT"
-  sha256sum u-boot-nodtb.bin u-boot.dtb u-boot-spl.bin > SHA256SUMS
+  sha256sum rk3562-uboot-16m.bin idblock.img uboot.img rk3562-download-loader.bin \
+            u-boot-nodtb.bin u-boot.dtb u-boot-spl.bin > SHA256SUMS
 )
-echo "Built U-Boot ($MODE) artifacts in $OUT:"
+echo "Built & packaged U-Boot ($MODE) artifacts in $OUT:"
 ls -lh "$OUT"
 cat "$OUT/SHA256SUMS"

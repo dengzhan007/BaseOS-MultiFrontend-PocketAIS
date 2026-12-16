@@ -1,0 +1,127 @@
+#!/bin/sh
+# Bring up the BaseOS USB ADB gadget on RK3562 (DWC3 ConfigFS + FunctionFS).
+#
+# Runs once in the background from /etc/init.d/dev. Never blocks boot and never
+# steals the UDC if baseos-usb-storage already entered USB Mass Storage mode.
+
+SYS="${BASEOS_SYS_ROOT:-/sys}"
+FFS_DIR="${BASEOS_FFS_DIR:-/dev/usb-ffs/adb}"
+ADBD="${BASEOS_ADBD:-/usr/sbin/adbd}"
+STORAGE_DEVICE_FILE="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
+
+UDC_DIR="$SYS/class/udc"
+CONFIGFS="$SYS/kernel/config"
+GADGET="$CONFIGFS/usb_gadget/g1"
+
+first_udc() {
+	for u in "$UDC_DIR"/*; do
+		[ -e "$u" ] || continue
+		echo "${u##*/}"
+		return 0
+	done
+	return 1
+}
+
+any_gadget_bound() {
+	for u in "$CONFIGFS"/usb_gadget/*/UDC; do
+		[ -r "$u" ] || continue
+		val=
+		IFS= read -r val < "$u" 2>/dev/null || val=
+		[ -n "$val" ] && return 0
+	done
+	return 1
+}
+
+do_setup() {
+	# Respect opt-out flag and USB Mass Storage exclusive mode.
+	if [ -e /data/no-adb ] || [ -n "${BASEOS_DISABLE_ADB:-}" ]; then
+		return 0
+	fi
+	if [ -s "$STORAGE_DEVICE_FILE" ]; then
+		return 0
+	fi
+
+	# Load gadget modules if built modularly (no-op when built-in).
+	modprobe libcomposite 2>/dev/null || true
+	modprobe usb_f_fs 2>/dev/null || true
+
+	# Wait up to ~5s for the RK3562 DWC3 UDC to appear.
+	udc=
+	n=0
+	while [ "$n" -lt 20 ]; do
+		udc="$(first_udc)"
+		[ -n "$udc" ] && break
+		sleep 0.25 2>/dev/null || sleep 1
+		n=$((n + 1))
+	done
+	[ -n "$udc" ] || return 0
+
+	if ! grep -q " $CONFIGFS configfs " /proc/mounts 2>/dev/null; then
+		mount -t configfs none "$CONFIGFS" 2>/dev/null
+	fi
+	[ -d "$CONFIGFS/usb_gadget" ] || return 0
+
+	# Do not disturb an already bound gadget (idempotent / UMS-safe).
+	if any_gadget_bound; then
+		return 0
+	fi
+
+	mkdir -p "$GADGET" 2>/dev/null || return 0
+	echo 0x2207 > "$GADGET/idVendor" 2>/dev/null
+	echo 0x0006 > "$GADGET/idProduct" 2>/dev/null
+	echo 0x0200 > "$GADGET/bcdUSB" 2>/dev/null
+	echo 0x0100 > "$GADGET/bcdDevice" 2>/dev/null
+
+	serial=
+	for w in $(cat /proc/cmdline 2>/dev/null); do
+		case "$w" in
+			androidboot.serialno=*) serial="${w#androidboot.serialno=}" ;;
+		esac
+	done
+	[ -n "$serial" ] || serial="pocket-ais-baseos"
+
+	BASEOS_MODEL="Pocket AIS"
+	[ -r /etc/baseos-release ] && . /etc/baseos-release 2>/dev/null
+	model="${BASEOS_MODEL:-Pocket AIS}"
+
+	mkdir -p "$GADGET/strings/0x409" 2>/dev/null
+	echo "$serial" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
+	echo "BaseOS"  > "$GADGET/strings/0x409/manufacturer" 2>/dev/null
+	echo "$model"  > "$GADGET/strings/0x409/product" 2>/dev/null
+
+	mkdir -p "$GADGET/configs/c.1/strings/0x409" 2>/dev/null
+	echo "adb" > "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null
+	echo 500   > "$GADGET/configs/c.1/MaxPower" 2>/dev/null
+
+	mkdir -p "$GADGET/functions/ffs.adb" 2>/dev/null
+	[ -e "$GADGET/configs/c.1/ffs.adb" ] \
+		|| ln -s "$GADGET/functions/ffs.adb" "$GADGET/configs/c.1/ffs.adb" 2>/dev/null
+
+	mkdir -p "$FFS_DIR" 2>/dev/null
+	if ! grep -q " $FFS_DIR functionfs " /proc/mounts 2>/dev/null; then
+		mount -t functionfs adb "$FFS_DIR" 2>/dev/null
+	fi
+
+	# adbd binds its internal smart socket on 127.0.0.1:5037.
+	ip link set lo up 2>/dev/null || true
+	if [ -x "$ADBD" ] && ! pidof adbd >/dev/null 2>&1; then
+		"$ADBD" >/dev/null 2>&1 &
+	fi
+
+	# Wait for adbd to write FunctionFS descriptors before binding the UDC.
+	n=0
+	while [ "$n" -lt 40 ]; do
+		if echo "$udc" > "$GADGET/UDC" 2>/dev/null && any_gadget_bound; then
+			echo "baseos: usb adb gadget bound to $udc" > /dev/kmsg 2>/dev/null || true
+			break
+		fi
+		sleep 0.25 2>/dev/null || sleep 1
+		n=$((n + 1))
+	done
+}
+
+case "${1:-setup}" in
+	setup) do_setup ;;
+esac
+
+exit 0
