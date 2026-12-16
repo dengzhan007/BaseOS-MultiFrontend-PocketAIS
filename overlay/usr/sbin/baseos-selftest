@@ -112,7 +112,7 @@ cards="$(tr '\n' ' ' < /proc/asound/cards 2>/dev/null | sed 's/  */ /g')"
 echo "--- Audio cards: $cards ---" >> "$LOG"
 if [ "$SKIP_AUDIO" -eq 1 ]; then
 	record WARN "Audio" "skipped (--no-audio)"
-elif [ ! -s /proc/asound/cards ]; then
+elif [ -z "$cards" ]; then
 	record FAIL "Audio" "no ALSA sound cards in /proc/asound/cards"
 elif [ -x /usr/sbin/baseos-hwtest ]; then
 	aud_out="$(/usr/sbin/baseos-hwtest --audio 2>&1)"
