@@ -87,6 +87,25 @@ if [ -d "$WIFI_FW" ]; then
   fi
 fi
 
+# Stage ARM64 shared runtime (usr-lib.sqfs), dynamic linker compat symlink,
+# ld.so.conf/cache, and /usr/share/alsa when built by build-usr-lib.sh.
+USR_LIB_DIR="$WORK/usr-lib"
+if [ -s "$USR_LIB_DIR/usr-lib.sqfs" ]; then
+  install -m 0644 "$USR_LIB_DIR/usr-lib.sqfs" "$STAGE/usr/share/baseos/usr-lib.sqfs"
+  ln -sf /usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 "$STAGE/lib/ld-linux-aarch64.so.1"
+  cat > "$STAGE/etc/ld.so.conf" <<'EOF'
+/usr/lib/aarch64-linux-gnu
+/usr/lib
+EOF
+  if [ -s "$USR_LIB_DIR/ld.so.cache" ]; then
+    install -m 0644 "$USR_LIB_DIR/ld.so.cache" "$STAGE/etc/ld.so.cache"
+  fi
+  if [ -s "$USR_LIB_DIR/usr-share-alsa.tar" ]; then
+    mkdir -p "$STAGE/usr/share"
+    tar -xf "$USR_LIB_DIR/usr-share-alsa.tar" -C "$STAGE/usr/share"
+  fi
+fi
+
 # Populate BusyBox applet symlinks without clobbering overlay scripts.
 link_bb() {
   dir="$1"; shift
