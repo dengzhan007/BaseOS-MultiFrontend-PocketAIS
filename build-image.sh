@@ -98,6 +98,7 @@ dd if="$ROOTFS_IMG" of="$OUT" bs=512 seek="$SLOT_A_START" conv=notrunc status=no
 # 5. Populate p3: ext4 userdata (/data).
 DATA_DIR="$TMP/userdata"
 mkdir -p "$DATA_DIR/baseos"
+: > "$DATA_DIR/baseos/selftest-seeded"
 USERDATA_IMG="$TMP/userdata.ext4"
 mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
   -O ^metadata_csum_seed,^orphan_file \
@@ -127,6 +128,12 @@ SSID=YourWiFiName
 PSK=YourWiFiPassword
 EOF
 mcopy -i "$BASEOS_IMG" "$TMP/wifi.conf.example" ::/wifi.conf.example
+if [ -d "$HERE/overlay/usr/share/baseos/selftest-frontend" ]; then
+  mmd -i "$BASEOS_IMG" ::/Frontends/BaseOS-SelfTest ::/Frontends/BaseOS-SelfTest/profiles
+  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/baseos-frontend.conf" ::/Frontends/BaseOS-SelfTest/baseos-frontend.conf
+  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/launch.sh" ::/Frontends/BaseOS-SelfTest/launch.sh
+  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/profiles/default.conf" ::/Frontends/BaseOS-SelfTest/profiles/default.conf
+fi
 dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
 
 echo "composed $OUT ($(du -h "$OUT" | cut -f1))"
