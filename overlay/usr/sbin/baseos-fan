@@ -6,12 +6,12 @@
 #   baseos-fan off            Turn fan off
 #   baseos-fan toggle         Cycle: smart -> off -> high (255) -> smart
 #   baseos-fan apply          Restore persisted config from /data/fan.conf
-#   baseos-fan status         Print current mode and PWM
+#   baseos-fan status         Print current mode, PWM, smart flag, and RPM
 
 FAN_DEV=/sys/devices/platform/pwm-fan
 CFG=/data/fan.conf
 
-[ -e "$FAN_DEV" ] || { [ "$1" = "status" ] && echo "MODE=none"; exit 0; }
+[ -e "$FAN_DEV" ] || { [ "${1:-}" = "status" ] && echo "MODE=none"; exit 0; }
 
 find_pwm() {
 	for p in "$FAN_DEV"/hwmon/hwmon*/pwm1; do
@@ -21,23 +21,23 @@ find_pwm() {
 }
 
 PWM_NODE="$(find_pwm)" || exit 1
-SMART_NODE="$(dirname "$PWM_NODE")/smart"
+HWMON_DIR="$(dirname "$PWM_NODE")"
+SMART_NODE="$HWMON_DIR/smart"
+RPM_NODE="$HWMON_DIR/fan1_input"
 
 MODE=smart
 PWM=0
-[ -r "$CFG" ] && . "$CFG"
+[ -r "$CFG" ] && . "$CFG" 2>/dev/null || :
 
 save_cfg() {
 	[ -w /data ] || return 0
-	printf 'MODE=%s
-PWM=%s
-' "$MODE" "$PWM" > "$CFG" 2>/dev/null || :
+	printf 'MODE=%s\nPWM=%s\n' "$MODE" "$PWM" > "$CFG" 2>/dev/null || :
 }
 
-set_smart() { [ -w "$SMART_NODE" ] && printf '%s' "$1" > "$SMART_NODE" 2>/dev/null || :; }
-set_pwm()   { [ -w "$PWM_NODE" ]   && printf '%s' "$1" > "$PWM_NODE"   2>/dev/null || :; }
+set_smart() { [ -w "$SMART_NODE" ] && printf '%s\n' "$1" > "$SMART_NODE" 2>/dev/null || :; }
+set_pwm()   { [ -w "$PWM_NODE" ]   && printf '%s\n' "$1" > "$PWM_NODE"   2>/dev/null || :; }
 
-case "$1" in
+case "${1:-}" in
 	smart)
 		MODE=smart; PWM=0; save_cfg
 		set_smart 1
@@ -72,7 +72,8 @@ case "$1" in
 	status)
 		cur_pwm="$(cat "$PWM_NODE" 2>/dev/null || echo 0)"
 		cur_smart="$(cat "$SMART_NODE" 2>/dev/null || echo 0)"
-		echo "MODE=$MODE PWM=$cur_pwm SMART=$cur_smart"
+		cur_rpm="$(cat "$RPM_NODE" 2>/dev/null || echo 0)"
+		echo "MODE=$MODE PWM=$cur_pwm SMART=$cur_smart RPM=$cur_rpm"
 		;;
 	*)
 		echo "usage: baseos-fan {smart|set <1-255>|off|toggle|apply|status}" >&2
