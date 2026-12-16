@@ -7,11 +7,11 @@
 #   baseos-led [apply]                  Restore saved mode & brightness from /data/led.conf
 #   baseos-led mode <NAME>              Set LED mode (LED_OFF, green/blue/red/cyan/yellow/magenta/white,
 #                                       rainbow, breath, LED_BREATH_*, etc.) and persist
-#   baseos-led bri <1-3>                Set hardware brightness (1=low, 2=mid, 3=high; 0=off) and persist
+#   baseos-led bri <1-4>                Set hardware brightness (1=25% .. 4=100%; 0=off) and persist
 #   baseos-led rgb <r> <g> <b>          Stream 0..255 RGB color to LEDs (non-persistent, low latency)
 #   baseos-led audio <lvl> [b m t]      Stream music-reactive 0..100 level (and optional bass/mid/treble)
 #   baseos-led beat <lvl> [color]       Instant beat pulse (non-persistent)
-#   baseos-led demo                     Run 4.5-second smooth 3-level + color-wheel pulse demo
+#   baseos-led demo                     Run 4.6-second smooth 4-level + color-wheel pulse demo
 #   baseos-led restore                  Restore saved static mode immediately
 #   baseos-led off                      Turn off LEDs and persist MODE=LED_OFF
 #   baseos-led stop                     Turn off LEDs for shutdown/reboot without changing /data/led.conf
@@ -23,18 +23,18 @@ SOCK=/run/baseos-led.sock
 CFG=/data/led.conf
 LEDD=/usr/sbin/baseos-ledd
 DEFAULT_MODE=LED_G_B
-DEFAULT_BRI=2
+DEFAULT_BRI=3
 
 normalize_bri() {
 	b="${1:-}"
 	case "$b" in ''|*[!0-9]*) echo "$DEFAULT_BRI"; return 0 ;; esac
 	if [ "$b" -le 0 ]; then
 		echo 0
-	elif [ "$b" -le 3 ]; then
+	elif [ "$b" -le 4 ]; then
 		echo "$b"
 	else
 		[ "$b" -gt 255 ] && b=255
-		echo $(( 1 + (b - 1) * 2 / 254 ))
+		echo $(( 1 + (b - 1) * 3 / 254 ))
 	fi
 }
 
@@ -103,7 +103,7 @@ do_mode() {
 
 do_bri() {
 	raw="${1:-}"
-	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led bri <0-3>" >&2; return 2 ;; esac
+	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led bri <0-4>" >&2; return 2 ;; esac
 	b="$(normalize_bri "$raw")"
 	load_cfg
 	if [ "$b" -eq 0 ]; then
@@ -138,7 +138,7 @@ case "${1:-apply}" in
 	daemon) do_daemon ;;
 	status) do_status ;;
 	*)
-		echo "usage: baseos-led {apply|mode <NAME>|bri <0-3>|rgb <r> <g> <b>|audio <lvl> [b m t]|beat <lvl> [color]|demo|restore|off|stop|daemon|status}" >&2
+		echo "usage: baseos-led {apply|mode <NAME>|bri <0-4>|rgb <r> <g> <b>|audio <lvl> [b m t]|beat <lvl> [color]|demo|restore|off|stop|daemon|status}" >&2
 		exit 2
 		;;
 esac
