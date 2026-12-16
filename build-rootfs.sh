@@ -43,7 +43,7 @@ mkdir -p \
   "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/libexec" \
   "$STAGE/usr/share/baseos" \
   "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
-  "$STAGE/mnt" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
+  "$STAGE/mnt" "$STAGE/mnt/sdcard" "$STAGE/mnt/mmc" "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
   "$STAGE/data" "$STAGE/root" "$STAGE/storage"
 chmod 1777 "$STAGE/tmp"
 
@@ -97,7 +97,7 @@ link_bb() {
 
 link_bb /bin \
   sh ash base64 cat chgrp chmod chown cp date dd df dmesg echo egrep false fgrep \
-  grep gunzip gzip hostname kill ln ls mkdir mknod mktemp more mount mv nice pidof \
+  grep gunzip gzip hostname ionice kill ln ls mkdir mknod mktemp more mount mountpoint mv nice pidof \
   ping ps pwd rm rmdir sed sh sleep stat stty su sync tar touch true umount uname \
   usleep vi watch zcat
 
@@ -108,8 +108,8 @@ link_bb /sbin \
 
 link_bb /usr/bin \
   awk basename chvt clear cmp cut dirname du env expr find free head hexdump id \
-  killall less logger md5sum mkfifo nproc od printf readlink realpath reset seq \
-  sha256sum sort strings tail tee test time top tr tty uniq uptime wc which xargs yes
+  flock killall less logger md5sum mkfifo nohup nproc od pgrep pkill printf readlink realpath renice reset seq setsid \
+  sha256sum sort strings tail tee test time timeout top tr tty uniq uptime wc which xargs yes
 
 link_bb /usr/sbin \
   chroot crond i2cdetect i2cdump i2cget i2cset ntpd rdate
