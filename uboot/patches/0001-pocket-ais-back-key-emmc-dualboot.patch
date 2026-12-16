@@ -1,11 +1,11 @@
-diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
-index 96ae859..35d53ad 100644
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,42 @@
+@@ -5,11 +5,57 @@
   */
  
  #include <common.h>
++#include <dm.h>
++#include <dm/uclass.h>
 +#include <asm/io.h>
  #include <dwc3-uboot.h>
  #include <usb.h>
@@ -13,11 +13,24 @@ index 96ae859..35d53ad 100644
  DECLARE_GLOBAL_DATA_PTR;
  
 +/* Pocket AIS Back key: GPIO2_A0 (gpio2 @ 0xff630000, v2 ext_port @ 0x70, bit 0, active-low). */
++#define POCKET_AIS_IOC_GPIO2A_IOMUX	0xff060020UL
++#define POCKET_AIS_IOC_GPIO2A_PULL	0xff060090UL
++#define POCKET_AIS_GPIO2_DDR_L		0xff630008UL
 +#define POCKET_AIS_GPIO2_EXT_PORT	0xff630070UL
 +#define POCKET_AIS_BACK_KEY_BIT		BIT(0)
 +
 +static bool pocket_ais_back_key_held(void)
 +{
++	struct udevice *gpio_dev;
++
++	/* Ensure gpio2 clocks are enabled via DM before touching MMIO. */
++	uclass_get_device_by_name(UCLASS_GPIO, "gpio@ff630000", &gpio_dev);
++	/* Force GPIO2_A0 to GPIO input with internal pull-up. */
++	writel(0x000f0000UL, (void *)POCKET_AIS_IOC_GPIO2A_IOMUX);
++	writel(0x00030001UL, (void *)POCKET_AIS_IOC_GPIO2A_PULL);
++	writel(BIT(16), (void *)POCKET_AIS_GPIO2_DDR_L);
++	udelay(50);
++
 +	if (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT)
 +		return false;
 +	udelay(1000);
@@ -35,7 +48,7 @@ index 96ae859..35d53ad 100644
 +		env_set("rkimg_bootdev", "mmc dev 0; setenv devtype mmc; setenv devnum 0");
 +		env_set("bootcmd",
 +			"mmc dev 0; setenv devtype mmc; setenv devnum 0; "
-+			"run distro_bootcmd; boot_android mmc 0; boot_fit; bootrkp");
++			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
 +	} else {
 +		env_set("boot_targets", "mmc1 mmc0");
 +	}
