@@ -3,9 +3,14 @@
 # Note: Rockchip's rk-u-boot references CONFIG_DEBUG_UART_BASE unconditionally
 # in arch/arm/mach-rockchip/param.c, so we silence boot chatter via
 # CONFIG_SILENT_CONSOLE + CONFIG_SYS_CONSOLE_INFO_QUIET + CONFIG_BOOTDELAY=0.
+# Setting CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH="" lets U-Boot load the
+# kernel DTB referenced by extlinux.conf (FDT /rk3562-ais.dtb) so the MIPI-DSI
+# panel and backlight initialize immediately in U-Boot instead of staying black
+# until Linux DRM probes.
 CONFIG_BOOTDELAY=0
 CONFIG_SILENT_CONSOLE=y
 CONFIG_SYS_CONSOLE_INFO_QUIET=y
+CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH=""
 CONFIG_DM_CHARGE_DISPLAY=y
 CONFIG_CHARGE_ANIMATION=y
 CONFIG_SPL_AB=y
