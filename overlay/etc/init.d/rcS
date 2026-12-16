@@ -7,6 +7,7 @@
 /bin/mount -t sysfs -o nodev,noexec,nosuid sys /sys
 grep -q ' /dev devtmpfs ' /proc/mounts || /bin/mount -t devtmpfs dev /dev
 echo 'baseos: rk3562 rcS start' > /dev/kmsg 2>/dev/null || :
+echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || :
 
 # Ensure /dev/input mtime is non-zero for SDL2 without udev.
 /bin/touch -c -d @1 /dev/input 2>/dev/null || :
