@@ -35,10 +35,14 @@
 #define MANAGER "/usr/sbin/baseos-frontend-manager"
 #define FONT "/usr/share/baseos/boot.ttf"
 #define CJK_FONT "/usr/share/baseos/boot-cjk.ttc"
-#define TEST_AXIS_LX (KEY_MAX + 1)
-#define TEST_AXIS_LY (KEY_MAX + 2)
-#define TEST_AXIS_RX (KEY_MAX + 3)
-#define TEST_AXIS_RY (KEY_MAX + 4)
+#define TEST_AXIS_LX_NEG (KEY_MAX + 1)
+#define TEST_AXIS_LX_POS (KEY_MAX + 2)
+#define TEST_AXIS_LY_NEG (KEY_MAX + 3)
+#define TEST_AXIS_LY_POS (KEY_MAX + 4)
+#define TEST_AXIS_RX_NEG (KEY_MAX + 5)
+#define TEST_AXIS_RX_POS (KEY_MAX + 6)
+#define TEST_AXIS_RY_NEG (KEY_MAX + 7)
+#define TEST_AXIS_RY_POS (KEY_MAX + 8)
 
 typedef struct {
     char id[64], label[LABEL], package[64], profile[64];
@@ -166,7 +170,8 @@ static int open_inputs(void)
              bit_set(keybits, KEY_UP) || bit_set(keybits, KEY_DOWN) ||
              bit_set(keybits, KEY_LEFT) || bit_set(keybits, KEY_RIGHT) ||
              bit_set(keybits, BTN_DPAD_UP) || bit_set(keybits, BTN_DPAD_DOWN) ||
-             bit_set(keybits, BTN_DPAD_LEFT) || bit_set(keybits, BTN_DPAD_RIGHT));
+             bit_set(keybits, BTN_DPAD_LEFT) || bit_set(keybits, BTN_DPAD_RIGHT) ||
+             bit_set(keybits, KEY_VOLUMEUP) || bit_set(keybits, KEY_VOLUMEDOWN));
         has_hat_input = ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0 &&
             (bit_set(absbits, ABS_HAT0X) || bit_set(absbits, ABS_HAT0Y));
         has_axis_input = ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0 &&
@@ -780,10 +785,16 @@ static const UiTranslation ui_translations[] = {
     {"Other input", "其他输入"},
     {"L3 / Left stick click", "L3 / 左摇杆按下"},
     {"R3 / Right stick click", "R3 / 右摇杆按下"},
-    {"Left stick X axis", "左摇杆 X 轴"},
-    {"Left stick Y axis", "左摇杆 Y 轴"},
-    {"Right stick X axis", "右摇杆 X 轴"},
-    {"Right stick Y axis", "右摇杆 Y 轴"},
+    {"Left stick Left", "左摇杆 左"},
+    {"Left stick Right", "左摇杆 右"},
+    {"Left stick Up", "左摇杆 上"},
+    {"Left stick Down", "左摇杆 下"},
+    {"Right stick Left", "右摇杆 左"},
+    {"Right stick Right", "右摇杆 右"},
+    {"Right stick Up", "右摇杆 上"},
+    {"Right stick Down", "右摇杆 下"},
+    {"Volume +", "音量 +"},
+    {"Volume -", "音量 -"},
     {"D-pad Up", "十字键 上"},
     {"D-pad Down", "十字键 下"},
     {"D-pad Left", "十字键 左"},
@@ -937,14 +948,22 @@ static void draw_header(const char *title, const char *subtitle)
     fill_rect(0, hh - s_px(2), w, s_px(2), colour(41, 190, 165));
     draw_text(s_px(28), s_px(37), header_brand, s_font(24), colour(78, 220, 193));
     draw_text(s_px(28), s_px(61), title, s_font(21), colour(245, 248, 252));
-    if (page_diagnostics == 1)
-        draw_text(w - s_px(148), s_px(62), ui_chinese ? "L1 English" : "L1 中文", s_font(13),
+    if (page_diagnostics == 1) {
+        const char *lang_txt = ui_chinese ? "L1 English" : "L1 中文";
+        int lang_px = s_font(13);
+        int lang_w = text_width(lang_txt, lang_px);
+        draw_text(w - s_px(28) - lang_w, s_px(62), lang_txt, lang_px,
                   colour(173,190,205));
-    int sub_max = w - s_px(380);
-    if (sub_max < s_px(200)) sub_max = s_px(200);
-    int sub_w = text_width(subtitle, s_font(15));
-    int sub_x = w - s_px(28) - (sub_w < sub_max ? sub_w : sub_max);
-    draw_line(sub_x, s_px(43), subtitle, s_font(15), colour(173, 190, 205), sub_max);
+    }
+    if (subtitle && *subtitle) {
+        int brand_end = s_px(28) + text_width(header_brand, s_font(24)) + s_px(20);
+        int sub_max = w - s_px(28) - brand_end;
+        if (sub_max >= s_px(80)) {
+            int sub_w = text_width(subtitle, s_font(15));
+            int sub_x = w - s_px(28) - (sub_w < sub_max ? sub_w : sub_max);
+            draw_line(sub_x, s_px(43), subtitle, s_font(15), colour(173, 190, 205), sub_max);
+        }
+    }
 }
 
 static void draw_footer(const char *text)
@@ -1123,8 +1142,7 @@ static int run_emmc_roms_hook(const char *arg1, const char *arg2, const char *ar
 static void render_emmc_hook_prompt(void)
 {
     int w = fb_lw();
-    draw_header(ui_chinese ? "首次初始化：eMMC 游戏库共用" : "First-Boot Setup: eMMC TF-Card Hook",
-                diag_subtitle);
+    draw_header(ui_chinese ? "首次初始化：eMMC 游戏库共用" : "First-Boot Setup: eMMC TF-Card Hook", "");
     draw_line(s_px(28), s_px(108), ui_chinese ?
               "检测到内置 eMMC 为 ROCKNIX 系原系统（AISOS / AisRock / AURKNIX）。" :
               "Detected a ROCKNIX-lineage stock OS on internal eMMC (AISOS/AisRock/AURKNIX).",
@@ -1168,16 +1186,18 @@ static void render_diagnostics(void)
     struct utsname u;
     int w = fb_lw();
     char line[160];
-    draw_header("System diagnostics", diag_subtitle);
-    draw_text(s_px(28), s_px(104), "Device", s_font(16), colour(123,192,180));
-    draw_line(s_px(185), s_px(104), ui_chinese ? diag_device_zh : diag_device_en, s_font(17), colour(236,242,247), w - s_px(215));
+    draw_header("System diagnostics", "");
+    int row_step = (fb_lh() >= 700) ? 42 : 34;
+    int y0 = (fb_lh() >= 700) ? 148 : 102;
+    draw_text(s_px(28), y0, "Device", s_font(15), colour(123,192,180));
+    draw_line(s_px(185), y0, ui_chinese ? diag_device_zh : diag_device_en, s_font(15), colour(236,242,247), w - s_px(215));
     if (uname(&u) == 0) {
-        draw_text(s_px(28), s_px(140), "Kernel", s_font(16), colour(123,192,180));
-        draw_line(s_px(185), s_px(140), u.release, s_font(16), colour(236,242,247), w - s_px(215));
+        draw_text(s_px(28), y0 + row_step, "Kernel", s_font(15), colour(123,192,180));
+        draw_line(s_px(185), y0 + row_step, u.release, s_font(15), colour(236,242,247), w - s_px(215));
     }
-    draw_text(s_px(28), s_px(176), ui_chinese ? "前端配置" : "Frontend catalog", s_font(16), colour(123,192,180));
+    draw_text(s_px(28), y0 + row_step * 2, ui_chinese ? "前端配置" : "Frontend catalog", s_font(15), colour(123,192,180));
     snprintf(line, sizeof(line), ui_chinese ? "%d 个可用配置" : "%d available profile(s)", entry_count);
-    draw_text(s_px(185), s_px(176), line, s_font(16), colour(236,242,247));
+    draw_text(s_px(185), y0 + row_step * 2, line, s_font(15), colour(236,242,247));
 
     int mounted = 0;
     FILE *fp = fopen("/proc/mounts", "r");
@@ -1187,10 +1207,10 @@ static void render_diagnostics(void)
             if (strstr(row, " /mnt/sdcard ")) { mounted = 1; break; }
         fclose(fp);
     }
-    draw_text(s_px(28), s_px(212), ui_chinese ? "存储卡" : "Storage", s_font(16), colour(123,192,180));
-    draw_text(s_px(185), s_px(212), mounted ? (ui_chinese ? "已挂载，可读写" : "/mnt/sdcard mounted") :
+    draw_text(s_px(28), y0 + row_step * 3, ui_chinese ? "存储卡" : "Storage", s_font(15), colour(123,192,180));
+    draw_text(s_px(185), y0 + row_step * 3, mounted ? (ui_chinese ? "已挂载，可读写" : "/mnt/sdcard mounted") :
               (ui_chinese ? "未检测到存储卡" : "No user-data card mounted"),
-              s_font(16), colour(236,242,247));
+              s_font(15), colour(236,242,247));
 
     fp = fopen("/sys/class/power_supply/rk817-battery/capacity", "r");
     if (!fp) fp = fopen("/sys/class/power_supply/battery/capacity", "r");
@@ -1200,17 +1220,17 @@ static void render_diagnostics(void)
         if (fgets(battery, sizeof(battery), fp)) battery[strcspn(battery, "\r\n")] = 0;
         fclose(fp);
     }
-    draw_text(s_px(28), s_px(248), ui_chinese ? "电量" : "Battery", s_font(16), colour(123,192,180));
+    draw_text(s_px(28), y0 + row_step * 4, ui_chinese ? "电量" : "Battery", s_font(15), colour(123,192,180));
     snprintf(line, sizeof(line), "%s%%", battery);
-    draw_text(s_px(185), s_px(248), line, s_font(16), colour(236,242,247));
-    draw_text(s_px(28), s_px(284), ui_chinese ? "启动日志" : "Boot log", s_font(16), colour(123,192,180));
-    draw_line(s_px(185), s_px(284), "/mnt/sdcard/baseos-boot.log", s_font(16),
+    draw_text(s_px(185), y0 + row_step * 4, line, s_font(15), colour(236,242,247));
+    draw_text(s_px(28), y0 + row_step * 5, ui_chinese ? "启动日志" : "Boot log", s_font(15), colour(123,192,180));
+    draw_line(s_px(185), y0 + row_step * 5, "/mnt/sdcard/baseos-boot.log", s_font(15),
               colour(236,242,247), w - s_px(215));
 
-    draw_line(s_px(28), s_px(316), ui_chinese ?
+    draw_line(s_px(28), y0 + row_step * 5 + ((fb_lh() >= 700) ? 42 : 30), ui_chinese ?
               "USB 存储：先接数据线，传完后可直接拔线" :
               "USB storage: connect the cable, unplug when transfers finish",
-              s_font(14), colour(157,177,194), w - s_px(56));
+              s_font(13), colour(157,177,194), w - s_px(56));
 
     const char *hook_label = emmc_hook_state == 1 ?
         (ui_chinese ? "卸载 eMMC 共用脚本" : "UNINSTALL EMMC HOOK") :
@@ -1236,14 +1256,18 @@ static void render_diagnostics(void)
                      "The card appears on the computer after a restart",
         hook_detail
     };
+    int btn_y0 = (fb_lh() >= 700) ? 426 : 316;
+    int btn_step = (fb_lh() >= 700) ? 78 : 38;
+    int btn_h = (fb_lh() >= 700) ? 68 : 34;
+    int btn_base = (fb_lh() >= 700) ? 43 : 23;
     for (int i = 0; i < 3; ++i) {
-        int y = s_px(330) + i * s_px(40);
+        int y = btn_y0 + i * btn_step;
         int active = diagnostics_selection == i;
-        fill_rect(s_px(22), y, w - s_px(44), s_px(36),
+        fill_rect(s_px(22), y, w - s_px(44), btn_h,
                   active ? colour(24,77,77) : colour(17,27,39));
-        if (active) fill_rect(s_px(22), y, s_px(6), s_px(36), colour(54,220,185));
-        draw_text(s_px(42), y + s_px(23), actions[i], s_font(15), colour(255,255,255));
-        draw_line(s_px(250), y + s_px(24), details[i], s_font(12), colour(195,215,225), w - s_px(280));
+        if (active) fill_rect(s_px(22), y, s_px(6), btn_h, colour(54,220,185));
+        draw_text(s_px(42), y + btn_base, actions[i], s_font(15), colour(255,255,255));
+        draw_line(s_px(245), y + btn_base, details[i], s_font(12), colour(195,215,225), w - s_px(275));
     }
     draw_footer(ui_chinese ?
         "上下选择  A 确认  B 返回前端选择  L1 切换 English  START 刷新" :
@@ -1269,10 +1293,16 @@ static const char *input_key_name(int key)
         case BTN_MODE: return "Mode";
         case BTN_THUMBL: return "L3 / Left stick click";
         case BTN_THUMBR: return "R3 / Right stick click";
-        case TEST_AXIS_LX: return "Left stick X axis";
-        case TEST_AXIS_LY: return "Left stick Y axis";
-        case TEST_AXIS_RX: return "Right stick X axis";
-        case TEST_AXIS_RY: return "Right stick Y axis";
+        case TEST_AXIS_LX_NEG: return "Left stick Left";
+        case TEST_AXIS_LX_POS: return "Left stick Right";
+        case TEST_AXIS_LY_NEG: return "Left stick Up";
+        case TEST_AXIS_LY_POS: return "Left stick Down";
+        case TEST_AXIS_RX_NEG: return "Right stick Left";
+        case TEST_AXIS_RX_POS: return "Right stick Right";
+        case TEST_AXIS_RY_NEG: return "Right stick Up";
+        case TEST_AXIS_RY_POS: return "Right stick Down";
+        case KEY_VOLUMEUP: return "Volume +";
+        case KEY_VOLUMEDOWN: return "Volume -";
         case KEY_UP: case BTN_DPAD_UP: return "D-pad Up";
         case KEY_DOWN: case BTN_DPAD_DOWN: return "D-pad Down";
         case KEY_LEFT: case BTN_DPAD_LEFT: return "D-pad Left";
@@ -1297,10 +1327,16 @@ static const char *input_key_name(int key)
     case BTN_POCKET_AIS_BACK: return "Back";
     case BTN_THUMBL: return "L3 / Left stick click";
     case BTN_THUMBR: return "R3 / Right stick click";
-    case TEST_AXIS_LX: return "Left stick X axis";
-    case TEST_AXIS_LY: return "Left stick Y axis";
-    case TEST_AXIS_RX: return "Right stick X axis";
-    case TEST_AXIS_RY: return "Right stick Y axis";
+    case TEST_AXIS_LX_NEG: return "Left stick Left";
+    case TEST_AXIS_LX_POS: return "Left stick Right";
+    case TEST_AXIS_LY_NEG: return "Left stick Up";
+    case TEST_AXIS_LY_POS: return "Left stick Down";
+    case TEST_AXIS_RX_NEG: return "Right stick Left";
+    case TEST_AXIS_RX_POS: return "Right stick Right";
+    case TEST_AXIS_RY_NEG: return "Right stick Up";
+    case TEST_AXIS_RY_POS: return "Right stick Down";
+    case KEY_VOLUMEUP: return "Volume +";
+    case KEY_VOLUMEDOWN: return "Volume -";
     case KEY_UP: case BTN_DPAD_UP: return "D-pad Up";
     case KEY_DOWN: case BTN_DPAD_DOWN: return "D-pad Down";
     case KEY_LEFT: case BTN_DPAD_LEFT: return "D-pad Left";
@@ -1328,12 +1364,13 @@ static void draw_button_tile(int cx, int cy, int width, int height,
     draw_text(cx - tw / 2, cy + px / 3, label, px, fg);
 }
 
-static void draw_stick(int cx, int cy, const char *label, int active)
+static void draw_stick(int cx, int cy, const char *label, int active, int dx, int dy)
 {
     uint32_t rim = active ? colour(50, 220, 180) : colour(91, 112, 130);
     draw_disc(cx, cy, s_px(30), rim);
     draw_disc(cx, cy, s_px(23), colour(20, 32, 46));
-    draw_disc(cx, cy, s_px(9), active ? colour(50, 220, 180) : colour(125, 145, 160));
+    draw_disc(cx + dx * s_px(10), cy + dy * s_px(10), s_px(9),
+              active ? colour(50, 220, 180) : colour(125, 145, 160));
     int px = s_font(13);
     int tw = text_width(label, px);
     draw_text(cx - tw / 2, cy + s_px(52), label, px,
@@ -1617,10 +1654,12 @@ static void render_button_test(void)
               "Press each control; the matching key lights up.", s_font(16),
               colour(225,235,243));
 
-    draw_button_tile(w * 15 / 100, s_px(140), s_px(76), s_px(30), "L2", is_btn_l2(last_tested_key));
-    draw_button_tile(w * 30 / 100, s_px(140), s_px(76), s_px(30), "L1", is_btn_l1(last_tested_key));
-    draw_button_tile(w * 70 / 100, s_px(140), s_px(76), s_px(30), "R1", is_btn_r1(last_tested_key));
-    draw_button_tile(w * 85 / 100, s_px(140), s_px(76), s_px(30), "R2", is_btn_r2(last_tested_key));
+    draw_button_tile(w * 14 / 100, s_px(140), s_px(72), s_px(30), "L2", is_btn_l2(last_tested_key));
+    draw_button_tile(w * 28 / 100, s_px(140), s_px(72), s_px(30), "L1", is_btn_l1(last_tested_key));
+    draw_button_tile(w * 43 / 100, s_px(140), s_px(62), s_px(28), "VOL-", last_tested_key == KEY_VOLUMEDOWN);
+    draw_button_tile(w * 57 / 100, s_px(140), s_px(62), s_px(28), "VOL+", last_tested_key == KEY_VOLUMEUP);
+    draw_button_tile(w * 72 / 100, s_px(140), s_px(72), s_px(30), "R1", is_btn_r1(last_tested_key));
+    draw_button_tile(w * 86 / 100, s_px(140), s_px(72), s_px(30), "R2", is_btn_r2(last_tested_key));
 
     draw_button_tile(cx - s_px(117), s_px(186), s_px(70), s_px(28), "SELECT", is_btn_select(last_tested_key));
     draw_button_tile(cx - s_px(39), s_px(186), s_px(70), s_px(28), h700_keys ? "MENU" : "HOME", is_btn_menu(last_tested_key));
@@ -1641,12 +1680,14 @@ static void render_button_test(void)
     draw_button_tile(face_x + s_px(44), cy, s_px(44), s_px(30), "A", is_btn_a(last_tested_key));
     draw_button_tile(face_x, cy + s_px(36), s_px(44), s_px(30), "B", is_btn_b(last_tested_key));
 
+    int l_dx = last_tested_key == TEST_AXIS_LX_NEG ? -1 : last_tested_key == TEST_AXIS_LX_POS ? 1 : 0;
+    int l_dy = last_tested_key == TEST_AXIS_LY_NEG ? -1 : last_tested_key == TEST_AXIS_LY_POS ? 1 : 0;
+    int r_dx = last_tested_key == TEST_AXIS_RX_NEG ? -1 : last_tested_key == TEST_AXIS_RX_POS ? 1 : 0;
+    int r_dy = last_tested_key == TEST_AXIS_RY_NEG ? -1 : last_tested_key == TEST_AXIS_RY_POS ? 1 : 0;
     draw_stick(left_stick_x, stick_y, "L3 / LEFT STICK",
-               last_tested_key == BTN_THUMBL ||
-               last_tested_key == TEST_AXIS_LX || last_tested_key == TEST_AXIS_LY);
+               last_tested_key == BTN_THUMBL || l_dx || l_dy, l_dx, l_dy);
     draw_stick(right_stick_x, stick_y, "R3 / RIGHT STICK",
-               last_tested_key == BTN_THUMBR ||
-               last_tested_key == TEST_AXIS_RX || last_tested_key == TEST_AXIS_RY);
+               last_tested_key == BTN_THUMBR || r_dx || r_dy, r_dx, r_dy);
 
     draw_footer(ui_chinese ?
         "退出：按住 SELECT + START（先按一个再按另一个也可以）" :
@@ -1685,11 +1726,11 @@ static int next_key(int timeout_ms)
             if (ev.type == EV_KEY) note_key_event(ev.code, ev.value);
             if (ev.type == EV_ABS) {
                 const struct input_absinfo *ai = NULL;
-                int test_code = -1;
-                if (ev.code == ABS_X && inputs[i].has_lx)       { ai = &inputs[i].abs_lx; test_code = TEST_AXIS_LX; }
-                else if (ev.code == ABS_Y && inputs[i].has_ly)  { ai = &inputs[i].abs_ly; test_code = TEST_AXIS_LY; }
-                else if (ev.code == ABS_RX && inputs[i].has_rx) { ai = &inputs[i].abs_rx; test_code = TEST_AXIS_RX; }
-                else if (ev.code == ABS_RY && inputs[i].has_ry) { ai = &inputs[i].abs_ry; test_code = TEST_AXIS_RY; }
+                int test_neg = -1, test_pos = -1;
+                if (ev.code == ABS_X && inputs[i].has_lx)       { ai = &inputs[i].abs_lx; test_neg = TEST_AXIS_LX_NEG; test_pos = TEST_AXIS_LX_POS; }
+                else if (ev.code == ABS_Y && inputs[i].has_ly)  { ai = &inputs[i].abs_ly; test_neg = TEST_AXIS_LY_NEG; test_pos = TEST_AXIS_LY_POS; }
+                else if (ev.code == ABS_RX && inputs[i].has_rx) { ai = &inputs[i].abs_rx; test_neg = TEST_AXIS_RX_NEG; test_pos = TEST_AXIS_RX_POS; }
+                else if (ev.code == ABS_RY && inputs[i].has_ry) { ai = &inputs[i].abs_ry; test_neg = TEST_AXIS_RY_NEG; test_pos = TEST_AXIS_RY_POS; }
                 if (ai) {
                     int center = (ai->minimum + ai->maximum) / 2;
                     int half = (ai->maximum - ai->minimum) / 2;
@@ -1697,7 +1738,8 @@ static int next_key(int timeout_ms)
                     int delta = ev.value - center;
                     int abs_delta = delta < 0 ? -delta : delta;
                     if (page_diagnostics == 2) {
-                        if (abs_delta > half * 40 / 100) return test_code;
+                        if (abs_delta > half * 40 / 100)
+                            return delta < 0 ? test_neg : test_pos;
                         continue;
                     }
                     if (ev.code == ABS_Y) {
