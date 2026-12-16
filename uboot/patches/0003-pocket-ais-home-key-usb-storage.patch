@@ -1,25 +1,41 @@
 --- a/arch/arm/mach-rockchip/board.c
 +++ b/arch/arm/mach-rockchip/board.c
-@@ -531,9 +531,32 @@
+@@ -531,9 +531,48 @@
  #ifdef CONFIG_ROCKCHIP_USB_BOOT
  	boot_from_udisk();
  #endif
 +	/* Pocket AIS HOME key: GPIO1_D4 (gpio1 @ 0xff620000, v2 ext_port @ 0x70, bit 28, active-low). */
 +	{
 +		static int pocket_ais_home_held;
-+		struct udevice *gpio_dev;
++		struct udevice *gpio_dev = NULL;
++		int ret, dm_val = 1, raw_val = 1;
++		char dbg[64];
 +
-+		/* Ensure gpio1 clocks are enabled via DM before touching MMIO. */
-+		uclass_get_device_by_name(UCLASS_GPIO, "gpio@ff620000", &gpio_dev);
++		/* Un-gate PCLK/DCLK for PERI GPIO1/2 in CRU + probe DM gpio1. */
++		writel(BIT(18), (void *)0xff130304UL);
++		writel(BIT(28), (void *)0xff130340UL);
++		writel(0x001b0000UL, (void *)0xff130344UL);
++		ret = uclass_get_device_by_seq(UCLASS_GPIO, 1, &gpio_dev);
 +		/* Force GPIO1_D4 to GPIO input with internal pull-up. */
 +		writel(0x000f0000UL, (void *)0xff06001cUL);
 +		writel(0x03000100UL, (void *)0xff06008cUL);
 +		writel(BIT(28), (void *)0xff62000cUL);
 +		udelay(50);
 +
-+		if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
++		if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev)) {
++			gpio_get_ops(gpio_dev)->direction_input(gpio_dev, 28);
++			dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 28);
++		}
++		raw_val = (readl((void *)0xff620070UL) & BIT(28)) ? 1 : 0;
++		snprintf(dbg, sizeof(dbg), "1:%d:%d:%d", ret, dm_val, raw_val);
++		env_set("baseos_uboot_gpio", dbg);
++
++		if (dm_val == 0 || raw_val == 0) {
 +			udelay(1000);
-+			if ((readl((void *)0xff620070UL) & BIT(28)) == 0) {
++			if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev))
++				dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 28);
++			raw_val = (readl((void *)0xff620070UL) & BIT(28)) ? 1 : 0;
++			if (dm_val == 0 || raw_val == 0) {
 +				pocket_ais_home_held = 1;
 +				env_set("baseos_usb_storage", "1");
 +				printf("[BaseOS] HOME key held (GPIO1_D4=0): skipping charge display -> USB storage\n");
@@ -34,12 +50,17 @@
  
  #ifdef CONFIG_ROCKCHIP_MINIDUMP
  	rk_minidump_init();
-@@ -1547,6 +1570,8 @@
+@@ -1547,6 +1586,13 @@
  	/* Add after extlinux has replaced bootargs, so diagnostics reach Linux. */
  	charge_display_add_bootargs();
  #endif
 +	if (env_get("baseos_usb_storage"))
 +		env_update("bootargs", "baseos.usb_storage=1");
++	if (env_get("baseos_uboot_gpio")) {
++		char arg[80];
++		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
++		env_update("bootargs", arg);
++	}
  	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */
  	bootargs_add_android(verbose);
  
