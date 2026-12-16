@@ -28,7 +28,7 @@ jobs:
                 head -n 1 "$f" | grep -qE '^#!.*/(sh|ash)' || continue
                 sh -n "$f"
               done
-          for f in build-tools.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh; do
+          for f in build-tools.sh build-usr-lib.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh; do
             sh -n "$f"
           done
 
@@ -141,17 +141,25 @@ jobs:
           restore-keys: |
             pocket-ais-fw-
 
+      - name: Cache ARM64 usr-lib.sqfs & Mali-G52 runtime
+        uses: actions/cache@v4
+        with:
+          path: work/pocket-ais/usr-lib
+          key: pocket-ais-usr-lib-arm64-${{ hashFiles('build-usr-lib.sh') }}
+          restore-keys: |
+            pocket-ais-usr-lib-arm64-
+
       - name: Install host image composition tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools zip curl file
+            e2fsprogs dosfstools mtools squashfs-tools binutils zip curl file
 
       - name: Build Pocket AIS release artifacts
         env:
           BASEOS_BUILD: ${{ github.sha }}
         run: |
-          chmod +x build-tools.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh tools/fetch-rk3562-firmware.sh tools/tools-stamp.sh
+          chmod +x build-tools.sh build-usr-lib.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh tools/fetch-rk3562-firmware.sh tools/tools-stamp.sh
           ./build-all.sh pocket-ais
 
       - name: Verify generated image GPT A/B geometry with host gptslot
