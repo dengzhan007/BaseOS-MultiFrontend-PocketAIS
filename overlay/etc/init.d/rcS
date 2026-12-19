@@ -15,7 +15,8 @@ echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || :
 # Mount /usr/lib squashfs (LZ4) if present.
 usr_lib_image=/usr/share/baseos/usr-lib.sqfs
 if [ -f "$usr_lib_image" ]; then
-	/bin/mount -t squashfs -o loop,ro,nodev,nosuid "$usr_lib_image" /usr/lib 2>/dev/null 		|| echo 'baseos: failed to mount usr-lib.sqfs' > /dev/kmsg
+	/bin/mount -t squashfs -o loop,ro,nodev,nosuid "$usr_lib_image" /usr/lib 2>/dev/null \
+		|| echo 'baseos: failed to mount usr-lib.sqfs' > /dev/kmsg
 fi
 
 /bin/mkdir -p /dev/pts /dev/shm
@@ -28,6 +29,10 @@ fi
 
 /bin/mkdir -p /var/lib /var/log /var/tmp /var/lib/alsa /var/empty
 /bin/ln -s /run /var/run
+
+# Minimal static input udev daemon (24 KB RAM): populates /run/udev/data/
+# before frontend/Weston/PortMaster start and rebroadcasts hotplug uevents.
+[ -x /usr/sbin/baseos-udevd ] && /usr/sbin/baseos-udevd --daemon >/dev/null 2>&1 || :
 
 # Persistent /data partition on TF card (/dev/mmcblk1p3), mounted ro before first frame.
 [ -d /data ] || /bin/mkdir -p /data

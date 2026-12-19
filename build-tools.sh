@@ -12,6 +12,7 @@
 #   work/tools/boot-clock             (boot timing helper, static)
 #   work/tools/baseos-boot-anim       (boot animation helper, static)
 #   work/tools/baseos-ledd            (native UART1 joystick RGB LED daemon, static)
+#   work/tools/baseos-udevd           (minimal static input udev daemon + hotplug)
 #   work/tools/fbsplash               (framebuffer splash, static + freetype)
 #   work/tools/baseos-control-center  (native framebuffer control center, static + freetype)
 #   work/tools/boot.ttf               (Lexend primary UI font for fbsplash & control center)
@@ -20,7 +21,7 @@
 #   work/tools/sftp-server            (OpenSSH 10.4p1 SFTP subsystem, static)
 #   work/tools/curl                   (curl 8.21.0 static HTTPS client + OpenSSL/zlib)
 #   work/tools/ca-certificates.crt    (TLS CA trust bundle)
-#   work/tools/adbd                   (USB-only static Android adb daemon)
+#   work/tools/ewdbd                  (e-waste debug bridge adb daemon, USB-only, static Go)
 #   work/tools/avahi-daemon           (mDNS responder for <hostname>.local, static)
 #
 # Usage: ./build-tools.sh
@@ -29,6 +30,7 @@ set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/work/tools"
 mkdir -p "$OUT"
+rm -f "$OUT/adbd"
 
 ALPINE_IMAGE="${BASEOS_ALPINE_IMAGE:-alpine:3.20}"
 
@@ -66,11 +68,12 @@ docker run --rm --platform linux/arm64 \
   gcc $CFLAGS -o /out/boot-clock /repo/src/boot-clock.c
   gcc $CFLAGS -o /out/baseos-boot-anim /repo/src/baseos-boot-anim.c
   gcc $CFLAGS -o /out/baseos-ledd /repo/src/baseos-ledd.c
+  gcc -std=c11 $CFLAGS -Werror -o /out/baseos-udevd /repo/src/baseos-udevd.c
   gcc $CFLAGS -o /out/fbsplash /repo/src/fbsplash.c $FT_FLAGS -lm
   gcc $CFLAGS -o /out/baseos-control-center /repo/src/baseos-control-center.c $FT_FLAGS -lm
 
   strip /out/gptgrow /out/gptslot /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd \
-        /out/fbsplash /out/baseos-control-center
+        /out/baseos-udevd /out/fbsplash /out/baseos-control-center
 
   # Build static e2fsck (same pinned version & SHA-256 as upstream BaseOS-MultiFrontend).
   if [ ! -x /out/e2fsck ]; then
@@ -104,7 +107,7 @@ docker run --rm --platform linux/arm64 \
   fi
 
   chmod 0755 /out/busybox /out/e2fsck /out/gptgrow /out/gptslot \
-             /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd \
+             /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd /out/baseos-udevd \
              /out/fbsplash /out/baseos-control-center /out/dropbearmulti
 '
 
@@ -158,51 +161,26 @@ else
   '
 fi
 
-# 4. Static USB-only adbd (android-tools 4.2.2+git20130218 + upstream BaseOS patches).
-if [ -x "$OUT/adbd" ]; then
-  echo "reusing tools: adbd"
+# 4. Static ewdbd (BrandonKowalski/ewdb, pure Go drop-in replacement for adbd).
+# Cross-compiled natively on the host architecture for linux/arm64.
+if [ -x "$OUT/ewdbd" ]; then
+  echo "reusing tools: ewdbd"
 else
-  docker run --rm --platform linux/arm64 \
-    -v "$HERE":/repo:ro -v "$OUT":/out "$ALPINE_IMAGE" sh -euc '
-    apk add --no-cache build-base linux-headers pkgconf ca-certificates tar xz patch curl \
-      openssl-dev openssl-libs-static zlib-dev zlib-static bsd-compat-headers
-    AT_VER=4.2.2+git20130218
-    SITE=https://launchpad.net/ubuntu/+archive/primary/+files
-    ORIG_SHA256=9bfba987e1351b12aa983787b9ae4424ab752e9e646d8e93771538dc1e5d932f
-    DEB_SHA256=73c3078de3e44d8a3cadf7a360863c63155d9d558c2f0933cf38ad901a3f5998
-    UPSTREAM_COMMIT=09ad4f917eed7dd04a96069a888af389ef81a6d2
-
-    PATCH_DIR=/tmp/adbd-patches
-    mkdir -p "$PATCH_DIR"
-    if [ -d /repo/src/adbd-patches ] && [ -n "$(find /repo/src/adbd-patches -maxdepth 1 -name "0*.patch" 2>/dev/null)" ]; then
-      cp /repo/src/adbd-patches/0*.patch "$PATCH_DIR/"
-    else
-      cd /tmp
-      curl -fsSL --retry 3 --retry-delay 2 \
-        "https://github.com/dengzhan007/BaseOS-MultiFrontend/archive/${UPSTREAM_COMMIT}.tar.gz" \
-        -o upstream-baseos.tar.gz
-      tar -xzf upstream-baseos.tar.gz "BaseOS-MultiFrontend-${UPSTREAM_COMMIT}/src/adbd-patches"
-      cp "BaseOS-MultiFrontend-${UPSTREAM_COMMIT}/src/adbd-patches"/0*.patch "$PATCH_DIR/"
-    fi
-
+  docker run --rm -v "$OUT":/out golang:1.26-alpine sh -euc '
+    EWDB_COMMIT=d093294b176ad017a7ba5c80c083cffb27cb39b9
+    EWDB_SHA256=b1e07f213af638f3b87eceae20958e3f4f005d8c4233b9d9a58afafce3489966
     cd /tmp
-    wget -q -t 3 -T 60 "$SITE/android-tools_$AT_VER.orig.tar.xz"
-    wget -q -t 3 -T 60 "$SITE/android-tools_$AT_VER-3ubuntu41.debian.tar.gz"
-    echo "$ORIG_SHA256  android-tools_$AT_VER.orig.tar.xz" | sha256sum -c -
-    echo "$DEB_SHA256  android-tools_$AT_VER-3ubuntu41.debian.tar.gz" | sha256sum -c -
-    tar xf "android-tools_$AT_VER.orig.tar.xz"
-    cd android-tools
-    tar xf "/tmp/android-tools_$AT_VER-3ubuntu41.debian.tar.gz"
-    while read -r p; do [ -z "$p" ] && continue
-      patch -g0 -p1 -E -i "debian/patches/$p" >/dev/null
-    done < debian/patches/series
-    for p in "$PATCH_DIR"/0*.patch; do patch -g0 -p1 -E -i "$p" >/dev/null; done
-    mkdir -p build-adbd
-    make SRCDIR="$PWD" -C build-adbd -f "$PWD/debian/makefiles/adbd.mk" \
-      CC=gcc LDFLAGS=-static LIBS="-lc -lpthread -lz -lcrypto" >/dev/null 2>&1
-    strip build-adbd/adbd
-    cp build-adbd/adbd /out/adbd
-    chmod 0755 /out/adbd
+    for i in 1 2 3 4 5; do
+      wget -q -O "ewdb-$EWDB_COMMIT.tar.gz" "https://github.com/BrandonKowalski/ewdb/archive/$EWDB_COMMIT.tar.gz" && break
+      sleep 5
+    done
+    echo "$EWDB_SHA256  ewdb-$EWDB_COMMIT.tar.gz" | sha256sum -c -
+    tar xf "ewdb-$EWDB_COMMIT.tar.gz"
+    cd "ewdb-$EWDB_COMMIT"
+    GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+      go build -mod=vendor -trimpath -buildvcs=false -ldflags="-s -w -buildid=" \
+        -o /out/ewdbd ./cmd/ewdbd
+    chmod 0755 /out/ewdbd
   '
 fi
 
@@ -256,8 +234,8 @@ fi
 
 # Verify all binaries are statically linked executables and UI fonts are present.
 for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd \
-           fbsplash baseos-control-center dropbearmulti curl sftp-server \
-           adbd avahi-daemon; do
+           baseos-udevd fbsplash baseos-control-center dropbearmulti curl sftp-server \
+           ewdbd avahi-daemon; do
   [ -x "$OUT/$bin" ] || { echo "build-tools: missing executable $OUT/$bin" >&2; exit 1; }
   if command -v file >/dev/null 2>&1; then
     file "$OUT/$bin" | grep -q "statically linked" || {
