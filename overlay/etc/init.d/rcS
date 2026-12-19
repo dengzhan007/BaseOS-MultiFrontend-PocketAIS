@@ -48,7 +48,8 @@ if [ -x /usr/sbin/baseos-usb-storage ] && /usr/sbin/baseos-usb-storage --should-
 	/usr/sbin/baseos-usb-storage --start /dev/mmcblk1p4 >/dev/kmsg 2>&1 &
 fi
 
-# First-boot TF card p4 expansion & A/B .aisupd system update (skip when PC owns p4 via UMS).
+# First-boot TF card p4 expansion, A/B .aisupd system update, early p4 mount,
+# baseos-config load, and boot selector hotkey sampling (skip p4 when PC owns it via UMS).
 if [ ! -s /run/usb-storage-device ]; then
 	[ -x /usr/sbin/expand-storage ] && /usr/sbin/expand-storage >/dev/kmsg 2>&1 || :
 	if [ -x /usr/sbin/baseos-update ]; then
@@ -60,6 +61,32 @@ if [ ! -s /run/usb-storage-device ]; then
 		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 		/usr/sbin/baseos-seed-selftest >/dev/kmsg 2>&1 || :
 	fi
+
+	# Mount TF card data partition (p4) once so baseos-config reads baseos.conf
+	# before selector hotkey sampling; frontend-session retries if slow.
+	[ -d /mnt/sdcard ] || /bin/mkdir -p /mnt/sdcard
+	if ! /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
+		for dev in /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
+			[ -b "$dev" ] || continue
+			/bin/mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" /mnt/sdcard 2>/dev/null && break
+			/bin/mount -t exfat -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
+			/bin/mount -t auto -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
+		done
+	fi
+	[ "$(readlink /mnt/SDCARD 2>/dev/null)" = /mnt/sdcard ] || /bin/ln -sfn /mnt/sdcard /mnt/SDCARD
+
+	if /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
+		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /mnt/sdcard/baseos.conf 2>/dev/null || :
+	else
+		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /dev/null 2>/dev/null || :
+	fi
+
+	# Sample configured boot selector hotkey (default L1,R1) once via evdev.
+	if [ -x /usr/sbin/boot-selector-held ] && /usr/sbin/boot-selector-held; then
+		: > /run/baseos-frontend-select.boot-request
+	fi
+else
+	[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /dev/null 2>/dev/null || :
 fi
 
 # RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
