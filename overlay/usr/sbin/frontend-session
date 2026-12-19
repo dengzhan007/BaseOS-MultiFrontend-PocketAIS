@@ -3,6 +3,12 @@
 # chain (launcher.service -> launcher.sh -> loadapp.sh -> dmenu_ln -> boot
 # shim). Runs any discovered frontend through the BaseOS adapter contract.
 
+# Do not respawn a new frontend while baseos-reboot or baseos-poweroff is
+# quiescing filesystems for shutdown.
+if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
+	exec sleep 3600
+fi
+
 # Export release metadata for installers and every frontend entry point.
 if [ -r /etc/baseos-release ]; then
 	set -a
@@ -140,18 +146,20 @@ while ! mountpoint -q "$SD" 2>/dev/null; do
 	n=$((n + 1))
 done
 
-# Create the standard frontend package root only after the user-data volume is
-# mounted. Never create it in the temporary root filesystem or a maintenance
-# boot where the USB host owns the card.
+# Create the standard frontend package root and shared asset roots only after
+# the user-data volume is mounted. Never create them in the temporary root
+# filesystem or a maintenance boot where the USB host owns the card.
 if mountpoint -q "$SD" 2>/dev/null; then
-  FRONTEND_ROOT="$SD/Frontends"
-  if [ -d "$FRONTEND_ROOT" ] && [ ! -L "$FRONTEND_ROOT" ]; then
-    :
-  elif [ ! -e "$FRONTEND_ROOT" ] && [ ! -L "$FRONTEND_ROOT" ]; then
-    mkdir -p "$FRONTEND_ROOT" || log "could not create frontend directory: $FRONTEND_ROOT"
-  else
-    log "refusing non-directory or symlinked frontend path: $FRONTEND_ROOT"
-  fi
+  for card_dir in Frontends Games Games/Ports Saves Bios Cheats Overlays Shaders; do
+    card_path="$SD/$card_dir"
+    if [ -d "$card_path" ] && [ ! -L "$card_path" ]; then
+      continue
+    elif [ ! -e "$card_path" ] && [ ! -L "$card_path" ]; then
+      mkdir -p "$card_path" || log "could not create card directory: $card_path"
+    else
+      log "refusing non-directory or symlinked card path: $card_path"
+    fi
+  done
 fi
 
 # Optional BaseOS-owned installer hook. Frontend names and vendor-specific
@@ -187,13 +195,13 @@ if [ -r "$BASEOS_FRONTEND_CONFIG" ]; then
 fi
 [ -n "$FRONTEND_PREFERENCE" ] || FRONTEND_PREFERENCE=auto
 
-# rcS samples L1/R1 before storage mount and passes the result through /run.
+# rcS samples the configured selector hotkey and passes the result through /run.
 # Consume it once so init respawns never reopen the selector unexpectedly.
 if [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
 	: > /run/baseos-frontend-selector-boot-checked
 	if [ -e /run/baseos-frontend-select.boot-request ]; then
 		rm -f /run/baseos-frontend-select.boot-request
-		log "boot selector requested by L1/R1"
+		log "boot selector requested by hotkey"
 		: > /run/baseos-frontend-selector-shown
 		BASEOS_FRONTEND_CONFIG="$BASEOS_FRONTEND_CONFIG" \
 		BASEOS_FRONTEND_TF1=$SD BASEOS_FRONTEND_TF2=$SD \
