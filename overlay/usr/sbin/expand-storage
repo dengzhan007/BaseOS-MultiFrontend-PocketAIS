@@ -52,12 +52,15 @@ if ! $MKFS_CMD "$CARD" >> "$LOG" 2>&1; then
 	exit 1
 fi
 
-# Leave a note so the user knows how to add a frontend.
+# Leave a note and pre-create the standard shared directories so the user
+# knows where to place frontends, ROMs, saves, BIOS, cheats, overlays, shaders.
 dst=/tmp/.cardnew
 mkdir -p "$dst"
 if mount -t "$FS_TYPE" -o rw "$CARD" "$dst" 2>/dev/null; then
 	[ -f "$README" ] && cp "$README" "$dst/README.txt"
 	[ -f /usr/share/baseos/baseos.conf ] && cp /usr/share/baseos/baseos.conf "$dst/baseos.conf"
+	mkdir -p "$dst/Frontends" "$dst/Games" "$dst/Games/Ports" "$dst/Saves" \
+		"$dst/Bios" "$dst/Cheats" "$dst/Overlays" "$dst/Shaders" 2>/dev/null || :
 	sync
 	umount "$dst" 2>/dev/null
 fi
