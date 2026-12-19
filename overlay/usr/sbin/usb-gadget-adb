@@ -1,13 +1,15 @@
 #!/bin/sh
-# Bring up the BaseOS USB ADB gadget on RK3562 (DWC3 ConfigFS + FunctionFS).
+# Bring up the BaseOS USB ADB gadget (ewdbd) on RK3562 (DWC3 ConfigFS + FunctionFS)
+# and recover cleanly across USB-C cable unplug/replug cycles.
 #
-# Runs once in the background from /etc/init.d/dev. Never blocks boot and never
+# Runs in the background from /etc/init.d/dev. Never blocks boot and never
 # steals the UDC if baseos-usb-storage already entered USB Mass Storage mode.
 
 SYS="${BASEOS_SYS_ROOT:-/sys}"
 FFS_DIR="${BASEOS_FFS_DIR:-/dev/usb-ffs/adb}"
-ADBD="${BASEOS_ADBD:-/usr/sbin/adbd}"
+EWDBD="${BASEOS_EWDBD:-/usr/sbin/ewdbd}"
 STORAGE_DEVICE_FILE="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
+WATCH_PID_FILE="${BASEOS_ADB_WATCH_PID:-/run/usb-gadget-adb-watch.pid}"
 
 UDC_DIR="$SYS/class/udc"
 CONFIGFS="$SYS/kernel/config"
@@ -22,14 +24,163 @@ first_udc() {
 	return 1
 }
 
-any_gadget_bound() {
+gadget_is_bound() {
+	bound_udc=
+	[ -r "$GADGET/UDC" ] && IFS= read -r bound_udc < "$GADGET/UDC" 2>/dev/null || bound_udc=
+	[ -n "$bound_udc" ]
+}
+
+any_other_gadget_bound() {
 	for u in "$CONFIGFS"/usb_gadget/*/UDC; do
 		[ -r "$u" ] || continue
+		[ "$u" = "$GADGET/UDC" ] && continue
 		val=
 		IFS= read -r val < "$u" 2>/dev/null || val=
 		[ -n "$val" ] && return 0
 	done
 	return 1
+}
+
+read_usb_online() {
+	for p in "$SYS"/class/power_supply/*usb*/online \
+	         "$SYS"/class/power_supply/rk817-charger/online \
+	         "$SYS"/class/power_supply/*ac*/online; do
+		if [ -r "$p" ]; then
+			val=
+			IFS= read -r val < "$p" 2>/dev/null || val=0
+			if [ "$val" = "1" ]; then
+				echo 1
+				return 0
+			fi
+		fi
+	done
+	echo 0
+}
+
+read_udc_state() {
+	udc_name="$1"
+	st=
+	[ -r "$UDC_DIR/$udc_name/state" ] && IFS= read -r st < "$UDC_DIR/$udc_name/state" 2>/dev/null || st=
+	echo "$st"
+}
+
+ensure_ewdbd() {
+	ip link set lo up 2>/dev/null || true
+	if [ -x "$EWDBD" ] && ! pidof ewdbd >/dev/null 2>&1; then
+		"$EWDBD" >/dev/null 2>&1 &
+	fi
+	n=0
+	while [ "$n" -lt 40 ]; do
+		[ -e "$FFS_DIR/ep1" ] && return 0
+		sleep 0.25 2>/dev/null || sleep 1
+		n=$((n + 1))
+	done
+	return 1
+}
+
+bind_udc() {
+	udc_name="$1"
+	n=0
+	while [ "$n" -lt 40 ]; do
+		if [ -e "$FFS_DIR/ep1" ] && echo "$udc_name" > "$GADGET/UDC" 2>/dev/null && gadget_is_bound; then
+			return 0
+		fi
+		sleep 0.25 2>/dev/null || sleep 1
+		n=$((n + 1))
+	done
+	return 1
+}
+
+rebind_adb_after_replug() {
+	udc_name="$1"
+	# 1. If the UDC binding was cleared on disconnect, simply ensure ewdbd + ep1 and rebind.
+	if ! gadget_is_bound; then
+		ensure_ewdbd || true
+		if bind_udc "$udc_name"; then
+			echo "baseos: usb adb re-bound to $udc_name (cleared UDC)" > /dev/kmsg 2>/dev/null || true
+			return 0
+		fi
+	fi
+
+	# 2. Try DWC3 soft_connect pulse first (fast, non-destructive).
+	sc="$UDC_DIR/$udc_name/soft_connect"
+	if [ -w "$sc" ]; then
+		echo disconnect > "$sc" 2>/dev/null || true
+		sleep 0.3 2>/dev/null || sleep 1
+		echo connect > "$sc" 2>/dev/null || true
+		sleep 2
+		[ "$(read_udc_state "$udc_name")" = "configured" ] && {
+			echo "baseos: usb adb recovered via soft_connect on $udc_name" > /dev/kmsg 2>/dev/null || true
+			return 0
+		}
+	fi
+
+	# 3. Full UDC unbind + fresh ewdbd FunctionFS descriptors + rebind.
+	printf '\n' > "$GADGET/UDC" 2>/dev/null || true
+	sleep 0.3 2>/dev/null || sleep 1
+	killall ewdbd 2>/dev/null || true
+	sleep 0.2 2>/dev/null || true
+	ensure_ewdbd || true
+	if bind_udc "$udc_name"; then
+		echo "baseos: usb adb re-bound to $udc_name after replug" > /dev/kmsg 2>/dev/null || true
+		return 0
+	fi
+	return 1
+}
+
+do_watch() {
+	# Singleton guard so repeated setup calls never spawn duplicate watchers.
+	if [ -r "$WATCH_PID_FILE" ]; then
+		old_pid=
+		IFS= read -r old_pid < "$WATCH_PID_FILE" 2>/dev/null || old_pid=
+		if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+			return 0
+		fi
+	fi
+	echo "$$" > "$WATCH_PID_FILE" 2>/dev/null || true
+
+	prev_online="$(read_usb_online)"
+	saw_disconnect=0
+	while :; do
+		sleep 1
+		[ -e /run/baseos-shutting-down ] && break
+		[ -s "$STORAGE_DEVICE_FILE" ] && break
+		[ -e /data/no-adb ] && break
+		any_other_gadget_bound && continue
+
+		udc="$(first_udc || true)"
+		[ -n "$udc" ] || continue
+
+		cur_online="$(read_usb_online)"
+		st="$(read_udc_state "$udc")"
+
+		if [ "$cur_online" = "0" ] || [ "$st" = "not attached" ] || ! gadget_is_bound; then
+			saw_disconnect=1
+		fi
+
+		# Detect either a 0->1 VBUS replug edge or a previously disconnected/unbound
+		# gadget that is now back on VBUS but failed to reach configured state.
+		if [ "$cur_online" = "1" ] && { [ "$prev_online" = "0" ] || [ "$saw_disconnect" = "1" ]; }; then
+			if ! gadget_is_bound; then
+				rebind_adb_after_replug "$udc" || true
+				saw_disconnect=0
+			elif [ "$st" != "configured" ]; then
+				# Give the host 2 seconds to enumerate naturally before bouncing DWC3.
+				sleep 2
+				if [ "$(read_usb_online)" = "1" ] && [ "$(read_udc_state "$udc")" != "configured" ]; then
+					rebind_adb_after_replug "$udc" || true
+				fi
+				# Clear flag after one recovery attempt per plug-in so charge-only
+				# wall adapters never cause repeated reconnect loops.
+				saw_disconnect=0
+			else
+				saw_disconnect=0
+			fi
+		fi
+
+		prev_online="$cur_online"
+	done
+	rm -f "$WATCH_PID_FILE" 2>/dev/null || true
 }
 
 do_setup() {
@@ -49,7 +200,7 @@ do_setup() {
 	udc=
 	n=0
 	while [ "$n" -lt 20 ]; do
-		udc="$(first_udc)"
+		udc="$(first_udc || true)"
 		[ -n "$udc" ] && break
 		sleep 0.25 2>/dev/null || sleep 1
 		n=$((n + 1))
@@ -61,8 +212,12 @@ do_setup() {
 	fi
 	[ -d "$CONFIGFS/usb_gadget" ] || return 0
 
-	# Do not disturb an already bound gadget (idempotent / UMS-safe).
-	if any_gadget_bound; then
+	# Do not disturb an already bound UMS or ADB gadget.
+	if any_other_gadget_bound; then
+		return 0
+	fi
+	if [ -d "$GADGET" ] && gadget_is_bound; then
+		do_watch >/dev/null 2>&1 &
 		return 0
 	fi
 
@@ -78,6 +233,7 @@ do_setup() {
 			androidboot.serialno=*) serial="${w#androidboot.serialno=}" ;;
 		esac
 	done
+	[ -n "$serial" ] || { [ -s /run/machine-id ] && IFS= read -r serial < /run/machine-id 2>/dev/null; }
 	[ -n "$serial" ] || serial="pocket-ais-baseos"
 
 	BASEOS_MODEL="Pocket AIS"
@@ -102,26 +258,18 @@ do_setup() {
 		mount -t functionfs adb "$FFS_DIR" 2>/dev/null
 	fi
 
-	# adbd binds its internal smart socket on 127.0.0.1:5037.
-	ip link set lo up 2>/dev/null || true
-	if [ -x "$ADBD" ] && ! pidof adbd >/dev/null 2>&1; then
-		"$ADBD" >/dev/null 2>&1 &
+	ensure_ewdbd || true
+	if bind_udc "$udc"; then
+		echo "baseos: usb adb (ewdbd) bound to $udc" > /dev/kmsg 2>/dev/null || true
 	fi
 
-	# Wait for adbd to write FunctionFS descriptors before binding the UDC.
-	n=0
-	while [ "$n" -lt 40 ]; do
-		if echo "$udc" > "$GADGET/UDC" 2>/dev/null && any_gadget_bound; then
-			echo "baseos: usb adb gadget bound to $udc" > /dev/kmsg 2>/dev/null || true
-			break
-		fi
-		sleep 0.25 2>/dev/null || sleep 1
-		n=$((n + 1))
-	done
+	# Start background unplug/replug watcher so RK3562 DWC3 recovers ADB after cable replug.
+	do_watch >/dev/null 2>&1 &
 }
 
 case "${1:-setup}" in
 	setup) do_setup ;;
+	watch) do_watch ;;
 esac
 
 exit 0
