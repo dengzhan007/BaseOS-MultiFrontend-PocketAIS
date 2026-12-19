@@ -1,0 +1,22 @@
+#!/bin/sh
+# Sample the configured boot frontend selector hotkey (default: L1,R1) once
+# at cold boot using Pocket AIS evdev EVIOCGKEY (and ABS_HAT0X/Y if D-pad).
+# HOME (USB Mass Storage) and BACK (U-Boot eMMC switch) are never matched here.
+
+CONFIG="${BASEOS_FRONTEND_CONFIG:-/run/baseos.conf}"
+CC="${BASEOS_CONTROL_CENTER:-/usr/sbin/baseos-control-center}"
+
+SELECTOR_KEYS="L1,R1"
+if [ -r "$CONFIG" ]; then
+	while IFS= read -r cfg_line || [ -n "$cfg_line" ]; do
+		case "$cfg_line" in
+			selector_key=*)
+				cfg_val=${cfg_line#selector_key=}
+				[ -n "$cfg_val" ] && SELECTOR_KEYS=$cfg_val
+				;;
+		esac
+	done < "$CONFIG"
+fi
+
+[ -x "$CC" ] || exit 1
+exec "$CC" --selector-held "$SELECTOR_KEYS"
