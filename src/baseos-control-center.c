@@ -33,16 +33,17 @@
 #define CATALOG "/run/baseos-frontend-catalog"
 #define SELECTION "/run/baseos-frontend-selection"
 #define MANAGER "/usr/sbin/baseos-frontend-manager"
+#define CONFIG_SAVE "/usr/sbin/baseos-config-save"
 #define FONT "/usr/share/baseos/boot.ttf"
 #define CJK_FONT "/usr/share/baseos/boot-cjk.ttc"
-#define TEST_AXIS_LX_NEG (KEY_MAX + 1)
-#define TEST_AXIS_LX_POS (KEY_MAX + 2)
-#define TEST_AXIS_LY_NEG (KEY_MAX + 3)
-#define TEST_AXIS_LY_POS (KEY_MAX + 4)
-#define TEST_AXIS_RX_NEG (KEY_MAX + 5)
-#define TEST_AXIS_RX_POS (KEY_MAX + 6)
-#define TEST_AXIS_RY_NEG (KEY_MAX + 7)
-#define TEST_AXIS_RY_POS (KEY_MAX + 8)
+#define TEST_AXIS_LX_NEG BASEOS_TEST_AXIS_LX_NEG
+#define TEST_AXIS_LX_POS BASEOS_TEST_AXIS_LX_POS
+#define TEST_AXIS_LY_NEG BASEOS_TEST_AXIS_LY_NEG
+#define TEST_AXIS_LY_POS BASEOS_TEST_AXIS_LY_POS
+#define TEST_AXIS_RX_NEG BASEOS_TEST_AXIS_RX_NEG
+#define TEST_AXIS_RX_POS BASEOS_TEST_AXIS_RX_POS
+#define TEST_AXIS_RY_NEG BASEOS_TEST_AXIS_RY_NEG
+#define TEST_AXIS_RY_POS BASEOS_TEST_AXIS_RY_POS
 
 typedef struct {
     char id[64], label[LABEL], package[64], profile[64];
@@ -54,8 +55,6 @@ typedef struct {
 typedef struct {
     int fd;
     BaseOSInputState state;
-    struct input_absinfo abs_lx, abs_ly, abs_rx, abs_ry;
-    int has_lx, has_ly, has_rx, has_ry;
     int lx_dir, ly_dir;
 } Input;
 
@@ -101,6 +100,7 @@ static int is_btn_menu(int k)   { return h700_keys ? (k == BTN_TL2)    : (k == B
 static int is_btn_back(int k)   { return k == BTN_POCKET_AIS_BACK; }
 static char status_text[160] = "Ready";
 static char current_default_id[64] = "auto";
+static char current_selector_key[64] = "L1,R1";
 static volatile sig_atomic_t running = 1;
 
 enum { CONFIRM_NONE, CONFIRM_PROFILE, CONFIRM_PACKAGE };
@@ -166,7 +166,7 @@ static int open_inputs(void)
              bit_set(keybits, BTN_TL) || bit_set(keybits, BTN_TR) ||
              bit_set(keybits, BTN_TL2) || bit_set(keybits, BTN_TR2) ||
              bit_set(keybits, BTN_THUMBL) || bit_set(keybits, BTN_THUMBR) ||
-             bit_set(keybits, BTN_MODE) ||
+             bit_set(keybits, BTN_MODE) || bit_set(keybits, BTN_POCKET_AIS_BACK) ||
              bit_set(keybits, KEY_UP) || bit_set(keybits, KEY_DOWN) ||
              bit_set(keybits, KEY_LEFT) || bit_set(keybits, KEY_RIGHT) ||
              bit_set(keybits, BTN_DPAD_UP) || bit_set(keybits, BTN_DPAD_DOWN) ||
@@ -191,14 +191,20 @@ static int open_inputs(void)
         if (bit_set(absbits, ABS_HAT0Y) &&
             ioctl(fd, EVIOCGABS(ABS_HAT0Y), &absinfo) == 0)
             input->state.hat_y = absinfo.value;
-        if (bit_set(absbits, ABS_X) && ioctl(fd, EVIOCGABS(ABS_X), &input->abs_lx) == 0)
-            input->has_lx = 1;
-        if (bit_set(absbits, ABS_Y) && ioctl(fd, EVIOCGABS(ABS_Y), &input->abs_ly) == 0)
-            input->has_ly = 1;
-        if (bit_set(absbits, ABS_RX) && ioctl(fd, EVIOCGABS(ABS_RX), &input->abs_rx) == 0)
-            input->has_rx = 1;
-        if (bit_set(absbits, ABS_RY) && ioctl(fd, EVIOCGABS(ABS_RY), &input->abs_ry) == 0)
-            input->has_ry = 1;
+        if (has_axis_input) {
+            /* Pocket AIS rk3562-joystick uses standard ABS_X/ABS_Y and ABS_RX/ABS_RY. */
+            const int axis_codes[4] = { ABS_X, ABS_Y, ABS_RX, ABS_RY };
+            for (int a = 0; a < 4; ++a) {
+                if (!bit_set(absbits, axis_codes[a])) continue;
+                if (ioctl(fd, EVIOCGABS(axis_codes[a]), &absinfo) == 0)
+                    baseos_init_stick_axis(&input->state.axes[a], axis_codes[a],
+                                           absinfo.minimum, absinfo.maximum,
+                                           absinfo.flat);
+                else
+                    baseos_init_stick_axis(&input->state.axes[a], axis_codes[a],
+                                           -4096, 4096, 0);
+            }
+        }
     }
     closedir(dir);
     return input_count;
@@ -226,58 +232,130 @@ static int key_is_down(int key)
     return 0;
 }
 
-static int boot_selector_held(void)
+static int selector_token_to_codes(const char *tok, int *c1, int *c2,
+                                   int *hat_axis, int *hat_dir)
 {
+    *c1 = -1; *c2 = -1; *hat_axis = -1; *hat_dir = 0;
+    if (strcmp(tok, "L1") == 0)          { *c1 = BTN_TL; return 1; }
+    if (strcmp(tok, "R1") == 0)          { *c1 = BTN_TR; return 1; }
+    if (strcmp(tok, "L2") == 0)          { *c1 = BTN_TL2; return 1; }
+    if (strcmp(tok, "R2") == 0)          { *c1 = BTN_TR2; return 1; }
+    if (strcmp(tok, "A") == 0)           { *c1 = BTN_EAST; return 1; }
+    if (strcmp(tok, "B") == 0)           { *c1 = BTN_SOUTH; return 1; }
+    if (strcmp(tok, "X") == 0)           { *c1 = BTN_NORTH; return 1; }
+    if (strcmp(tok, "Y") == 0)           { *c1 = BTN_WEST; return 1; }
+    if (strcmp(tok, "SELECT") == 0)      { *c1 = BTN_SELECT; return 1; }
+    if (strcmp(tok, "START") == 0)       { *c1 = BTN_START; return 1; }
+    if (strcmp(tok, "UP") == 0)          { *c1 = BTN_DPAD_UP; *c2 = KEY_UP; *hat_axis = ABS_HAT0Y; *hat_dir = -1; return 1; }
+    if (strcmp(tok, "DOWN") == 0)        { *c1 = BTN_DPAD_DOWN; *c2 = KEY_DOWN; *hat_axis = ABS_HAT0Y; *hat_dir = 1; return 1; }
+    if (strcmp(tok, "LEFT") == 0)        { *c1 = BTN_DPAD_LEFT; *c2 = KEY_LEFT; *hat_axis = ABS_HAT0X; *hat_dir = -1; return 1; }
+    if (strcmp(tok, "RIGHT") == 0)       { *c1 = BTN_DPAD_RIGHT; *c2 = KEY_RIGHT; *hat_axis = ABS_HAT0X; *hat_dir = 1; return 1; }
+    if (strcmp(tok, "VOL_UP") == 0)      { *c1 = KEY_VOLUMEUP; return 1; }
+    if (strcmp(tok, "VOL_DOWN") == 0)    { *c1 = KEY_VOLUMEDOWN; return 1; }
+    return 0;
+}
+
+static int boot_selector_held(const char *override_keys)
+{
+    char key_spec[64] = "L1,R1";
+    if (override_keys && *override_keys) {
+        snprintf(key_spec, sizeof(key_spec), "%s", override_keys);
+    } else {
+        FILE *cfp = fopen("/run/baseos.conf", "r");
+        if (cfp) {
+            char line[256];
+            while (fgets(line, sizeof(line), cfp)) {
+                if (strncmp(line, "selector_key=", 13) == 0) {
+                    char *v = line + 13;
+                    v[strcspn(v, "\r\n")] = 0;
+                    if (*v) snprintf(key_spec, sizeof(key_spec), "%s", v);
+                }
+            }
+            fclose(cfp);
+        }
+    }
+
+    int watch_codes[8];
+    int watch_count = 0;
+    int hat_axes[4], hat_dirs[4];
+    int hat_count = 0;
+
+    char copy[64];
+    char *save = NULL, *tok;
+    snprintf(copy, sizeof(copy), "%s", key_spec);
+    tok = strtok_r(copy, ",", &save);
+    int tok_n = 0;
+    while (tok && tok_n < 4) {
+        int c1, c2, haxis, hdir;
+        if (selector_token_to_codes(tok, &c1, &c2, &haxis, &hdir)) {
+            if (c1 >= 0 && watch_count < 8) watch_codes[watch_count++] = c1;
+            if (c2 >= 0 && watch_count < 8) watch_codes[watch_count++] = c2;
+            if (haxis >= 0 && hat_count < 4) {
+                hat_axes[hat_count] = haxis;
+                hat_dirs[hat_count] = hdir;
+                hat_count++;
+            }
+            tok_n++;
+        }
+        tok = strtok_r(NULL, ",", &save);
+    }
+    if (watch_count == 0) {
+        watch_codes[0] = BTN_TL;
+        watch_codes[1] = BTN_TR;
+        watch_count = 2;
+    }
+
     DIR *dir = opendir("/dev/input");
     struct dirent *de;
-    FILE *diag = fopen("/data/baseos-input-boot.log", "a");
     int held = 0;
+    if (!dir) return 0;
 
-    if (diag) {
-        fprintf(diag, "\n=== boot input probe ===\n");
-        fflush(diag);
-    }
-    if (!dir) {
-        if (diag) { fprintf(diag, "opendir /dev/input failed: %s\n", strerror(errno)); fclose(diag); }
-        return 0;
-    }
-
-    while ((de = readdir(dir)) != NULL) {
-        char path[FIELD], name[256] = "unknown";
+    while ((de = readdir(dir)) != NULL && !held) {
+        char path[FIELD];
         unsigned long keybits[(KEY_MAX + 8 * sizeof(unsigned long)) /
                               (8 * sizeof(unsigned long))];
         unsigned long state[(KEY_MAX + 8 * sizeof(unsigned long)) /
                             (8 * sizeof(unsigned long))];
-        int fd, has_west, has_z, down_west = 0, down_z = 0;
+        unsigned long absbits[(ABS_MAX + 8 * sizeof(unsigned long)) /
+                              (8 * sizeof(unsigned long))];
+        int fd;
 
         if (strncmp(de->d_name, "event", 5) != 0) continue;
         if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >=
             (int)sizeof(path)) continue;
         fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) {
-            if (diag) fprintf(diag, "%s open failed: %s\n", path, strerror(errno));
-            continue;
-        }
+        if (fd < 0) continue;
+
         memset(keybits, 0, sizeof(keybits));
         memset(state, 0, sizeof(state));
-        (void)ioctl(fd, EVIOCGNAME(sizeof(name)), name);
-        int caps_ok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0;
-        has_west = caps_ok && (bit_set(keybits, BTN_TL) || bit_set(keybits, BTN_WEST));
-        has_z = caps_ok && (bit_set(keybits, BTN_TR) || bit_set(keybits, BTN_Z));
-        int state_ok = ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0;
-        if (state_ok) {
-            down_west = bit_set(state, BTN_TL) || bit_set(state, BTN_WEST);
-            down_z = bit_set(state, BTN_TR) || bit_set(state, BTN_Z);
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
+            ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0) {
+            for (int i = 0; i < watch_count; ++i) {
+                int code = watch_codes[i];
+                if (bit_set(keybits, code) && bit_set(state, code)) {
+                    held = 1;
+                    break;
+                }
+            }
         }
-        if (diag)
-            fprintf(diag, "%s name=%.120s caps=%s L1=%d/%d R1=%d/%d\n",
-                    de->d_name, name, caps_ok ? "ok" : "error",
-                    has_west, down_west, has_z, down_z);
-        if ((has_west && down_west) || (has_z && down_z)) held = 1;
+        if (!held && hat_count > 0) {
+            memset(absbits, 0, sizeof(absbits));
+            if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0) {
+                for (int i = 0; i < hat_count; ++i) {
+                    struct input_absinfo ai;
+                    if (bit_set(absbits, hat_axes[i]) &&
+                        ioctl(fd, EVIOCGABS(hat_axes[i]), &ai) == 0 &&
+                        ((hat_dirs[i] < 0 && ai.value < 0) ||
+                         (hat_dirs[i] > 0 && ai.value > 0))) {
+                        held = 1;
+                        break;
+                    }
+                }
+            }
+        }
         close(fd);
     }
     closedir(dir);
-    if (diag) { fprintf(diag, "selector_held=%d\n", held); fclose(diag); }
     return held;
 }
 
@@ -555,13 +633,20 @@ static void load_current_default(void)
     FILE *fp = fopen("/run/baseos.conf", "r");
     char line[256];
     snprintf(current_default_id, sizeof(current_default_id), "auto");
+    snprintf(current_selector_key, sizeof(current_selector_key), "L1,R1");
     if (!fp) return;
     while (fgets(line, sizeof(line), fp)) {
-        if (strncmp(line, "frontend_id=", 12) != 0) continue;
-        char *value = line + 12;
-        value[strcspn(value, "\r\n")] = 0;
-        if (*value && strlen(value) < sizeof(current_default_id))
-            snprintf(current_default_id, sizeof(current_default_id), "%s", value);
+        if (strncmp(line, "frontend_id=", 12) == 0) {
+            char *value = line + 12;
+            value[strcspn(value, "\r\n")] = 0;
+            if (*value && strlen(value) < sizeof(current_default_id))
+                snprintf(current_default_id, sizeof(current_default_id), "%s", value);
+        } else if (strncmp(line, "selector_key=", 13) == 0) {
+            char *value = line + 13;
+            value[strcspn(value, "\r\n")] = 0;
+            if (*value && strlen(value) < sizeof(current_selector_key))
+                snprintf(current_selector_key, sizeof(current_selector_key), "%s", value);
+        }
     }
     fclose(fp);
 }
@@ -582,7 +667,8 @@ static int find_entry_by_id(const char *id)
 
 static int selector_item_count(void)
 {
-    return entry_count + 3;
+    /* create, diagnostics, language, boot hotkey */
+    return entry_count + 4;
 }
 
 static int source_entry_index(void)
@@ -698,6 +784,75 @@ static int run_manager_args(const char *action, const char *arg1,
     }
     while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return -1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static const char *const selector_key_presets[] = {
+    "L1,R1", "L1", "R1", "L2", "R2", "SELECT", "START",
+    "A", "B", "X", "Y", "UP", "DOWN", "LEFT", "RIGHT",
+    "VOL_UP", "VOL_DOWN"
+};
+
+static void format_selector_key_display(const char *raw, char *out, size_t cap)
+{
+    char copy[64];
+    char *save = NULL, *tok;
+    size_t used = 0;
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    snprintf(copy, sizeof(copy), "%s", (raw && *raw) ? raw : "L1,R1");
+    tok = strtok_r(copy, ",", &save);
+    while (tok) {
+        const char *label = tok;
+        if (strcmp(tok, "VOL_UP") == 0) label = "Vol+";
+        else if (strcmp(tok, "VOL_DOWN") == 0) label = "Vol-";
+        int n = snprintf(out + used, cap - used, "%s%s", used ? " / " : "", label);
+        if (n < 0 || (size_t)n >= cap - used) break;
+        used += (size_t)n;
+        tok = strtok_r(NULL, ",", &save);
+    }
+    if (!out[0]) snprintf(out, cap, "L1 / R1");
+}
+
+static int save_selector_key(const char *value)
+{
+    pid_t pid = fork();
+    int status = 0;
+    if (pid < 0) {
+        set_status("Could not save boot hotkey");
+        return -1;
+    }
+    if (pid == 0) {
+        execl(CONFIG_SAVE, "baseos-config-save", "selector_key", value, (char *)NULL);
+        _exit(127);
+    }
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            set_status("Could not save boot hotkey");
+            return -1;
+        }
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        snprintf(current_selector_key, sizeof(current_selector_key), "%s", value);
+        set_status("Boot hotkey saved");
+        return 0;
+    }
+    set_status("Could not save boot hotkey");
+    return -1;
+}
+
+static void cycle_selector_key(int direction)
+{
+    int count = (int)(sizeof(selector_key_presets) / sizeof(selector_key_presets[0]));
+    int idx = 0;
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(current_selector_key, selector_key_presets[i]) == 0) {
+            idx = i;
+            break;
+        }
+    }
+    idx = (idx + direction) % count;
+    if (idx < 0) idx += count;
+    (void)save_selector_key(selector_key_presets[idx]);
 }
 
 static int read_config_value(const char *path, const char *key,
@@ -843,7 +998,12 @@ static const UiTranslation ui_translations[] = {
     {"BKSP", "退格"},
     {"CLEAR", "清空"},
     {"DONE", "完成"},
-    {"CANCEL", "取消"}
+    {"CANCEL", "取消"},
+    {"Boot selector hotkey", "启动快捷键设置"},
+    {"Boot hotkey saved", "启动快捷键已保存"},
+    {"Could not save boot hotkey", "无法保存启动快捷键"},
+    {"Press any button to bind (HOME/BACK to cancel)", "请按下任意按键绑定（按 HOME 或 BACK 取消）"},
+    {"Unsupported key; press another button or HOME/BACK to cancel", "不支持此按键，请按其他实体按键或按 HOME/BACK 取消"}
 };
 
 static const char *ui_translate(const char *s)
@@ -1039,12 +1199,22 @@ static void render_selector(void)
             int action = index - entry_count;
             int src = source_entry_index();
             const char *src_label = src >= 0 ? entries[src].label : NULL;
-            const char *label = action == 0 ?
-                                (ui_chinese ? "新建配置…" : "Create profile...") :
-                                action == 1 ?
-                                (ui_chinese ? "BaseOS 诊断" : "BaseOS diagnostics") :
-                                (ui_chinese ? "语言：中文（按 A 切换 English）" :
-                                              "Language: English (press A for 中文)");
+            char hotkey_disp[80];
+            char hotkey_label[128];
+            const char *label;
+            if (action == 0) {
+                label = ui_chinese ? "新建配置…" : "Create profile...";
+            } else if (action == 1) {
+                label = ui_chinese ? "BaseOS 诊断" : "BaseOS diagnostics";
+            } else if (action == 2) {
+                label = ui_chinese ? "语言：中文（按 A 切换 English）" :
+                                     "Language: English (press A for 中文)";
+            } else {
+                format_selector_key_display(current_selector_key, hotkey_disp, sizeof(hotkey_disp));
+                snprintf(hotkey_label, sizeof(hotkey_label),
+                         ui_chinese ? "启动快捷键：%s" : "Boot hotkey: %s", hotkey_disp);
+                label = hotkey_label;
+            }
             char detail[220];
             if (action == 0) {
                 if (src_label && source_supports_profiles())
@@ -1060,10 +1230,14 @@ static void render_selector(void)
                 snprintf(detail, sizeof(detail),
                          ui_chinese ? "系统、存储、电池与实体按键测试" :
                                       "System, storage, battery and button tests");
-            } else {
+            } else if (action == 2) {
                 snprintf(detail, sizeof(detail),
                          ui_chinese ? "切换诊断页和前端选择的显示语言" :
                                       "Change the language of selector and diagnostics");
+            } else {
+                snprintf(detail, sizeof(detail),
+                         ui_chinese ? "按 A 录制任意键，左右键切换，START 恢复默认 L1/R1" :
+                                      "Press A to bind any key, Left/Right to cycle, START to reset");
             }
             draw_text(s_px(38), y + s_px(20), label, s_font(19),
                       is_selected ? colour(255, 255, 255) :
@@ -1179,6 +1353,36 @@ static void render_emmc_hook_prompt(void)
     draw_footer(ui_chinese ?
         "A 安装共用脚本   B 暂不安装（零写入 eMMC）   L1 切换 English" :
         "A Install Hook   B Skip (Zero eMMC Write)   L1 Switch to 中文");
+}
+
+static void render_hotkey_capture(void)
+{
+    int w = fb_lw();
+    char hotkey_disp[80];
+    char cur_line[128];
+    format_selector_key_display(current_selector_key, hotkey_disp, sizeof(hotkey_disp));
+    snprintf(cur_line, sizeof(cur_line),
+             ui_chinese ? "当前：%s" : "Current: %s", hotkey_disp);
+    draw_header("Boot selector hotkey", cur_line);
+    draw_line(s_px(28), s_px(140),
+              ui_chinese ? "请按下要设为开机前端选择快捷键的实体按键" :
+                           "Press any physical button to bind as the boot hotkey",
+              s_font(19), colour(245, 248, 252), w - s_px(56));
+    draw_line(s_px(28), s_px(185),
+              ui_chinese ? "开机按住该键即可进入前端选择界面（写入 baseos.conf）。" :
+                           "Hold this button at power-on to open the selector (saved to baseos.conf).",
+              s_font(15), colour(178, 196, 210), w - s_px(56));
+    draw_line(s_px(28), s_px(225),
+              ui_chinese ? "HOME 键保留给 USB 存储模式，BACK 键保留给原生系统切换；按 HOME/BACK 取消。" :
+                           "HOME is reserved for USB storage and BACK for stock eMMC; press HOME or BACK to cancel.",
+              s_font(15), colour(243, 194, 104), w - s_px(56));
+    draw_line(s_px(28), s_px(265),
+              ui_chinese ? "冷启动仅支持实体按键（不支持模拟摇杆与 L3/R3）。" :
+                           "Cold boot supports digital buttons only (analog sticks and L3/R3 excluded).",
+              s_font(14), colour(157, 177, 194), w - s_px(56));
+    draw_footer(ui_chinese ?
+        "任意按键 绑定并保存   HOME / BACK 取消" :
+        "Any button Bind & Save   HOME / BACK Cancel");
 }
 
 static void render_diagnostics(void)
@@ -1702,6 +1906,7 @@ static void render(void)
     else if (page_diagnostics == 2) render_button_test();
     else if (page_diagnostics == 3) render_text_entry();
     else if (page_diagnostics == 4) render_emmc_hook_prompt();
+    else if (page_diagnostics == 5) render_hotkey_capture();
     else if (confirm_mode) render_confirm();
     else render_selector();
     if (fb_mem && fb_canvas && fb_frame_size)
@@ -1725,37 +1930,31 @@ static int next_key(int timeout_ms)
         while (read(inputs[i].fd, &ev, sizeof(ev)) == sizeof(ev)) {
             if (ev.type == EV_KEY) note_key_event(ev.code, ev.value);
             if (ev.type == EV_ABS) {
-                const struct input_absinfo *ai = NULL;
-                int test_neg = -1, test_pos = -1;
-                if (ev.code == ABS_X && inputs[i].has_lx)       { ai = &inputs[i].abs_lx; test_neg = TEST_AXIS_LX_NEG; test_pos = TEST_AXIS_LX_POS; }
-                else if (ev.code == ABS_Y && inputs[i].has_ly)  { ai = &inputs[i].abs_ly; test_neg = TEST_AXIS_LY_NEG; test_pos = TEST_AXIS_LY_POS; }
-                else if (ev.code == ABS_RX && inputs[i].has_rx) { ai = &inputs[i].abs_rx; test_neg = TEST_AXIS_RX_NEG; test_pos = TEST_AXIS_RX_POS; }
-                else if (ev.code == ABS_RY && inputs[i].has_ry) { ai = &inputs[i].abs_ry; test_neg = TEST_AXIS_RY_NEG; test_pos = TEST_AXIS_RY_POS; }
-                if (ai) {
-                    int center = (ai->minimum + ai->maximum) / 2;
-                    int half = (ai->maximum - ai->minimum) / 2;
-                    if (half < 16) half = 1024;
-                    int delta = ev.value - center;
-                    int abs_delta = delta < 0 ? -delta : delta;
-                    if (page_diagnostics == 2) {
-                        if (abs_delta > half * 40 / 100)
-                            return delta < 0 ? test_neg : test_pos;
-                        continue;
-                    }
-                    if (ev.code == ABS_Y) {
-                        int dir = abs_delta > half * 55 / 100 ? (delta < 0 ? -1 : 1)
-                                : (abs_delta < half * 25 / 100 ? 0 : inputs[i].ly_dir);
+                if (page_diagnostics == 2) {
+                    int stick_key = baseos_map_stick_event(&inputs[i].state,
+                                                           ev.code, ev.value);
+                    if (stick_key >= 0) return stick_key;
+                } else if (page_diagnostics != 5) {
+                    /* Menu navigation via left stick with wider 55%/25% deadzone. */
+                    if (ev.code == ABS_Y && inputs[i].state.axes[1].enabled) {
+                        const BaseOSStickAxis *ax = &inputs[i].state.axes[1];
+                        int delta = ev.value - ax->center;
+                        int abs_delta = delta < 0 ? -delta : delta;
+                        int dir = abs_delta > ax->half_span * 55 / 100 ? (delta < 0 ? -1 : 1)
+                                : (abs_delta < ax->half_span * 25 / 100 ? 0 : inputs[i].ly_dir);
                         int prev = inputs[i].ly_dir;
                         inputs[i].ly_dir = dir;
                         if (dir != 0 && dir != prev) return dir < 0 ? KEY_UP : KEY_DOWN;
-                    } else if (ev.code == ABS_X) {
-                        int dir = abs_delta > half * 55 / 100 ? (delta < 0 ? -1 : 1)
-                                : (abs_delta < half * 25 / 100 ? 0 : inputs[i].lx_dir);
+                    } else if (ev.code == ABS_X && inputs[i].state.axes[0].enabled) {
+                        const BaseOSStickAxis *ax = &inputs[i].state.axes[0];
+                        int delta = ev.value - ax->center;
+                        int abs_delta = delta < 0 ? -delta : delta;
+                        int dir = abs_delta > ax->half_span * 55 / 100 ? (delta < 0 ? -1 : 1)
+                                : (abs_delta < ax->half_span * 25 / 100 ? 0 : inputs[i].lx_dir);
                         int prev = inputs[i].lx_dir;
                         inputs[i].lx_dir = dir;
                         if (dir != 0 && dir != prev) return dir < 0 ? KEY_LEFT : KEY_RIGHT;
                     }
-                    continue;
                 }
             }
             int key = baseos_map_input_event(&inputs[i].state,
@@ -1835,6 +2034,12 @@ static void handle_selector_key(int key)
     } else if ((key == KEY_RIGHT || key == BTN_DPAD_RIGHT) &&
                selected == entry_count) {
         cycle_profile_source(1);
+    } else if ((key == KEY_LEFT || key == BTN_DPAD_LEFT) &&
+               selected == entry_count + 3) {
+        cycle_selector_key(-1);
+    } else if ((key == KEY_RIGHT || key == BTN_DPAD_RIGHT) &&
+               selected == entry_count + 3) {
+        cycle_selector_key(1);
     } else if (is_btn_b(key)) {
         running = 0;
     } else if (is_btn_a(key)) {
@@ -1854,11 +2059,16 @@ static void handle_selector_key(int key)
             diagnostics_selection = 0;
             refresh_emmc_hook_state();
             set_status("Diagnostics");
-        } else {
+        } else if (selected == entry_count + 2) {
             toggle_ui_language();
+        } else if (selected == entry_count + 3) {
+            page_diagnostics = 5;
+            set_status("Press any button to bind (HOME/BACK to cancel)");
         }
     } else if (is_btn_start(key)) {
-        if (selected < entry_count && strcmp(entries[selected].status,"disabled") != 0) {
+        if (selected == entry_count + 3) {
+            (void)save_selector_key("L1,R1");
+        } else if (selected < entry_count && strcmp(entries[selected].status,"disabled") != 0) {
             if (run_manager("set-default", entries[selected].id) == 0 &&
                 write_selection(entries[selected].id) == 0) {
                 set_status("Default saved");
@@ -1922,6 +2132,8 @@ static void handle_diagnostics_key(int key)
                 page_diagnostics = 2;
                 last_tested_key = -1;
                 last_select_ms = 0;
+                for (int i = 0; i < input_count; ++i)
+                    baseos_reset_stick_state(&inputs[i].state);
                 set_status("Press buttons and move sticks; hold SELECT then START to exit");
             } else if (diagnostics_selection == 1) {
                 request_usb_storage_mode();
@@ -1988,6 +2200,19 @@ static void handle_diagnostics_key(int key)
             page_diagnostics = 0;
             set_status(ui_chinese ? "已跳过（未写入 eMMC），随时可在诊断页面开启" : "Skipped (zero eMMC write); toggle anytime in Diagnostics");
         }
+    } else if (page_diagnostics == 5) {
+        if (is_btn_menu(key) || is_btn_back(key)) {
+            page_diagnostics = 0;
+            set_status("Cancelled");
+        } else {
+            const char *token = baseos_key_to_selector_token(key, h700_keys);
+            if (token) {
+                (void)save_selector_key(token);
+                page_diagnostics = 0;
+            } else {
+                set_status("Unsupported key; press another button or HOME/BACK to cancel");
+            }
+        }
     }
 }
 
@@ -2041,8 +2266,6 @@ static int run_ui(void)
     if (fb_fd >= 0) close(fb_fd);
     return 0;
 }
-
-
 
 static int home_key_held(void)
 {
@@ -2235,7 +2458,9 @@ static int wait_usb_exit(void)
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--boot-held") == 0)
-        return boot_selector_held() ? 0 : 1;
+        return boot_selector_held(NULL) ? 0 : 1;
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "--selector-held") == 0)
+        return boot_selector_held(argc == 3 ? argv[2] : NULL) ? 0 : 1;
     if (argc == 2 && strcmp(argv[1], "--home-held") == 0)
         return home_key_held() ? 0 : 1;
     if (argc == 2 && strcmp(argv[1], "--wait-usb-exit") == 0)
@@ -2247,6 +2472,6 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "--selector") == 0)
         return run_ui();
-    fprintf(stderr, "usage: %s [--selector|--diagnostics|--boot-held|--home-held|--wait-usb-exit]\n", argv[0]);
+    fprintf(stderr, "usage: %s [--selector|--diagnostics|--boot-held|--selector-held [KEYS]|--home-held|--wait-usb-exit]\n", argv[0]);
     return 2;
 }
