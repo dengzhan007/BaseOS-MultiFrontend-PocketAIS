@@ -562,9 +562,18 @@ add_alias() {
   # spelling differs only by case from the canonical shared directory.
   aa_source_base=${aa_source##*/}
   if [ "$aa_source" = "$aa_root/$aa_source_base" ]; then
-    aa_name_fold=$(printf '%s' "$aa_name" | tr 'A-Z' 'a-z')
-    aa_source_fold=$(printf '%s' "$aa_source_base" | tr 'A-Z' 'a-z')
-    [ "$aa_name_fold" != "$aa_source_fold" ] || return 0
+    # Fast pure-shell check for canonical shared roots before forking tr.
+    case "$aa_source_base:$aa_name" in
+      Games:games|Games:GAMES|Saves:saves|Saves:SAVES|Bios:BIOS|Bios:bios|Cheats:cheats|Cheats:CHEATS|Overlays:overlays|Overlays:OVERLAYS|Shaders:shaders|Shaders:SHADERS)
+        return 0
+        ;;
+      Games:Roms|Games:ROMs|Games:roms) ;;
+      *)
+        aa_name_fold=$(printf '%s' "$aa_name" | tr 'A-Z' 'a-z')
+        aa_source_fold=$(printf '%s' "$aa_source_base" | tr 'A-Z' 'a-z')
+        [ "$aa_name_fold" != "$aa_source_fold" ] || return 0
+        ;;
+    esac
   fi
   if [ -L "$aa_path" ]; then
     aa_existing=$(readlink "$aa_path" 2>/dev/null || :)
@@ -683,6 +692,25 @@ apply_map() {
   safe_baseos_path "$ap_root" || return 1
   case "$ap_program" in "$ap_root"|"$ap_root"/*) ;; *) echo "frontend program path is outside its selected card" >&2; return 1 ;; esac
   cleanup_aliases "$ap_root" || log "WARNING: previous frontend aliases only partially cleaned; continuing path map apply"
+
+  # Native BaseOS frontends can declare paths_api=none to skip legacy card-root aliases.
+  ap_first_line=
+  IFS= read -r ap_first_line < "$ap_map" 2>/dev/null || ap_first_line=
+  if [ "$ap_first_line" = "paths_api=none" ]; then
+    return 0
+  fi
+
+  # Pre-detect vfat/exfat mount to avoid failing ln -s + sed/mv rollback on boot.
+  if [ -r /proc/mounts ]; then
+    while read -r _mdev _mpath _mtype _mrest; do
+      if [ "$_mpath" = "$ap_root" ]; then
+        case "$_mtype" in
+          vfat|exfat|msdos) AP_SYMLINK_SUPPORTED=no ;;
+        esac
+        break
+      fi
+    done < /proc/mounts
+  fi
 
   if [ ! -d "$ap_root/.baseos/frontend-paths" ] || [ ! -d "$ap_root/Games" ] ||
      [ ! -d "$ap_root/Saves" ] || [ ! -d "$ap_root/Bios" ] ||
