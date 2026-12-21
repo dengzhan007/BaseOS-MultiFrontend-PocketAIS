@@ -19,10 +19,18 @@ CONFIG_SPL_AB=y
 CONFIG_SPL_GZIP=y
 CONFIG_LZ4=y
 
-# --- Stage 1 SPL & U-Boot Proper footprint trim (shrink uboot.img FIT read + init) ---
-# Pocket AIS does not use Secure Boot RSA/OTP, OP-TEE client TAs in U-Boot,
+# --- Stage 1 SPL & U-Boot Proper footprint trim (shrink idblock + uboot.img FIT read + init) ---
+# Pocket AIS does not use Secure Boot RSA/Crypto/OTP, OP-TEE client TAs in U-Boot,
 # Fastboot, or RockUSB gadget (MaskROM is used for recovery).
+# CONFIG_FIT_HW_CRYPTO is not set
+# CONFIG_SPL_FIT_HW_CRYPTO is not set
+# CONFIG_DM_CRYPTO is not set
+# CONFIG_SPL_DM_CRYPTO is not set
+# CONFIG_ROCKCHIP_CRYPTO_V2 is not set
+# CONFIG_SPL_ROCKCHIP_CRYPTO_V2 is not set
+# CONFIG_RSA is not set
 # CONFIG_SPL_RSA is not set
+# CONFIG_RSA_SOFTWARE_EXP is not set
 # CONFIG_SPL_ROCKCHIP_SECURE_OTP is not set
 # CONFIG_OPTEE_CLIENT is not set
 # CONFIG_ANDROID_BOOT_IMAGE_HASH is not set
