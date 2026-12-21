@@ -59,7 +59,7 @@
  	early_download();
  
  	clks_probe();
-@@ -1593,6 +1615,27 @@
+@@ -1593,6 +1615,28 @@
  		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
  		env_update("bootargs", arg);
  	}
@@ -90,9 +90,7 @@
  
 --- a/arch/arm/mach-rockchip/kernel_dtb.c
 +++ b/arch/arm/mach-rockchip/kernel_dtb.c
-@@ -340,12 +340,15 @@
- int init_kernel_dtb(void)
- {
+@@ -342,6 +342,9 @@
  #ifndef CONFIG_USING_KERNEL_DTB_V2
  	void *ufdt_blob = (void *)gd->fdt_blob;
  #endif
@@ -102,7 +100,6 @@
  	ulong fdt_addr = 0;
  	int ret = -ENODEV;
  
- 	printf("DM: v%d\n", IS_ENABLED(CONFIG_USING_KERNEL_DTB_V2) ? 2 : 1);
 @@ -382,6 +385,8 @@
  	}
  
@@ -112,7 +109,7 @@
  	gd->fdt_blob = (void *)fdt_addr;
  	hotkey_run(HK_FDT);
  
-@@ -421,5 +426,6 @@
+@@ -421,6 +426,7 @@
  	ret = boot_fdt_add_sysmem_rsv_regions((void *)gd->fdt_blob);
  	if (ret)
  		return ret;
@@ -180,8 +177,7 @@
 --- a/drivers/power/charge_animation.c
 +++ b/drivers/power/charge_animation.c
 @@ -1138,8 +1138,14 @@
- 	.show = charge_animation_show,
- };
+ 	.show = charge_animation_show,\n };
  
 +#ifdef CONFIG_ARCH_ROCKCHIP
 +extern u32 baseos_cntvct_ms(void);
