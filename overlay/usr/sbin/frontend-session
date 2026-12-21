@@ -136,9 +136,10 @@ while ! mountpoint -q "$SD" 2>/dev/null; do
 		CARD_MISSING=1
 		break
 	fi
-	for dev in /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
+	for dev in /dev/mmcblk1p4 /dev/disk/by-label/BASEOS-AIS; do
 		[ -b "$dev" ] || continue
 		mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" "$SD" 2>/dev/null && break
+		mount -t exfat -o rw,noatime "$dev" "$SD" 2>/dev/null && break
 		mount -t auto -o noatime "$dev" "$SD" 2>/dev/null && break
 	done
 	mountpoint -q "$SD" 2>/dev/null && break
@@ -147,19 +148,21 @@ while ! mountpoint -q "$SD" 2>/dev/null; do
 done
 
 # Create the standard frontend package root and shared asset roots only after
-# the user-data volume is mounted. Never create them in the temporary root
-# filesystem or a maintenance boot where the USB host owns the card.
+# the user-data volume is mounted. Fast-skip on steady-state cards where the
+# canonical roots already exist.
 if mountpoint -q "$SD" 2>/dev/null; then
-  for card_dir in Frontends Games Games/Ports Saves Bios Cheats Overlays Shaders; do
-    card_path="$SD/$card_dir"
-    if [ -d "$card_path" ] && [ ! -L "$card_path" ]; then
-      continue
-    elif [ ! -e "$card_path" ] && [ ! -L "$card_path" ]; then
-      mkdir -p "$card_path" || log "could not create card directory: $card_path"
-    else
-      log "refusing non-directory or symlinked card path: $card_path"
-    fi
-  done
+  if [ ! -d "$SD/Frontends" ] || [ ! -d "$SD/Games/Ports" ] || [ ! -d "$SD/Shaders" ]; then
+    for card_dir in Frontends Games Games/Ports Saves Bios Cheats Overlays Shaders; do
+      card_path="$SD/$card_dir"
+      if [ -d "$card_path" ] && [ ! -L "$card_path" ]; then
+        continue
+      elif [ ! -e "$card_path" ] && [ ! -L "$card_path" ]; then
+        mkdir -p "$card_path" || log "could not create card directory: $card_path"
+      else
+        log "refusing non-directory or symlinked card path: $card_path"
+      fi
+    done
+  fi
 fi
 
 # Optional BaseOS-owned installer hook. Frontend names and vendor-specific
@@ -195,9 +198,8 @@ if [ -r "$BASEOS_FRONTEND_CONFIG" ]; then
 fi
 [ -n "$FRONTEND_PREFERENCE" ] || FRONTEND_PREFERENCE=auto
 
-# rcS samples the configured selector hotkey and passes the result through /run.
-# Also perform a single fallback sample right before launching the frontend so
-# late presses or polled-driver cold-open latency are reliably caught once per boot.
+# Sample the configured selector hotkey once per boot right before launching
+# the frontend (honouring any /run/baseos-frontend-select.boot-request flag).
 if [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
 	: > /run/baseos-frontend-selector-boot-checked
 	if [ -e /run/baseos-frontend-select.boot-request ] || \
@@ -401,7 +403,13 @@ if [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" != auto ] &&
 					"$FRONTEND_PROGRAM_ROOT" >/dev/null 2>&1; then
 				BASEOS_FRONTEND_PATHMAP=$fast_pathmap
 				export BASEOS_FRONTEND_PATHMAP
-				if /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
+				# Native BaseOS frontends can declare paths_api=none to skip
+				# legacy card-root bind mounts on every boot.
+				_paths_api=
+				IFS= read -r _paths_api < "$fast_pathmap" 2>/dev/null || _paths_api=
+				if [ "$_paths_api" = "paths_api=none" ] && [ ! -e "$SD/.baseos/frontend-paths/active" ]; then
+					log "native frontend $SELECTED skips legacy path aliases (paths_api=none)"
+				elif /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
 					"$BASEOS_FRONTEND_PATHMAP" "$BASEOS_USERDATA_DIR" "$BASEOS_INSTANCE_DIR" >/dev/null 2>&1; then
 					log "shared Games/Saves and per-profile userdata paths applied for $SELECTED"
 				else
@@ -567,7 +575,11 @@ EOF
 							"$FRONTEND_PROGRAM_ROOT" >/dev/null 2>&1; then
 						BASEOS_FRONTEND_PATHMAP=$SD/.baseos/frontend-paths/$FRONTEND_PATHMAP_ID.conf
 						export BASEOS_FRONTEND_PATHMAP
-						if /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
+						_paths_api=
+						IFS= read -r _paths_api < "$BASEOS_FRONTEND_PATHMAP" 2>/dev/null || _paths_api=
+						if [ "$_paths_api" = "paths_api=none" ] && [ ! -e "$SD/.baseos/frontend-paths/active" ]; then
+							log "native frontend $SELECTED skips legacy path aliases (paths_api=none)"
+						elif /usr/sbin/baseos-frontend-paths apply "$SD" "$FRONTEND_PROGRAM_ROOT" \
 							"$BASEOS_FRONTEND_PATHMAP" "$BASEOS_USERDATA_DIR" "$BASEOS_INSTANCE_DIR" >/dev/null 2>&1; then
 							log "shared Games/Saves and per-profile userdata paths applied for $SELECTED"
 						else
@@ -644,8 +656,14 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -f "$LAUNCH" ]; then
 		# Keep BOOTTIME for the existing marker/budget. The split in the log
 		# uses the unadjusted clock so NTP cannot masquerade as boot work.
 		boot_pre= boot_post= boot_total=
-		if ! { [ -x /usr/sbin/boot-clock ] \
-			&& /usr/sbin/boot-clock > /run/boot-clock-handoff 2>/dev/null \
+		boot_clock_bin=
+		if [ -x /usr/bin/boot-clock ]; then
+			boot_clock_bin=/usr/bin/boot-clock
+		elif [ -x /usr/sbin/boot-clock ]; then
+			boot_clock_bin=/usr/sbin/boot-clock
+		fi
+		if ! { [ -n "$boot_clock_bin" ] \
+			&& "$boot_clock_bin" > /run/boot-clock-handoff 2>/dev/null \
 			&& read -r boot_uptime boot_pre boot_post boot_total < /run/boot-clock-handoff; }; then
 			boot_pre= boot_post= boot_total=
 			read -r boot_uptime boot_idle < /proc/uptime || boot_uptime=

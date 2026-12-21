@@ -19,9 +19,9 @@ wlan_present() {
 
 wlan_up() {
 	i=0
-	while [ "$i" -lt 12 ]; do
+	while [ "$i" -lt 60 ]; do
 		wlan_present && return 0
-		sleep 0.5
+		usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
 		i=$((i + 1))
 	done
 	return 1
@@ -153,8 +153,8 @@ fi
 
 # Wait briefly for SDIO host controller.
 i=0
-while [ "$i" -lt 15 ] && ! ls /sys/class/mmc_host/mmc* >/dev/null 2>&1; do
-	sleep 0.3
+while [ "$i" -lt 45 ] && ! ls /sys/class/mmc_host/mmc* >/dev/null 2>&1; do
+	usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
 	i=$((i + 1))
 done
 

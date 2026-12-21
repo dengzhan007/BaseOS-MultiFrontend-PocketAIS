@@ -1,6 +1,14 @@
 #!/bin/sh
 # Development conveniences (SSH, SFTP, ADB), started by rcS in the background.
 
+# Apply any deferred ssh_password hash before dropbear accepts logins.
+if [ -x /usr/sbin/baseos-config ] && [ -r /run/baseos-config-target ]; then
+	read -r _cfg_target < /run/baseos-config-target 2>/dev/null || _cfg_target=
+	if [ -f "$_cfg_target" ]; then
+		/usr/sbin/baseos-config --shadow-only "$_cfg_target" 2>/dev/null || :
+	fi
+fi
+
 # Persistent dropbear host keys on /data.
 mkdir -p /data/dropbear
 for t in rsa ed25519; do
