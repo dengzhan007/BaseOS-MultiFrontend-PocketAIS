@@ -185,6 +185,7 @@ jobs:
             work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
             work/pocket-ais/uImage.lz4
             boot/extlinux/extlinux.conf
+            work/pocket-ais/firmware/battery_*.bmp
           if-no-files-found: error
           retention-days: 14
 
