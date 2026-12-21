@@ -255,9 +255,25 @@ static int selector_token_to_codes(const char *tok, int *c1, int *c2,
     return 0;
 }
 
+static void log_kmsg_selector(const char *keys, int nfds, int held, int waited_ms)
+{
+    int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    char msg[192];
+    int n = snprintf(msg, sizeof(msg),
+                     "baseos: boot-selector-held keys=%s nfds=%d held=%d waited=%dms\n",
+                     keys ? keys : "", nfds, held, waited_ms);
+    if (n > 0) {
+        if ((size_t)n >= sizeof(msg)) n = (int)sizeof(msg) - 1;
+        ssize_t ignored = write(fd, msg, (size_t)n);
+        (void)ignored;
+    }
+    close(fd);
+}
+
 static int wait_any_key_held(const int *watch_codes, int watch_count,
                              const int *hat_axes, const int *hat_dirs, int hat_count,
-                             int max_wait_ms)
+                             int max_wait_ms, int *out_nfds, int *out_waited_ms)
 {
     int fds[MAX_INPUTS];
     unsigned long dev_keybits[MAX_INPUTS][(KEY_MAX + 8 * sizeof(unsigned long)) /
@@ -265,6 +281,9 @@ static int wait_any_key_held(const int *watch_codes, int watch_count,
     unsigned long dev_absbits[MAX_INPUTS][(ABS_MAX + 8 * sizeof(unsigned long)) /
                                           (8 * sizeof(unsigned long))];
     int nfds = 0;
+
+    if (out_nfds) *out_nfds = 0;
+    if (out_waited_ms) *out_waited_ms = 0;
 
     DIR *dir = opendir("/dev/input");
     if (!dir) return 0;
@@ -308,6 +327,7 @@ static int wait_any_key_held(const int *watch_codes, int watch_count,
     }
     closedir(dir);
 
+    if (out_nfds) *out_nfds = nfds;
     if (nfds == 0) return 0;
 
     /*
@@ -365,6 +385,7 @@ static int wait_any_key_held(const int *watch_codes, int watch_count,
         waited_ms += 15;
     }
 
+    if (out_waited_ms) *out_waited_ms = waited_ms;
     for (int f = 0; f < nfds; ++f) close(fds[f]);
     return held;
 }
@@ -419,7 +440,12 @@ static int boot_selector_held(const char *override_keys)
         watch_count = 2;
     }
 
-    return wait_any_key_held(watch_codes, watch_count, hat_axes, hat_dirs, hat_count, 90);
+    int nfds = 0, waited_ms = 0;
+    int held = wait_any_key_held(watch_codes, watch_count,
+                                 hat_axes, hat_dirs, hat_count,
+                                 250, &nfds, &waited_ms);
+    log_kmsg_selector(key_spec, nfds, held, waited_ms);
+    return held;
 }
 
 static uint32_t pack_channel(uint8_t c, struct fb_bitfield field)
@@ -2333,7 +2359,7 @@ static int run_ui(void)
 static int home_key_held(void)
 {
     const int home_code = BTN_MODE;
-    return wait_any_key_held(&home_code, 1, NULL, NULL, 0, 90);
+    return wait_any_key_held(&home_code, 1, NULL, NULL, 0, 150, NULL, NULL);
 }
 
 static int read_sysfs_line(const char *path, char *buf, size_t len)
