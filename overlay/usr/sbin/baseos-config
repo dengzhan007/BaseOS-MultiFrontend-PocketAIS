@@ -107,20 +107,28 @@ mkdir -p "$RUN"
 # Build shadow in RAM: the system image stays read-only, and TF1 supplies the
 # password again after updates. Never copy the cleartext into effective config.
 umask 077
-shadow_default="${BASEOS_SHADOW_DEFAULT:-/usr/share/baseos/shadow}"
+if [ -n "${BASEOS_SHADOW_DEFAULT:-}" ]; then
+	shadow_default="$BASEOS_SHADOW_DEFAULT"
+elif [ -r /usr/share/baseos/shadow ]; then
+	shadow_default=/usr/share/baseos/shadow
+else
+	shadow_default=/etc/shadow
+fi
 shadow_tmp="$RUN/shadow.tmp"
 trap 'rm -f "$shadow_tmp"' EXIT HUP INT TERM
-if [ -n "$password" ]; then
-	# -P reads a file descriptor, keeping the password out of process arguments.
-	hash="$(printf '%s\n' "$password" | "${BASEOS_MKPASSWD_BIN:-mkpasswd}" -m sha512 -P 0)"
-	case "$hash" in '$6$'*) ;; *) echo 'baseos-config: password hashing failed' >&2; exit 1 ;; esac
-	awk -F: -v OFS=: -v hash="$hash" '$1 == "root" { $2 = hash } { print }' \
-		"$shadow_default" > "$shadow_tmp"
-else
-	cat "$shadow_default" > "$shadow_tmp"
+if [ -r "$shadow_default" ]; then
+	if [ -n "$password" ]; then
+		# -P reads a file descriptor, keeping the password out of process arguments.
+		hash="$(printf '%s\n' "$password" | "${BASEOS_MKPASSWD_BIN:-mkpasswd}" -m sha512 -P 0)"
+		case "$hash" in '$6$'*) ;; *) echo 'baseos-config: password hashing failed' >&2; exit 1 ;; esac
+		awk -F: -v OFS=: -v hash="$hash" '$1 == "root" { $2 = hash } { print }' \
+			"$shadow_default" > "$shadow_tmp"
+	else
+		cat "$shadow_default" > "$shadow_tmp"
+	fi
+	chmod 600 "$shadow_tmp"
+	mv -f "$shadow_tmp" "$RUN/shadow"
 fi
-chmod 600 "$shadow_tmp"
-mv -f "$shadow_tmp" "$RUN/shadow"
 unset password
 umask 022
 printf '%s\n' "$name" > "$RUN/hostname"
