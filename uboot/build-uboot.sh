@@ -57,6 +57,8 @@ git -C "$SRC" apply --check "$HERE/uboot/patches/0006-pocket-ais-rk3562-sdmmc-50
 git -C "$SRC" apply "$HERE/uboot/patches/0006-pocket-ais-rk3562-sdmmc-50mhz-clock.patch"
 git -C "$SRC" apply --check "$HERE/uboot/patches/0007-pocket-ais-efi-gpt-cache-by-dev.patch"
 git -C "$SRC" apply "$HERE/uboot/patches/0007-pocket-ais-efi-gpt-cache-by-dev.patch"
+git -C "$SRC" apply --check "$HERE/uboot/patches/0008-pocket-ais-early-power-led.patch"
+git -C "$SRC" apply "$HERE/uboot/patches/0008-pocket-ais-early-power-led.patch"
 
 if [ "$MODE" = "falcon" ]; then
   git -C "$SRC" apply --check "$HERE/uboot/patches/0002-pocket-ais-spl-falcon-back-key-fallback.patch"

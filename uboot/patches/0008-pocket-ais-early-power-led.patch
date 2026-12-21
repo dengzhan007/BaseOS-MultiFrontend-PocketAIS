@@ -1,0 +1,31 @@
+--- a/board/rockchip/evb_rk3562/evb_rk3562.c
++++ b/board/rockchip/evb_rk3562/evb_rk3562.c
+@@ -55,8 +55,28 @@
+ 	return (dm_val == 0) || (raw_val == 0);
+ }
+ 
++static void pocket_ais_early_power_led_on(void)
++{
++	struct udevice *gpio_dev = NULL;
++
++	/*
++	 * Pocket AIS /power-leds (rk3562-ais.dtb):
++	 *   led-green: GPIO3_A0 (gpio3 @ 0xffac0000, pin 0, active-high)
++	 *   led-red:   GPIO3_A1 (gpio3 @ 0xffac0000, pin 1, active-high)
++	 * Light green power LED once charge_display() exits for normal boot
++	 * (~0.6 s after pressing Power instead of waiting ~5 s for Linux).
++	 */
++	if (uclass_get_device_by_seq(UCLASS_GPIO, 3, &gpio_dev) == 0 &&
++	    gpio_dev && gpio_get_ops(gpio_dev)) {
++		gpio_get_ops(gpio_dev)->direction_output(gpio_dev, 1, 0);
++		gpio_get_ops(gpio_dev)->direction_output(gpio_dev, 0, 1);
++	}
++}
++
+ int rk_board_late_init(void)
+ {
++	pocket_ais_early_power_led_on();
++
+ 	if (pocket_ais_back_key_held()) {
+ 		printf("[BaseOS] Back key held (GPIO2_A0=0): forcing stock eMMC (mmc0)\n");
+ 		env_set("boot_targets", "mmc0");
