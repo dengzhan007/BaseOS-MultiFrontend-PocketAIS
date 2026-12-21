@@ -47,6 +47,7 @@ CONFIG_LZ4=y
 # Disable unused USB host & storage drivers (HOME-key UMS is handled in Linux).
 # CONFIG_USB_XHCI_HCD is not set
 # CONFIG_USB_XHCI_DWC3 is not set
+# CONFIG_USB_DWC3_GENERIC is not set
 # CONFIG_USB_EHCI_HCD is not set
 # CONFIG_USB_EHCI_GENERIC is not set
 # CONFIG_USB_OHCI_HCD is not set
