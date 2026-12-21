@@ -205,7 +205,8 @@
  		if (ret == -ENODEV)
  			printf("Can't find PMIC\n");
 @@ -1170,6 +1179,9 @@
- 	/* Get fuel gauge and charger(If need) */\n 	ret = fg_charger_get_device(&priv->fg, &priv->charger);
+ 	/* Get fuel gauge and charger(If need) */
+ 	ret = fg_charger_get_device(&priv->fg, &priv->charger);
  	charge_display_trace("gauge", ret);
 +#ifdef CONFIG_ARCH_ROCKCHIP
 +	charge_display_trace("t_fg", (int)(baseos_cntvct_ms() - t0));
