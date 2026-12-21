@@ -34,7 +34,7 @@ jobs:
 
       - name: Check Python scripts & device profile
         run: |
-          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py
+          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py tools/gen_charge_bmp.py
           python3 tools/device_profile.py shell pocket-ais
 
       - name: Verify 143-system catalog, eMMC whitelist & runtime launchers
@@ -153,7 +153,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file lz4 u-boot-tools
+            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file lz4 u-boot-tools \
+            python3-pil fonts-inter
 
       - name: Build Pocket AIS release artifacts
         env:
@@ -185,6 +186,7 @@ jobs:
             work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
             work/pocket-ais/uImage.lz4
             boot/extlinux/extlinux.conf
+            work/pocket-ais/charge-bmp/battery_*.bmp
           if-no-files-found: error
           retention-days: 14
 

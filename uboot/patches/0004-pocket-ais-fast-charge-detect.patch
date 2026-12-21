@@ -10,7 +10,30 @@
  
  DECLARE_GLOBAL_DATA_PTR;
  
-@@ -1261,8 +1264,12 @@
+@@ -1227,6 +1230,22 @@
+ 		else
+ 			return NO_CHARGER;
+ 	} else {
++#ifdef CONFIG_RKIMG_BOOTLOADER
++		int boot_mode = rockchip_get_boot_mode();
++
++		if (boot_mode != BOOT_MODE_CHARGING &&
++		    boot_mode != BOOT_MODE_UNDEFINE) {
++			/*
++			 * Normal boot exits charge_animation immediately and
++			 * lets Linux handle USB charger detection; skip the
++			 * ~220 ms-per-call BC1.2 D+/D- poll in
++			 * rockchip_chg_get_type() (invoked in probe & get_soc).
++			 */
++			return (rk817_bat_read(battery, PMIC_SYS_STS) &
++				PLUG_IN_STS) ? POWER_SUPPLY_TYPE_USB
++					     : POWER_SUPPLY_TYPE_UNKNOWN;
++		}
++#endif
+ 		return rockchip_chg_get_type();
+ 	}
+ }
+@@ -1261,8 +1280,12 @@
  	/* Capture the initial decision once, without filling the trace on polls. */
  	if (!battery->power_trace_done) {
  		ulong start = get_timer(0);
@@ -25,39 +48,14 @@
  			mdelay(10);
  			online = rk817_bat_power_is_online(battery);
  		}
-@@ -1858,7 +1865,25 @@
- 	battery->remain_cap = rk817_bat_get_capacity_uah(battery);
- 	battery->rsoc = rk817_bat_get_rsoc(battery);
- 	battery->sm_linek = rk817_bat_calc_linek(battery);
-+#ifdef CONFIG_RKIMG_BOOTLOADER
-+	{
-+		int boot_mode = rockchip_get_boot_mode();
-+
-+		if (boot_mode != BOOT_MODE_CHARGING &&
-+		    boot_mode != BOOT_MODE_UNDEFINE) {
-+			/*
-+			 * Normal boot exits charge_animation immediately and
-+			 * lets Linux handle USB charger detection; skip the
-+			 * ~680 ms BC1.2 D+/D- poll in rockchip_chg_get_type().
-+			 */
-+			battery->chrg_type = NO_CHARGER;
-+		} else {
-+			battery->chrg_type = rk817_bat_get_charger_type(battery);
-+		}
-+	}
-+#else
- 	battery->chrg_type = rk817_bat_get_charger_type(battery);
-+#endif
- 	battery->finish_chrg_base = get_timer(0);
- 	battery->term_sig_base = get_timer(0);
- 
-@@ -1868,7 +1893,8 @@
- 
- 	if (battery->variant == RK817_ID) {
- 		rk817_bat_set_input_voltage(battery, VLIM_4500MV);
--		rk817_bat_charger_setting(battery, battery->chrg_type);
-+		if (battery->chrg_type != NO_CHARGER)
-+			rk817_bat_charger_setting(battery, battery->chrg_type);
- 	}
- 	DBG("voltage_k = %d, voltage_b = %d\n",
- 	    battery->voltage_k, battery->voltage_b);
+--- a/drivers/video/drm/rockchip_display.c
++++ b/drivers/video/drm/rockchip_display.c
+@@ -1471,7 +1471,7 @@
+ 		 * as plain files on the bootable partition, not in
+ 		 * resource.img.
+ 		 */
+-		if (len < 0)
++		if (len < 0 && bmp_name && !strncmp(bmp_name, "battery_", 8))
+ 			len = rockchip_read_distro_file(bmp_data, bmp_name,
+ 							MAX_IMAGE_BYTES);
+ #endif

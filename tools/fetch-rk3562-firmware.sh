@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetch verified RK3562 Pocket AIS boot firmware (U-Boot, Linux 5.10 Image,
-# rk3562-ais.dtb) from llj503/dArkOS4RK3562, plus RK915 and AIC8800 SDIO Wi-Fi
-# firmware blobs into work/<target>/firmware/.
+# rk3562-ais.dtb) from llj503/dArkOS4RK3562, plus RK915 and AIC8800 SDIO
+# Wi-Fi firmware blobs into work/<target>/firmware/.
 #
 # Usage: ./tools/fetch-rk3562-firmware.sh [target]
 # Optional:
