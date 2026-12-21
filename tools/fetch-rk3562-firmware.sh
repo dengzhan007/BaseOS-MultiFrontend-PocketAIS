@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetch verified RK3562 Pocket AIS boot firmware (U-Boot, Linux 5.10 Image,
-# rk3562-ais.dtb) from llj503/dArkOS4RK3562, plus RK915 and AIC8800 SDIO Wi-Fi
-# firmware blobs into work/<target>/firmware/.
+# rk3562-ais.dtb, battery_*.bmp) from llj503/dArkOS4RK3562, plus RK915 and
+# AIC8800 SDIO Wi-Fi firmware blobs into work/<target>/firmware/.
 #
 # Usage: ./tools/fetch-rk3562-firmware.sh [target]
 # Optional:
@@ -60,6 +60,9 @@ fetch_one() {
 fetch_one "$UBOOT_FILE" "uboot/$UBOOT_FILE"
 fetch_one "$KERNEL_FILE" "boot/$KERNEL_FILE"
 fetch_one "$DTB_FILE" "boot/$DTB_FILE"
+for bmp in battery_0.bmp battery_1.bmp battery_2.bmp battery_3.bmp battery_4.bmp battery_5.bmp battery_fail.bmp; do
+  fetch_one "$bmp" "boot/$bmp"
+done
 
 # Fetch RK915 + AIC8800 SDIO Wi-Fi firmware blobs (used by AISLPC RK3562 handhelds).
 if [ "${RK3562_SKIP_WIFI_FW:-0}" != "1" ]; then
