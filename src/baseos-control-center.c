@@ -255,6 +255,120 @@ static int selector_token_to_codes(const char *tok, int *c1, int *c2,
     return 0;
 }
 
+static int wait_any_key_held(const int *watch_codes, int watch_count,
+                             const int *hat_axes, const int *hat_dirs, int hat_count,
+                             int max_wait_ms)
+{
+    int fds[MAX_INPUTS];
+    unsigned long dev_keybits[MAX_INPUTS][(KEY_MAX + 8 * sizeof(unsigned long)) /
+                                          (8 * sizeof(unsigned long))];
+    unsigned long dev_absbits[MAX_INPUTS][(ABS_MAX + 8 * sizeof(unsigned long)) /
+                                          (8 * sizeof(unsigned long))];
+    int nfds = 0;
+
+    DIR *dir = opendir("/dev/input");
+    if (!dir) return 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL && nfds < MAX_INPUTS) {
+        char path[FIELD];
+        if (strncmp(de->d_name, "event", 5) != 0) continue;
+        if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >=
+            (int)sizeof(path)) continue;
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+
+        memset(dev_keybits[nfds], 0, sizeof(dev_keybits[nfds]));
+        memset(dev_absbits[nfds], 0, sizeof(dev_absbits[nfds]));
+        int match = 0;
+        if (watch_count > 0 &&
+            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(dev_keybits[nfds])),
+                  dev_keybits[nfds]) >= 0) {
+            for (int i = 0; i < watch_count; ++i) {
+                if (bit_set(dev_keybits[nfds], watch_codes[i])) {
+                    match = 1;
+                    break;
+                }
+            }
+        }
+        if (hat_count > 0 &&
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(dev_absbits[nfds])),
+                  dev_absbits[nfds]) >= 0) {
+            for (int i = 0; i < hat_count; ++i) {
+                if (bit_set(dev_absbits[nfds], hat_axes[i])) {
+                    match = 1;
+                    break;
+                }
+            }
+        }
+        if (match) {
+            fds[nfds++] = fd;
+        } else {
+            close(fd);
+        }
+    }
+    closedir(dir);
+
+    if (nfds == 0) return 0;
+
+    /*
+     * Polled input drivers (Pocket AIS rk3562-joystick: poll 16 ms, debounce 5 ms)
+     * only start their kernel poller once an evdev fd is held open. Keep matching
+     * fds open and sample over a short window so cold-boot checks in rcS (before
+     * any frontend opens event4) reliably observe held buttons.
+     */
+    int held = 0;
+    int waited_ms = 0;
+    for (;;) {
+        for (int f = 0; f < nfds && !held; ++f) {
+            struct input_event ev;
+            while (read(fds[f], &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+                if (ev.type == EV_KEY && ev.value != 0) {
+                    for (int i = 0; i < watch_count; ++i) {
+                        if ((int)ev.code == watch_codes[i]) {
+                            held = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (held) break;
+
+            if (watch_count > 0) {
+                unsigned long state[(KEY_MAX + 8 * sizeof(unsigned long)) /
+                                    (8 * sizeof(unsigned long))];
+                memset(state, 0, sizeof(state));
+                if (ioctl(fds[f], EVIOCGKEY(sizeof(state)), state) >= 0) {
+                    for (int i = 0; i < watch_count; ++i) {
+                        int code = watch_codes[i];
+                        if (bit_set(dev_keybits[f], code) && bit_set(state, code)) {
+                            held = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!held && hat_count > 0) {
+                for (int i = 0; i < hat_count; ++i) {
+                    struct input_absinfo ai;
+                    if (bit_set(dev_absbits[f], hat_axes[i]) &&
+                        ioctl(fds[f], EVIOCGABS(hat_axes[i]), &ai) == 0 &&
+                        ((hat_dirs[i] < 0 && ai.value < 0) ||
+                         (hat_dirs[i] > 0 && ai.value > 0))) {
+                        held = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (held || waited_ms >= max_wait_ms) break;
+        usleep(15000);
+        waited_ms += 15;
+    }
+
+    for (int f = 0; f < nfds; ++f) close(fds[f]);
+    return held;
+}
+
 static int boot_selector_held(const char *override_keys)
 {
     char key_spec[64] = "L1,R1";
@@ -305,58 +419,7 @@ static int boot_selector_held(const char *override_keys)
         watch_count = 2;
     }
 
-    DIR *dir = opendir("/dev/input");
-    struct dirent *de;
-    int held = 0;
-    if (!dir) return 0;
-
-    while ((de = readdir(dir)) != NULL && !held) {
-        char path[FIELD];
-        unsigned long keybits[(KEY_MAX + 8 * sizeof(unsigned long)) /
-                              (8 * sizeof(unsigned long))];
-        unsigned long state[(KEY_MAX + 8 * sizeof(unsigned long)) /
-                            (8 * sizeof(unsigned long))];
-        unsigned long absbits[(ABS_MAX + 8 * sizeof(unsigned long)) /
-                              (8 * sizeof(unsigned long))];
-        int fd;
-
-        if (strncmp(de->d_name, "event", 5) != 0) continue;
-        if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >=
-            (int)sizeof(path)) continue;
-        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-
-        memset(keybits, 0, sizeof(keybits));
-        memset(state, 0, sizeof(state));
-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
-            ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0) {
-            for (int i = 0; i < watch_count; ++i) {
-                int code = watch_codes[i];
-                if (bit_set(keybits, code) && bit_set(state, code)) {
-                    held = 1;
-                    break;
-                }
-            }
-        }
-        if (!held && hat_count > 0) {
-            memset(absbits, 0, sizeof(absbits));
-            if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0) {
-                for (int i = 0; i < hat_count; ++i) {
-                    struct input_absinfo ai;
-                    if (bit_set(absbits, hat_axes[i]) &&
-                        ioctl(fd, EVIOCGABS(hat_axes[i]), &ai) == 0 &&
-                        ((hat_dirs[i] < 0 && ai.value < 0) ||
-                         (hat_dirs[i] > 0 && ai.value > 0))) {
-                        held = 1;
-                        break;
-                    }
-                }
-            }
-        }
-        close(fd);
-    }
-    closedir(dir);
-    return held;
+    return wait_any_key_held(watch_codes, watch_count, hat_axes, hat_dirs, hat_count, 90);
 }
 
 static uint32_t pack_channel(uint8_t c, struct fb_bitfield field)
@@ -2269,36 +2332,8 @@ static int run_ui(void)
 
 static int home_key_held(void)
 {
-    DIR *dir = opendir("/dev/input");
-    struct dirent *de;
-    int held = 0;
-    if (!dir) return 0;
-
-    while ((de = readdir(dir)) != NULL) {
-        char path[FIELD];
-        unsigned long keybits[(KEY_MAX + 8 * sizeof(unsigned long)) /
-                              (8 * sizeof(unsigned long))];
-        unsigned long state[(KEY_MAX + 8 * sizeof(unsigned long)) /
-                            (8 * sizeof(unsigned long))];
-        int fd;
-        if (strncmp(de->d_name, "event", 5) != 0) continue;
-        if (snprintf(path, sizeof(path), "/dev/input/%s", de->d_name) >= (int)sizeof(path))
-            continue;
-        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-        memset(keybits, 0, sizeof(keybits));
-        memset(state, 0, sizeof(state));
-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
-            bit_set(keybits, BTN_MODE) &&
-            ioctl(fd, EVIOCGKEY(sizeof(state)), state) >= 0 &&
-            bit_set(state, BTN_MODE)) {
-            held = 1;
-        }
-        close(fd);
-        if (held) break;
-    }
-    closedir(dir);
-    return held;
+    const int home_code = BTN_MODE;
+    return wait_any_key_held(&home_code, 1, NULL, NULL, 0, 90);
 }
 
 static int read_sysfs_line(const char *path, char *buf, size_t len)
