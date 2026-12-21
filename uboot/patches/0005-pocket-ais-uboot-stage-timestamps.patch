@@ -177,7 +177,8 @@
 --- a/drivers/power/charge_animation.c
 +++ b/drivers/power/charge_animation.c
 @@ -1138,8 +1138,14 @@
- 	.show = charge_animation_show,\n };
+ 	.show = charge_animation_show,
+ };
  
 +#ifdef CONFIG_ARCH_ROCKCHIP
 +extern u32 baseos_cntvct_ms(void);
