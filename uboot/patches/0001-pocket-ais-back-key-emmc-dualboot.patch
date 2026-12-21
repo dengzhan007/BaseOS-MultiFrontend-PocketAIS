@@ -1,6 +1,6 @@
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,84 @@
+@@ -5,11 +5,86 @@
   */
  
  #include <common.h>
