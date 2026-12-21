@@ -3,11 +3,21 @@
 # mounted TF1 file; no argument (including USB-storage boots) means defaults.
 # Card contents are data, never shell code. Only non-secret settings survive in
 # /run/baseos.conf; /etc/hostname and /etc/hosts point at the runtime files.
+# Optional flags:
+#   --defer-shadow  Write /run/baseos.conf, hostname, hosts now; defer sha512
+#                   password hashing to /etc/init.d/dev before dropbear starts.
+#   --shadow-only   Only update /run/shadow from the configured ssh_password.
 set -eu
 export LC_ALL=C
 umask 022
 
-[ "$#" -le 1 ] || { echo "usage: baseos-config [FILE]" >&2; exit 2; }
+DEFER_SHADOW=0
+SHADOW_ONLY=0
+case "${1:-}" in
+	--defer-shadow) DEFER_SHADOW=1; shift ;;
+	--shadow-only)  SHADOW_ONLY=1; shift ;;
+esac
+[ "$#" -le 1 ] || { echo "usage: baseos-config [--defer-shadow|--shadow-only] [FILE]" >&2; exit 2; }
 CONFIG="${1:-/dev/null}"
 RUN="${BASEOS_RUN_ROOT:-/run}"
 HOSTNAME_BIN="${BASEOS_HOSTNAME_BIN:-/bin/hostname}"
@@ -17,10 +27,22 @@ valid_hostname() {
 	[ "${#1}" -le 63 ]
 }
 
-# The exact device ID distinguishes variants whose display/family names do
-# not. Read the baked metadata as data too; damaged/missing metadata is safe.
-default_name="$(awk '/^BASEOS_TARGET=/ { sub(/^BASEOS_TARGET=/, ""); print tolower($0); exit }' \
-	"${BASEOS_RELEASE_FILE:-/etc/baseos-release}" 2>/dev/null || true)"
+# Read BASEOS_TARGET in pure shell (avoids forking awk on every cold boot).
+default_name=""
+release_file="${BASEOS_RELEASE_FILE:-/etc/baseos-release}"
+if [ -r "$release_file" ]; then
+	while IFS= read -r rel_line || [ -n "$rel_line" ]; do
+		case "$rel_line" in
+			BASEOS_TARGET=*)
+				default_name=${rel_line#BASEOS_TARGET=}
+				break
+				;;
+		esac
+	done < "$release_file"
+fi
+case "$default_name" in
+	*[A-Z]*) default_name="$(printf '%s' "$default_name" | tr 'A-Z' 'a-z')" ;;
+esac
 valid_hostname "$default_name" || default_name=baseos
 name=$default_name
 mdns=true
@@ -117,20 +139,23 @@ fi
 shadow_tmp="$RUN/shadow.tmp"
 trap 'rm -f "$shadow_tmp"' EXIT HUP INT TERM
 if [ -r "$shadow_default" ]; then
-	if [ -n "$password" ]; then
+	if [ -n "$password" ] && [ "$DEFER_SHADOW" -eq 0 ]; then
 		# -P reads a file descriptor, keeping the password out of process arguments.
 		hash="$(printf '%s\n' "$password" | "${BASEOS_MKPASSWD_BIN:-mkpasswd}" -m sha512 -P 0)"
 		case "$hash" in '$6$'*) ;; *) echo 'baseos-config: password hashing failed' >&2; exit 1 ;; esac
 		awk -F: -v OFS=: -v hash="$hash" '$1 == "root" { $2 = hash } { print }' \
 			"$shadow_default" > "$shadow_tmp"
-	else
+		chmod 600 "$shadow_tmp"
+		mv -f "$shadow_tmp" "$RUN/shadow"
+	elif [ ! -e "$RUN/shadow" ] || [ "$SHADOW_ONLY" -eq 0 ] && [ "$DEFER_SHADOW" -eq 0 ]; then
 		cat "$shadow_default" > "$shadow_tmp"
+		chmod 600 "$shadow_tmp"
+		mv -f "$shadow_tmp" "$RUN/shadow"
 	fi
-	chmod 600 "$shadow_tmp"
-	mv -f "$shadow_tmp" "$RUN/shadow"
 fi
 unset password
 umask 022
+[ "$SHADOW_ONLY" -eq 0 ] || exit 0
 printf '%s\n' "$name" > "$RUN/hostname"
 printf '127.0.0.1 localhost %s\n::1 localhost\n' "$name" > "$RUN/hosts"
 printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\nfrontend_id=%s\nselector_key=%s\n' \
