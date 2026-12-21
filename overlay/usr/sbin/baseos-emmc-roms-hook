@@ -6,7 +6,8 @@
 # Safety guarantees:
 #   - Default policy is zero-write to eMMC until the user confirms on first setup
 #     (or explicitly invokes `baseos-emmc-roms-hook install`).
-#   - ONLY writes to the eMMC writable STORAGE partition (.config/autostart.sh);
+#   - ONLY writes to the eMMC writable STORAGE partition
+#     (.config/autostart/00-baseos-roms.sh and legacy .config/autostart.sh);
 #     NEVER touches eMMC bootloader, GPT, or read-only SYSTEM partition.
 #   - Preserves any existing autostart.sh content (with .baseos-bak backup) inside
 #     clearly tagged BEGIN/END markers for clean idempotent install & uninstall.
@@ -31,12 +32,15 @@ MOCK_STORAGE_DIR="${BASEOS_MOCK_EMMC_STORAGE_DIR:-}"
 print_explanation() {
   cat <<'EOF'
 检测到内置 eMMC 为 ROCKNIX 系原厂系统（AISOS / AisRock / AURKNIX）。
-是否安装「TF 卡游戏库共用脚本」到原系统的 /storage/.config/autostart.sh？
+是否安装「TF 卡游戏库共用脚本」到原系统的 /storage/.config/autostart/？
 
   [安装]
-    - 仅向原系统可写分区的 /storage/.config/autostart.sh 追加一段只认
-      LABEL=BASEOS-AIS 的挂载脚本（不触碰引导区、分区表和只读 SYSTEM）。
-    - 开机按住 Back 键切回原系统时，可直接识别并游玩本张 TF 卡中的游戏与 BIOS。
+    - 仅向原系统可写分区的 /storage/.config/autostart/00-baseos-roms.sh（并兼
+      容旧版 autostart.sh）写入只认 LABEL=BASEOS-AIS 的挂载脚本（不触碰引导区、
+      分区表和只读 SYSTEM）。
+    - 开机按住 Back 键切回原系统时，通过内存 tmpfs 视图将本卡 Roms/ 目录自动
+      转为小写并映射标准平台别名（FC→nes、SFC→snes、MD→megadrive、PS→psx 等），
+      原系统可直接识别并游玩本卡游戏与 BIOS，且不污染 TF 卡目录。
     - 拔卡或更换为其他 TF 卡时脚本自动跳过，对原系统零影响；随时可一键卸载。
 
   [不安装]
@@ -49,9 +53,15 @@ EOF
 emit_hook_block() {
   cat <<'EOF'
 # >>> BASEOS-AIS-TF-ROMS >>>
-# Auto-bind Pocket AIS BaseOS TF card (LABEL=BASEOS-AIS) into /storage/roms.
+# Auto-bind Pocket AIS BaseOS TF card (LABEL=BASEOS-AIS) into /storage/roms
+# via a clean tmpfs lowercase + ROCKNIX-alias view (zero pollution on TF card).
 # Strictly skips if LABEL=BASEOS-AIS is not inserted; safe when swapping TF cards.
 (
+  # Idempotent guard if a distro invokes both autostart/* and autostart.sh.
+  if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+    exit 0
+  fi
+
   _dev=""
   if [ -b /dev/disk/by-label/BASEOS-AIS ]; then
     _dev="$(readlink -f /dev/disk/by-label/BASEOS-AIS 2>/dev/null || echo /dev/disk/by-label/BASEOS-AIS)"
@@ -59,6 +69,7 @@ emit_hook_block() {
     _dev="$(blkid -L BASEOS-AIS 2>/dev/null || true)"
   fi
   [ -n "$_dev" ] && [ -b "$_dev" ] || exit 0
+
   # Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
   _mnt="$(awk -v d="$_dev" '$1 == d && $2 != "/storage/roms" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
   if [ -z "$_mnt" ]; then
@@ -66,21 +77,79 @@ emit_hook_block() {
     mkdir -p "$_mnt"
     mount -o rw,utf8 "$_dev" "$_mnt" 2>/dev/null || mount "$_dev" "$_mnt" 2>/dev/null || exit 0
   fi
+
   _roms=""
   for _c in "$_mnt/Roms" "$_mnt/roms"; do
     [ -d "$_c" ] && { _roms="$_c"; break; }
   done
   [ -n "$_roms" ] || exit 0
-  # Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms so BaseOS Roms/ takes over cleanly.
+
+  # Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms and expose a
+  # clean tmpfs view so case-sensitive frontends (RGBox / ES) match every platform.
   if grep -q ' /storage/roms ' /proc/mounts 2>/dev/null; then
     umount -l /storage/roms 2>/dev/null || true
   fi
   mkdir -p /storage/roms
-  mount --bind "$_roms" /storage/roms 2>/dev/null || exit 0
-  for _b in "$_mnt/BIOS" "$_mnt/bios"; do
+  mount -t tmpfs -o size=4M,mode=0755 tmpfs /storage/roms 2>/dev/null || exit 0
+
+  _bind_dir() {
+    _src="$1"
+    _dst="/storage/roms/$2"
+    [ -d "$_src" ] || return 0
+    if grep -q " $_dst " /proc/mounts 2>/dev/null; then
+      [ -n "$(ls -A "$_dst" 2>/dev/null)" ] && return 0
+      umount -l "$_dst" 2>/dev/null || true
+    fi
+    mkdir -p "$_dst"
+    mount --bind "$_src" "$_dst" 2>/dev/null || true
+  }
+
+  for _d in "$_roms"/*; do
+    [ -d "$_d" ] || continue
+    _name="${_d##*/}"
+    _low="$(printf '%s' "$_name" | tr 'A-Z' 'a-z')"
+    _bind_dir "$_d" "$_low"
+    case "$_low" in
+      fc) _bind_dir "$_d" nes ;;
+      sfc) _bind_dir "$_d" snes ;;
+      md) _bind_dir "$_d" megadrive ;;
+      ps|ps1) _bind_dir "$_d" psx ;;
+      dc) _bind_dir "$_d" dreamcast ;;
+      gg) _bind_dir "$_d" gamegear ;;
+      pce) _bind_dir "$_d" pcengine ;;
+      pcecd) _bind_dir "$_d" pcenginecd ;;
+      ss) _bind_dir "$_d" saturn ;;
+      sms) _bind_dir "$_d" mastersystem ;;
+      ws) _bind_dir "$_d" wonderswan ;;
+      wsc) _bind_dir "$_d" wonderswancolor ;;
+      pico|pico8) _bind_dir "$_d" pico-8 ;;
+      a2600) _bind_dir "$_d" atari2600 ;;
+      a7800) _bind_dir "$_d" atari7800 ;;
+      lynx) _bind_dir "$_d" atarilynx ;;
+    esac
+  done
+
+  for _b in "$_mnt/BIOS" "$_mnt/Bios" "$_mnt/bios"; do
     if [ -d "$_b" ]; then
-      mkdir -p /storage/roms/bios
-      grep -q ' /storage/roms/bios ' /proc/mounts 2>/dev/null || mount --bind "$_b" /storage/roms/bios 2>/dev/null || true
+      _bind_dir "$_b" bios
+      break
+    fi
+  done
+
+  for _ch in "$_mnt/Cheats" "$_mnt/cheats"; do
+    if [ -d "$_ch" ]; then
+      mkdir -p /storage/database/cht/TF-Cheats 2>/dev/null || true
+      grep -q ' /storage/database/cht/TF-Cheats ' /proc/mounts 2>/dev/null \
+        || mount --bind "$_ch" /storage/database/cht/TF-Cheats 2>/dev/null || true
+      break
+    fi
+  done
+
+  for _bz in "$_mnt/Bezels" "$_mnt/bezels"; do
+    if [ -d "$_bz" ]; then
+      mkdir -p /storage/overlays/flux-bezels 2>/dev/null || true
+      grep -q ' /storage/overlays/flux-bezels ' /proc/mounts 2>/dev/null \
+        || mount --bind "$_bz" /storage/overlays/flux-bezels 2>/dev/null || true
       break
     fi
   done
@@ -152,8 +221,8 @@ do_status() {
     return 0
   fi
   mount_emmc_storage || { echo "storage-unavailable"; return 1; }
-  cfg="$ACTIVE_STORAGE/.config/autostart.sh"
-  if [ -f "$cfg" ] && grep -qxF "$MARK_BEGIN" "$cfg"; then
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
+  if [ -f "$dropin" ] && grep -qxF "$MARK_BEGIN" "$dropin"; then
     echo "installed"
   else
     echo "not-installed"
@@ -166,25 +235,34 @@ do_install() {
     return 1
   fi
   mount_emmc_storage || { echo "baseos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
-  mkdir -p "$ACTIVE_STORAGE/.config"
+  mkdir -p "$ACTIVE_STORAGE/.config/autostart"
+
+  # 1. Primary hook for AISOS / ROCKNIX (/usr/bin/autostart runs .config/autostart/*).
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
+  dropin_tmp="$dropin.baseos-tmp"
+  printf '#!/bin/sh\n' > "$dropin_tmp"
+  emit_hook_block >> "$dropin_tmp"
+  chmod 0755 "$dropin_tmp"
+  mv "$dropin_tmp" "$dropin"
+
+  # 2. Legacy hook for older JELOS / LibreELEC images (.config/autostart.sh).
   cfg="$ACTIVE_STORAGE/.config/autostart.sh"
   tmp="$cfg.baseos-tmp"
-
   if [ -f "$cfg" ]; then
     [ -f "$cfg.baseos-bak" ] || cp "$cfg" "$cfg.baseos-bak"
     strip_hook_block "$cfg" "$tmp"
   else
     printf '#!/bin/sh\n' > "$tmp"
   fi
-
   printf '\n' >> "$tmp"
   emit_hook_block >> "$tmp"
   chmod 0755 "$tmp"
   mv "$tmp" "$cfg"
+
   mkdir -p "$DATA_DIR"
   echo "installed" > "$PROMPT_FLAG"
   rm -f "$PENDING_FLAG" 2>/dev/null || true
-  echo "baseos-emmc-roms-hook: installed into eMMC .config/autostart.sh (LABEL=BASEOS-AIS)"
+  echo "baseos-emmc-roms-hook: installed into eMMC .config/autostart/00-baseos-roms.sh (LABEL=BASEOS-AIS)"
 }
 
 do_uninstall() {
@@ -193,16 +271,25 @@ do_uninstall() {
     return 1
   fi
   mount_emmc_storage || { echo "baseos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
+  removed=0
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
+  if [ -f "$dropin" ]; then
+    rm -f "$dropin"
+    removed=1
+  fi
   cfg="$ACTIVE_STORAGE/.config/autostart.sh"
-  if [ ! -f "$cfg" ] || ! grep -qxF "$MARK_BEGIN" "$cfg"; then
+  if [ -f "$cfg" ] && grep -qxF "$MARK_BEGIN" "$cfg"; then
+    tmp="$cfg.baseos-tmp"
+    strip_hook_block "$cfg" "$tmp"
+    chmod 0755 "$tmp"
+    mv "$tmp" "$cfg"
+    removed=1
+  fi
+  if [ "$removed" -eq 0 ]; then
     echo "baseos-emmc-roms-hook: not installed"
     return 0
   fi
-  tmp="$cfg.baseos-tmp"
-  strip_hook_block "$cfg" "$tmp"
-  chmod 0755 "$tmp"
-  mv "$tmp" "$cfg"
-  echo "baseos-emmc-roms-hook: uninstalled from eMMC .config/autostart.sh"
+  echo "baseos-emmc-roms-hook: uninstalled from eMMC .config/autostart"
 }
 
 do_prompt_first_boot() {
