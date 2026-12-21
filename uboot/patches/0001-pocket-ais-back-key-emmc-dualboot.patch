@@ -1,6 +1,6 @@
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -5,11 +5,78 @@
+@@ -5,11 +5,84 @@
   */
  
  #include <common.h>
@@ -68,6 +68,14 @@
 +			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
 +	} else {
 +		env_set("boot_targets", "mmc1 mmc0");
++		/*
++		 * Place kernel_addr_r at 0x04000000 (64 MiB, 2 MiB aligned):
++		 *  - Non-overlapping source buffer for LZ4 uImage decompressing to 0x00400000
++		 *  - Still valid 2 MiB-aligned load address for legacy uncompressed /Image
++		 * Skip software CRC32 in bootm (verify=no) for faster LZ4 kernel boot.
++		 */
++		env_set("kernel_addr_r", "0x04000000");
++		env_set("verify", "no");
 +		/* Fast path: jump directly to BaseOS extlinux on TF card p1 (skipping boot_android/boot_fit/bootrkp). */
 +		env_set("bootcmd",
 +			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "
