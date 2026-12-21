@@ -255,14 +255,75 @@ static int selector_token_to_codes(const char *tok, int *c1, int *c2,
     return 0;
 }
 
-static void log_kmsg_selector(const char *keys, int nfds, int held, int waited_ms)
+static const char *selector_token_to_gpio_label(const char *tok)
+{
+    if (strcmp(tok, "L1") == 0)     return "BTN_L1";
+    if (strcmp(tok, "R1") == 0)     return "BTN_R1";
+    if (strcmp(tok, "A") == 0)      return "BTN_A";
+    if (strcmp(tok, "SELECT") == 0) return "BTN_SELECT";
+    if (strcmp(tok, "START") == 0)  return "BTN_START";
+    if (strcmp(tok, "UP") == 0)     return "BTN_DPAD_UP";
+    if (strcmp(tok, "HOME") == 0)   return "BTN_HOME";
+    return NULL;
+}
+
+/*
+ * Read raw hardware GPIO input level from /sys/kernel/debug/gpio.
+ * rk3562-joystick configures its 10 GPIO buttons as edge-triggered IRQs, so a
+ * button already held before kernel probe produces no falling edge and stays 0
+ * in evdev EVIOCGKEY until released and re-pressed. Reading debugfs gpio sees
+ * the live electrical state immediately (<1 ms) at cold boot.
+ */
+static int debugfs_gpio_any_held(const char *const *labels, int label_count)
+{
+    if (label_count <= 0) return 0;
+    FILE *fp = fopen("/sys/kernel/debug/gpio", "r");
+    if (!fp) return 0;
+    char line[256];
+    int held = 0;
+    while (!held && fgets(line, sizeof(line), fp)) {
+        char *bar = strchr(line, '|');
+        char *rparen = bar ? strchr(bar + 1, ')') : NULL;
+        if (!bar || !rparen) continue;
+
+        const char *lstart = bar + 1;
+        while (lstart < rparen && isspace((unsigned char)*lstart)) lstart++;
+        const char *lend = rparen;
+        while (lend > lstart && isspace((unsigned char)lend[-1])) lend--;
+        size_t llen = (size_t)(lend - lstart);
+        if (llen == 0) continue;
+
+        int matched = 0;
+        for (int i = 0; i < label_count; ++i) {
+            if (labels[i] && strlen(labels[i]) == llen &&
+                memcmp(lstart, labels[i], llen) == 0) {
+                matched = 1;
+                break;
+            }
+        }
+        if (!matched) continue;
+
+        char dir[16] = "", level[16] = "";
+        if (sscanf(rparen + 1, " %15s %15s", dir, level) != 2) continue;
+        if (strcmp(dir, "in") != 0) continue;
+
+        int active_low = strstr(rparen + 1, "ACTIVE LOW") != NULL;
+        if (active_low ? (strcmp(level, "lo") == 0) : (strcmp(level, "hi") == 0))
+            held = 1;
+    }
+    fclose(fp);
+    return held;
+}
+
+static void log_kmsg_selector(const char *keys, const char *source,
+                              int nfds, int held, int waited_ms)
 {
     int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
     char msg[192];
     int n = snprintf(msg, sizeof(msg),
-                     "baseos: boot-selector-held keys=%s nfds=%d held=%d waited=%dms\n",
-                     keys ? keys : "", nfds, held, waited_ms);
+                     "baseos: boot-selector-held keys=%s src=%s nfds=%d held=%d waited=%dms\n",
+                     keys ? keys : "", source ? source : "", nfds, held, waited_ms);
     if (n > 0) {
         if ((size_t)n >= sizeof(msg)) n = (int)sizeof(msg) - 1;
         ssize_t ignored = write(fd, msg, (size_t)n);
@@ -331,10 +392,8 @@ static int wait_any_key_held(const int *watch_codes, int watch_count,
     if (nfds == 0) return 0;
 
     /*
-     * Polled input drivers (Pocket AIS rk3562-joystick: poll 16 ms, debounce 5 ms)
-     * only start their kernel poller once an evdev fd is held open. Keep matching
-     * fds open and sample over a short window so cold-boot checks in rcS (before
-     * any frontend opens event4) reliably observe held buttons.
+     * Polled ADC inputs (B/X/Y/D-pad/L2/R2) start polling when an evdev fd is
+     * held open. Sample over a short window so cold-boot checks observe them.
      */
     int held = 0;
     int waited_ms = 0;
@@ -414,6 +473,8 @@ static int boot_selector_held(const char *override_keys)
     int watch_count = 0;
     int hat_axes[4], hat_dirs[4];
     int hat_count = 0;
+    const char *gpio_labels[4];
+    int gpio_count = 0;
 
     char copy[64];
     char *save = NULL, *tok;
@@ -430,6 +491,8 @@ static int boot_selector_held(const char *override_keys)
                 hat_dirs[hat_count] = hdir;
                 hat_count++;
             }
+            const char *glabel = selector_token_to_gpio_label(tok);
+            if (glabel && gpio_count < 4) gpio_labels[gpio_count++] = glabel;
             tok_n++;
         }
         tok = strtok_r(NULL, ",", &save);
@@ -438,13 +501,21 @@ static int boot_selector_held(const char *override_keys)
         watch_codes[0] = BTN_TL;
         watch_codes[1] = BTN_TR;
         watch_count = 2;
+        gpio_labels[0] = "BTN_L1";
+        gpio_labels[1] = "BTN_R1";
+        gpio_count = 2;
+    }
+
+    if (debugfs_gpio_any_held(gpio_labels, gpio_count)) {
+        log_kmsg_selector(key_spec, "gpio", gpio_count, 1, 0);
+        return 1;
     }
 
     int nfds = 0, waited_ms = 0;
     int held = wait_any_key_held(watch_codes, watch_count,
                                  hat_axes, hat_dirs, hat_count,
-                                 250, &nfds, &waited_ms);
-    log_kmsg_selector(key_spec, nfds, held, waited_ms);
+                                 120, &nfds, &waited_ms);
+    log_kmsg_selector(key_spec, "evdev", nfds, held, waited_ms);
     return held;
 }
 
@@ -2358,8 +2429,11 @@ static int run_ui(void)
 
 static int home_key_held(void)
 {
+    const char *home_gpio = "BTN_HOME";
+    if (debugfs_gpio_any_held(&home_gpio, 1))
+        return 1;
     const int home_code = BTN_MODE;
-    return wait_any_key_held(&home_code, 1, NULL, NULL, 0, 150, NULL, NULL);
+    return wait_any_key_held(&home_code, 1, NULL, NULL, 0, 90, NULL, NULL);
 }
 
 static int read_sysfs_line(const char *path, char *buf, size_t len)
