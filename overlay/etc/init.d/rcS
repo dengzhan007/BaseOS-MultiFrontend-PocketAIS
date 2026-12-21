@@ -41,32 +41,50 @@ if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p3 /data 2>/dev/null; then
 fi
 
 # Check for USB Mass Storage boot (HOME key + USB-C, or /data/usb-storage-next-boot).
-if [ -x /usr/sbin/baseos-usb-storage ] && /usr/sbin/baseos-usb-storage --should-enter; then
+# Fast path: check flag file and U-Boot cmdline first; skip spawning
+# baseos-control-center when U-Boot already sampled GPIO1_D4 (baseos.uboot_gpio=).
+_ums_enter=0
+read -r _boot_cmdline < /proc/cmdline 2>/dev/null || _boot_cmdline=
+if [ -f /data/usb-storage-next-boot ]; then
+	_ums_enter=1
+else
+	case " $_boot_cmdline " in
+		*" baseos.usb_storage=1 "*) _ums_enter=1 ;;
+		*" baseos.uboot_gpio="*)    _ums_enter=0 ;;
+		*)
+			if [ -x /usr/sbin/baseos-usb-storage ] && /usr/sbin/baseos-usb-storage --should-enter; then
+				_ums_enter=1
+			fi
+			;;
+	esac
+fi
+if [ "$_ums_enter" -eq 1 ]; then
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 	/bin/rm -f /data/usb-storage-next-boot 2>/dev/null || :
 	echo /dev/mmcblk1p4 > /run/usb-storage-device
 	/usr/sbin/baseos-usb-storage --start /dev/mmcblk1p4 >/dev/kmsg 2>&1 &
 fi
 
-# First-boot TF card p4 expansion, A/B .aisupd system update, early p4 mount,
-# baseos-config load, and boot selector hotkey sampling (skip p4 when PC owns it via UMS).
+# First-boot TF card p4 expansion, early p4 mount, A/B .aisupd system update,
+# and baseos-config load (skip p4 when PC owns it via UMS).
 if [ ! -s /run/usb-storage-device ]; then
-	[ -x /usr/sbin/expand-storage ] && /usr/sbin/expand-storage >/dev/kmsg 2>&1 || :
-	if [ -x /usr/sbin/baseos-update ]; then
-		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
-		[ -f /data/update/state ] && /usr/sbin/baseos-update boot-check >/dev/kmsg 2>&1 || :
-		/usr/sbin/baseos-update apply >/dev/kmsg 2>&1 || :
+	# Skip expand-storage once the current TF card size has already been expanded.
+	_need_expand=1
+	if [ -r /data/baseos/storage-expanded ] && [ -r /sys/block/mmcblk1/size ]; then
+		read -r _exp_sz < /data/baseos/storage-expanded 2>/dev/null || _exp_sz=
+		read -r _cur_sz < /sys/block/mmcblk1/size 2>/dev/null || _cur_sz=
+		[ -n "$_exp_sz" ] && [ "$_exp_sz" = "$_cur_sz" ] && _need_expand=0
 	fi
-	if [ ! -e /data/baseos/selftest-seeded ] && [ -x /usr/sbin/baseos-seed-selftest ]; then
-		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
-		/usr/sbin/baseos-seed-selftest >/dev/kmsg 2>&1 || :
+	if [ "$_need_expand" -eq 1 ] && [ -x /usr/sbin/expand-storage ]; then
+		/usr/sbin/expand-storage >/dev/kmsg 2>&1 || :
+		: > /run/baseos-mark-storage-expanded
 	fi
 
-	# Mount TF card data partition (p4) once so baseos-config reads baseos.conf
-	# before selector hotkey sampling; frontend-session retries if slow.
+	# Mount TF card data partition (p4) once before update/config checks so
+	# baseos-update never double-mounts p4 on normal boots.
 	[ -d /mnt/sdcard ] || /bin/mkdir -p /mnt/sdcard
 	if ! /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
-		for dev in /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
+		for dev in /dev/mmcblk1p4 /dev/disk/by-label/BASEOS-AIS; do
 			[ -b "$dev" ] || continue
 			/bin/mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" /mnt/sdcard 2>/dev/null && break
 			/bin/mount -t exfat -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
@@ -75,26 +93,40 @@ if [ ! -s /run/usb-storage-device ]; then
 	fi
 	[ "$(readlink /mnt/SDCARD 2>/dev/null)" = /mnt/sdcard ] || /bin/ln -sfn /mnt/sdcard /mnt/SDCARD
 
-	if /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
-		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /mnt/sdcard/baseos.conf 2>/dev/null || :
-	else
-		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /dev/null 2>/dev/null || :
+	# Keep /data read-only on normal boots; only remount rw and invoke
+	# baseos-update when a trial is active or an *.aisupd payload is present.
+	if [ -x /usr/sbin/baseos-update ]; then
+		_has_upd=0
+		for _u in /mnt/sdcard/*.aisupd; do
+			[ -f "$_u" ] && { _has_upd=1; break; }
+		done
+		if [ -f /data/update/state ] || [ "$_has_upd" -eq 1 ]; then
+			/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+			[ -f /data/update/state ] && /usr/sbin/baseos-update boot-check >/dev/kmsg 2>&1 || :
+			[ "$_has_upd" -eq 1 ] && /usr/sbin/baseos-update apply >/dev/kmsg 2>&1 || :
+		fi
 	fi
 
-	# Sample configured boot selector hotkey (default L1,R1) once via evdev.
-	if [ -x /usr/sbin/boot-selector-held ] && /usr/sbin/boot-selector-held; then
-		: > /run/baseos-frontend-select.boot-request
+	if [ ! -e /data/baseos/selftest-seeded ] && [ -x /usr/sbin/baseos-seed-selftest ]; then
+		/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+		/usr/sbin/baseos-seed-selftest >/dev/kmsg 2>&1 || :
+	fi
+
+	if /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
+		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config --defer-shadow /mnt/sdcard/baseos.conf 2>/dev/null || :
+	else
+		[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config --defer-shadow /dev/null 2>/dev/null || :
 	fi
 else
-	[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config /dev/null 2>/dev/null || :
+	[ -x /usr/sbin/baseos-config ] && /usr/sbin/baseos-config --defer-shadow /dev/null 2>/dev/null || :
 fi
 
-# RK817 shutdown guard (prevent reboot-on-poweroff) & initial audio path.
-/usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
-/usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
-
-# Apply saved fan policy (non-blocking).
-/usr/sbin/baseos-fan apply 2>/dev/null || :
+# RK817 shutdown guard, initial audio path, and saved fan policy (non-blocking).
+(
+	/usr/sbin/baseos-rk817-poweroff-prep --clear-only 2>/dev/null || :
+	/usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
+	/usr/sbin/baseos-fan apply 2>/dev/null || :
+) &
 
 # Setup LZ4 ZRAM in background (512 MiB default for 2GB RAM).
 (
@@ -105,11 +137,19 @@ fi
 	fi
 ) &
 
-# Deferred background services (2s grace after boot so first frame stays fast).
+# Deferred background services: start right after first frame (max 2s grace).
 (
-	/bin/sleep 2
+	_fw=0
+	while [ ! -s /run/boot-first-frame ] && [ "$_fw" -lt 20 ]; do
+		/bin/usleep 100000 2>/dev/null || /bin/sleep 1
+		_fw=$((_fw + 1))
+	done
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
-	/usr/sbin/baseos-fan apply 2>/dev/null || :
+	if [ -e /run/baseos-mark-storage-expanded ] && [ -r /sys/block/mmcblk1/size ]; then
+		/bin/mkdir -p /data/baseos 2>/dev/null || :
+		/bin/cat /sys/block/mmcblk1/size > /data/baseos/storage-expanded 2>/dev/null || :
+		/bin/rm -f /run/baseos-mark-storage-expanded 2>/dev/null || :
+	fi
 	/usr/sbin/baseos-rk817-audio watch >/dev/null 2>&1 &
 	/usr/sbin/baseos-ledd --daemon >/dev/null 2>&1 &
 	[ -x /etc/init.d/dev ] && /etc/init.d/dev >/dev/null 2>&1 &
