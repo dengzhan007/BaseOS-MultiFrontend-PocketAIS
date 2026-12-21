@@ -1,22 +1,34 @@
 # Stage 1: Standard Edition (TF-card only) U-Boot Kconfig fragment
 # Applied on top of rk3562_pocket_ais_defconfig.
 # Note: Rockchip's rk-u-boot references CONFIG_DEBUG_UART_BASE unconditionally
-# in arch/arm/mach-rockchip/param.c, so we silence boot chatter via
-# CONFIG_SILENT_CONSOLE + CONFIG_SYS_CONSOLE_INFO_QUIET + CONFIG_BOOTDELAY=0.
-# Setting CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH="" lets U-Boot load the
-# kernel DTB referenced by extlinux.conf (FDT /rk3562-ais.dtb) so the MIPI-DSI
-# panel and backlight initialize immediately in U-Boot instead of staying black
-# until Linux DRM probes.
+# in arch/arm/mach-rockchip/param.c, so we silence SPL and U-Boot Proper
+# console chatter via CONFIG_DISABLE_CONSOLE + CONFIG_SILENT_CONSOLE +
+# CONFIG_SYS_CONSOLE_INFO_QUIET + CONFIG_BOOTDELAY=0.
+# Setting CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH="/rk3562-ais.dtb" skips the
+# redundant extlinux.conf parse/mount inside rockchip_read_distro_dtb() while
+# preserving rk3562_charge_dtb_fixup() and MIPI-DSI panel init in U-Boot.
 CONFIG_BOOTDELAY=0
+CONFIG_DISABLE_CONSOLE=y
 CONFIG_SILENT_CONSOLE=y
 CONFIG_SYS_CONSOLE_INFO_QUIET=y
-CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH=""
+CONFIG_ROCKCHIP_EARLY_DISTRO_DTB_PATH="/rk3562-ais.dtb"
 CONFIG_ROCKCHIP_DISTRO_LOGO=y
 CONFIG_DM_CHARGE_DISPLAY=y
 CONFIG_CHARGE_ANIMATION=y
 CONFIG_SPL_AB=y
 CONFIG_SPL_GZIP=y
 CONFIG_LZ4=y
+
+# --- Stage 1 SPL & U-Boot Proper footprint trim (shrink uboot.img FIT read + init) ---
+# Pocket AIS does not use Secure Boot RSA/OTP, OP-TEE client TAs in U-Boot,
+# Fastboot, or RockUSB gadget (MaskROM is used for recovery).
+# CONFIG_SPL_RSA is not set
+# CONFIG_SPL_ROCKCHIP_SECURE_OTP is not set
+# CONFIG_OPTEE_CLIENT is not set
+# CONFIG_ANDROID_BOOT_IMAGE_HASH is not set
+# CONFIG_FASTBOOT_FLASH is not set
+# CONFIG_CMD_FASTBOOT is not set
+# CONFIG_CMD_ROCKUSB is not set
 
 # --- Boot-time & footprint trim (Pocket AIS has no Ethernet, SPI flash, USB host boot, or LVDS/RGB) ---
 # Keep CONFIG_CMD_PXE=y because cmd/pxe.c provides sysboot.
