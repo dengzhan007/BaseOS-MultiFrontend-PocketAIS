@@ -85,13 +85,13 @@ mcopy -i "$BOOT_IMG" "$DTB_IMG" "::/$PROFILE_DTB"
 mcopy -i "$BOOT_IMG" "$EXTLINUX" ::/extlinux/extlinux.conf
 dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none
 
-# 4. Populate p2: ext4 rootfs (slot A).
+# 4. Populate p2: read-only ext4 rootfs (slot A, no journal needed on ro mount).
 ROOTFS_DIR="$TMP/rootfs"
 mkdir -p "$ROOTFS_DIR"
 tar -xf "$ROOTFS_TAR" -C "$ROOTFS_DIR"
 ROOTFS_IMG="$TMP/rootfs.ext4"
 mke2fs -q -t ext4 -L rootfs -d "$ROOTFS_DIR" \
-  -O ^metadata_csum_seed,^orphan_file \
+  -O ^has_journal,^metadata_csum_seed,^orphan_file \
   "$ROOTFS_IMG" "${SLOT_SECTORS}s"
 dd if="$ROOTFS_IMG" of="$OUT" bs=512 seek="$SLOT_A_START" conv=notrunc status=none
 
