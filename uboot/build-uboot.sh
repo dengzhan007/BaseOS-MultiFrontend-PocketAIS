@@ -51,6 +51,8 @@ git -C "$SRC" apply --check "$HERE/uboot/patches/0003-pocket-ais-home-key-usb-st
 git -C "$SRC" apply "$HERE/uboot/patches/0003-pocket-ais-home-key-usb-storage.patch"
 git -C "$SRC" apply --check "$HERE/uboot/patches/0004-pocket-ais-fast-charge-detect.patch"
 git -C "$SRC" apply "$HERE/uboot/patches/0004-pocket-ais-fast-charge-detect.patch"
+git -C "$SRC" apply --check "$HERE/uboot/patches/0005-pocket-ais-uboot-stage-timestamps.patch"
+git -C "$SRC" apply "$HERE/uboot/patches/0005-pocket-ais-uboot-stage-timestamps.patch"
 
 if [ "$MODE" = "falcon" ]; then
   git -C "$SRC" apply --check "$HERE/uboot/patches/0002-pocket-ais-spl-falcon-back-key-fallback.patch"
@@ -102,7 +104,7 @@ fi
 make -C "$SRC" $MAKE_COMMON HOSTCC="gcc -fcommon" olddefconfig
 
 echo "Verifying key Kconfig symbols..."
-grep -E '^(CONFIG_SPL_KERNEL_BOOT|CONFIG_SPL_AB|CONFIG_SPL_GZIP|CONFIG_DM_CHARGE_DISPLAY|CONFIG_BOOTDELAY|# CONFIG_DEBUG_UART)' "$SRC/.config" || true
+grep -E '^(CONFIG_SPL_KERNEL_BOOT|CONFIG_SPL_AB|CONFIG_SPL_GZIP|CONFIG_LZ4|CONFIG_DM_CHARGE_DISPLAY|CONFIG_BOOTDELAY|# CONFIG_DEBUG_UART|# CONFIG_DM_ETH|# CONFIG_MTD|# CONFIG_USB_STORAGE)' "$SRC/.config" || true
 
 echo "Building U-Boot & SPL (ARCH=arm CROSS_COMPILE=$CROSS_COMPILE)..."
 NPROC="$(nproc 2>/dev/null || echo 4)"

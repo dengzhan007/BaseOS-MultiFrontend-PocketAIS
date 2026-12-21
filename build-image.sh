@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compose a flashable RK3562 Pocket AIS TF-card image (work/<target>/baseos-<target>.img).
 #
-# Runs completely rootless using mke2fs -d, mkfs.vfat, mtools, dd, and tools/mkgpt.py.
+# Runs completely rootless using mke2fs -d, mkfs.vfat, mtools, dd, lz4, mkimage, and tools/mkgpt.py.
 # Usage: ./build-image.sh [target]
 # Optional:
 #   BASEOS_UBOOT_BIN=/path/to/rk3562-uboot-16m.bin  Override bootloader blob
@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TARGET="${1:-pocket-ais}"
 eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
-for cmd in python3 dd truncate mkfs.vfat mcopy mmd mke2fs tar; do
+for cmd in python3 dd truncate mkfs.vfat mcopy mmd mke2fs tar lz4 mkimage; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "build-image: required tool missing: $cmd" >&2
     exit 1
@@ -63,6 +63,15 @@ rm -rf "$TMP"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# Compress ARM64 Linux Image with standard independent-block LZ4 frame (matching U-Boot ulz4fn)
+# and wrap as a legacy uImage targeting 0x00400000 (non-overlapping with kernel_addr_r=0x04000000).
+UIMAGE_LZ4="$WORK/uImage.lz4"
+lz4 -9 -f --no-frame-crc "$KERNEL_IMG" "$TMP/Image.lz4" >/dev/null
+mkimage -A arm64 -O linux -T kernel -C lz4 \
+  -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
+  -d "$TMP/Image.lz4" "$UIMAGE_LZ4" >/dev/null
+echo "Packaged LZ4 kernel: $(wc -c < "$KERNEL_IMG") B Image -> $(wc -c < "$UIMAGE_LZ4") B uImage.lz4"
+
 echo "Creating sparse image ($TOTAL_SECTORS sectors = $((TOTAL_SECTORS / 2048)) MiB)..."
 rm -f "$OUT"
 truncate -s $((TOTAL_SECTORS * 512)) "$OUT"
@@ -80,7 +89,7 @@ truncate -s $((BOOT_SECTORS * 512)) "$BOOT_IMG"
 mkfs.vfat -F 32 -n BASEOS_BOOT "$BOOT_IMG" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 mmd -i "$BOOT_IMG" ::/extlinux
-mcopy -i "$BOOT_IMG" "$KERNEL_IMG" ::/Image
+mcopy -i "$BOOT_IMG" "$UIMAGE_LZ4" ::/uImage.lz4
 mcopy -i "$BOOT_IMG" "$DTB_IMG" "::/$PROFILE_DTB"
 mcopy -i "$BOOT_IMG" "$EXTLINUX" ::/extlinux/extlinux.conf
 dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none

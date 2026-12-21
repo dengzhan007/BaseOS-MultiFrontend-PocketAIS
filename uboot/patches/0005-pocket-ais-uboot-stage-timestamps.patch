@@ -1,0 +1,76 @@
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -519,8 +519,24 @@ static void scan_run_cmd(void)
+ 	}
+ }
+ 
++static u32 baseos_ts_bi, baseos_ts_kdtb, baseos_ts_bli;
++static u32 baseos_ts_chg, baseos_ts_logo, baseos_ts_boot;
++
++static u32 baseos_cntvct_ms(void)
++{
++#ifdef CONFIG_ARM64
++	u64 cnt = 0;
++
++	asm volatile("mrs %0, cntvct_el0" : "=r"(cnt));
++	return (u32)(cnt / 24000ULL);
++#else
++	return 0;
++#endif
++}
++
+ int board_late_init(void)
+ {
++	baseos_ts_bli = baseos_cntvct_ms();
+ #ifdef CONFIG_ROCKCHIP_SET_ETHADDR
+ 	rockchip_set_ethaddr();
+ #endif
+@@ -572,6 +588,7 @@ int board_late_init(void)
+ 		if (!pocket_ais_home_held)
+ 			charge_display();
+ #endif
++		baseos_ts_chg = baseos_cntvct_ms();
+ 	}
+ 
+ #ifdef CONFIG_ROCKCHIP_MINIDUMP
+@@ -583,6 +600,7 @@ int board_late_init(void)
+ 	     !smp_event1(SEVT_3, STID_16))
+ 		rockchip_show_logo();
+ #endif
++	baseos_ts_logo = baseos_cntvct_ms();
+ 
+ #ifdef CONFIG_ROCKCHIP_EBOOK_DISPLAY
+ 	rockchip_ebook_show_uboot_logo();
+@@ -640,6 +658,7 @@ static void board_debug_init(void)
+ 
+ int board_init(void)
+ {
++	baseos_ts_bi = baseos_cntvct_ms();
+ 	smp_event1(SEVT_0, 0);
+ 
+ 	board_debug_init();
+@@ -658,6 +677,7 @@ int board_init(void)
+ #ifdef CONFIG_USING_KERNEL_DTB
+ 	init_kernel_dtb();
+ #endif
++	baseos_ts_kdtb = baseos_cntvct_ms();
+ 	early_download();
+ 
+ 	clks_probe();
+@@ -1593,6 +1613,16 @@ char *board_fdt_chosen_bootargs(void *fdt)
+ 		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
+ 		env_update("bootargs", arg);
+ 	}
++	{
++		char ts_arg[96];
++
++		baseos_ts_boot = baseos_cntvct_ms();
++		snprintf(ts_arg, sizeof(ts_arg),
++			 "baseos.uboot_ts=%u,%u,%u,%u,%u,%u",
++			 baseos_ts_bi, baseos_ts_kdtb, baseos_ts_bli,
++			 baseos_ts_chg, baseos_ts_logo, baseos_ts_boot);
++		env_update("bootargs", ts_arg);
++	}
+ 	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */
+ 	bootargs_add_android(verbose);
+ 

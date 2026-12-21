@@ -153,7 +153,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file
+            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file lz4 u-boot-tools
 
       - name: Build Pocket AIS release artifacts
         env:
@@ -174,6 +174,17 @@ jobs:
           path: |
             work/pocket-ais/baseos-pocket-ais-*.aisupd
             work/pocket-ais/firmware/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Pocket AIS U-Boot & boot bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseos-pocket-ais-uboot-boot-${{ github.run_number }}
+          path: |
+            work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
+            work/pocket-ais/uImage.lz4
+            boot/extlinux/extlinux.conf
           if-no-files-found: error
           retention-days: 14
 
