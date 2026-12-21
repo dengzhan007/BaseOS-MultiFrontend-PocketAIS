@@ -92,6 +92,11 @@ mmd -i "$BOOT_IMG" ::/extlinux
 mcopy -i "$BOOT_IMG" "$UIMAGE_LZ4" ::/uImage.lz4
 mcopy -i "$BOOT_IMG" "$DTB_IMG" "::/$PROFILE_DTB"
 mcopy -i "$BOOT_IMG" "$EXTLINUX" ::/extlinux/extlinux.conf
+for bmp in battery_0.bmp battery_1.bmp battery_2.bmp battery_3.bmp battery_4.bmp battery_5.bmp battery_fail.bmp; do
+  if [ -f "$FW_DIR/$bmp" ]; then
+    mcopy -i "$BOOT_IMG" "$FW_DIR/$bmp" "::/$bmp"
+  fi
+done
 dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none
 
 # 4. Populate p2: read-only ext4 rootfs (slot A, no journal needed on ro mount).
