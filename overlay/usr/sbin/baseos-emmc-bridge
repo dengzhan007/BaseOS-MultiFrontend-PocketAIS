@@ -2,7 +2,7 @@
 # baseos-emmc-bridge -- Read-only runtime bridge to stock AISOS / AisRock / AURKNIX on eMMC.
 # NEVER writes to /dev/mmcblk0. Dynamically scans all eMMC partitions (supporting
 # both single-OS p1/p2 and dual-OS p3/p4 layouts), mounts SYSTEM squashfs read-only
-# on demand, binds TF-card Roms/BIOS/Ports/Saves, and executes inside chroot.
+# on demand, binds TF-card Roms/BIOS/Ports/Saves/Cheats/Bezels, and executes inside chroot.
 #
 # Usage:
 #   baseos-emmc-bridge probe
@@ -72,25 +72,30 @@ bind_runtime_dirs() {
 		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
 		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
 	done
-	# Redirect writable storage, ROMs, BIOS, Ports, and Saves to TF card (never eMMC).
+	# Redirect writable storage, ROMs, BIOS, Ports, Saves, Cheats, and Bezels to TF card (never eMMC).
 	roms_src="$SD_ROOT/Roms"
 	[ -d "$roms_src" ] || [ ! -d "$SD_ROOT/Games" ] || roms_src="$SD_ROOT/Games"
 	ports_src="$SD_ROOT/Roms/PORTS"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/ports" ] || ports_src="$SD_ROOT/Roms/ports"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Games/Ports" ] || ports_src="$SD_ROOT/Games/Ports"
 	mkdir -p "$roms_src" "$ports_src" "$SD_ROOT/BIOS" "$SD_ROOT/Saves" \
-	         /run/emmc-storage/roms /run/emmc-storage/saves /run/emmc-storage/.config
+	         "$SD_ROOT/Cheats" "$SD_ROOT/Bezels" \
+	         /run/emmc-storage/roms /run/emmc-storage/saves \
+	         /run/emmc-storage/cheats /run/emmc-storage/bezels /run/emmc-storage/.config
 	is_mounted "$SYS_ROOT/storage" || mount --bind /run/emmc-storage "$SYS_ROOT/storage" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/roms" || mount --bind "$roms_src" "$SYS_ROOT/storage/roms" 2>/dev/null || :
 	mkdir -p "$SYS_ROOT/storage/roms/bios" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/roms/bios" || mount --bind "$SD_ROOT/BIOS" "$SYS_ROOT/storage/roms/bios" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/roms/ports" || mount --bind "$ports_src" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/saves" || mount --bind "$SD_ROOT/Saves" "$SYS_ROOT/storage/saves" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/cheats" || mount --bind "$SD_ROOT/Cheats" "$SYS_ROOT/storage/cheats" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/bezels" || mount --bind "$SD_ROOT/Bezels" "$SYS_ROOT/storage/bezels" 2>/dev/null || :
 }
 
 do_unmount() {
 	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage/roms/bios" \
-	         "$SYS_ROOT/storage/roms" "$SYS_ROOT/storage/saves" "$SYS_ROOT/storage" \
+	         "$SYS_ROOT/storage/roms" "$SYS_ROOT/storage/saves" \
+	         "$SYS_ROOT/storage/cheats" "$SYS_ROOT/storage/bezels" "$SYS_ROOT/storage" \
 	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
 	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
 		is_mounted "$m" && umount -l "$m" 2>/dev/null || :

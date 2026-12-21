@@ -54,3 +54,25 @@ for bios_cand in "$BASEOS_MNT/BIOS" "$BASEOS_MNT/bios"; do
     break
   fi
 done
+
+# Optionally expose TF-card Cheats/ as a subfolder without shadowing stock built-in cheat DB.
+for cheats_cand in "$BASEOS_MNT/Cheats" "$BASEOS_MNT/cheats"; do
+  if [ -d "$cheats_cand" ]; then
+    mkdir -p /storage/database/cht/TF-Cheats 2>/dev/null || true
+    if ! grep -q " /storage/database/cht/TF-Cheats " /proc/mounts 2>/dev/null; then
+      mount --bind "$cheats_cand" /storage/database/cht/TF-Cheats 2>/dev/null || true
+    fi
+    break
+  fi
+done
+
+# Optionally expose TF-card Bezels/ as a subfolder without shadowing stock overlays.
+for bezels_cand in "$BASEOS_MNT/Bezels" "$BASEOS_MNT/bezels"; do
+  if [ -d "$bezels_cand" ]; then
+    mkdir -p /storage/overlays/flux-bezels 2>/dev/null || true
+    if ! grep -q " /storage/overlays/flux-bezels " /proc/mounts 2>/dev/null; then
+      mount --bind "$bezels_cand" /storage/overlays/flux-bezels 2>/dev/null || true
+    fi
+    break
+  fi
+done
