@@ -1,12 +1,13 @@
 --- a/arch/arm/mach-rockchip/board.c
 +++ b/arch/arm/mach-rockchip/board.c
-@@ -519,8 +519,25 @@
+@@ -519,8 +519,26 @@
  	}
  }
  
 +static u32 baseos_ts_bi, baseos_ts_kdtb, baseos_ts_bli;
 +static u32 baseos_ts_chg, baseos_ts_logo, baseos_ts_boot;
 +u32 baseos_ts_kern, baseos_ts_fdt, baseos_ts_decomp;
++u32 baseos_ts_kdtb_read, baseos_ts_kdtb_live;
 +
 +u32 baseos_cntvct_ms(void)
 +{
@@ -26,7 +27,7 @@
  #ifdef CONFIG_ROCKCHIP_SET_ETHADDR
  	rockchip_set_ethaddr();
  #endif
-@@ -572,6 +589,7 @@
+@@ -572,6 +590,7 @@
  		if (!pocket_ais_home_held)
  			charge_display();
  #endif
@@ -34,7 +35,7 @@
  	}
  
  #ifdef CONFIG_ROCKCHIP_MINIDUMP
-@@ -583,6 +601,7 @@
+@@ -583,6 +602,7 @@
  	     !smp_event1(SEVT_3, STID_16))
  		rockchip_show_logo();
  #endif
@@ -42,7 +43,7 @@
  
  #ifdef CONFIG_ROCKCHIP_EBOOK_DISPLAY
  	rockchip_ebook_show_uboot_logo();
-@@ -640,6 +659,7 @@
+@@ -640,6 +660,7 @@
  
  int board_init(void)
  {
@@ -50,7 +51,7 @@
  	smp_event1(SEVT_0, 0);
  
  	board_debug_init();
-@@ -658,6 +678,7 @@
+@@ -658,6 +679,7 @@
  #ifdef CONFIG_USING_KERNEL_DTB
  	init_kernel_dtb();
  #endif
@@ -58,17 +59,18 @@
  	early_download();
  
  	clks_probe();
-@@ -1593,6 +1614,24 @@
+@@ -1593,6 +1615,28 @@
  		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
  		env_update("bootargs", arg);
  	}
 +	{
-+		char ts_arg[128];
++		char ts_arg[192];
 +		u32 base = baseos_ts_bi;
 +
 +		baseos_ts_boot = baseos_cntvct_ms();
 +		snprintf(ts_arg, sizeof(ts_arg),
-+			 "baseos.uboot_ts=%u,%u,%u,%u,%u,%u,%u,%u,%u",
++			 "baseos.uboot_ts=%u,%u,%u,%u,%u,%u,%u,%u,%u "
++			 "baseos.uboot_abs_bi=%u baseos.uboot_kdtb_ts=%u,%u",
 +			 (u32)(baseos_ts_bi - base),
 +			 (u32)(baseos_ts_kdtb - base),
 +			 (u32)(baseos_ts_bli - base),
@@ -77,12 +79,44 @@
 +			 (u32)(baseos_ts_kern - base),
 +			 (u32)(baseos_ts_fdt - base),
 +			 (u32)(baseos_ts_decomp - base),
-+			 (u32)(baseos_ts_boot - base));
++			 (u32)(baseos_ts_boot - base),
++			 baseos_ts_bi,
++			 baseos_ts_kdtb_read,
++			 baseos_ts_kdtb_live);
 +		env_update("bootargs", ts_arg);
 +	}
  	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */
  	bootargs_add_android(verbose);
  
+--- a/arch/arm/mach-rockchip/kernel_dtb.c
++++ b/arch/arm/mach-rockchip/kernel_dtb.c
+@@ -342,6 +342,9 @@
+ #ifndef CONFIG_USING_KERNEL_DTB_V2
+ 	void *ufdt_blob = (void *)gd->fdt_blob;
+ #endif
++	extern u32 baseos_cntvct_ms(void);
++	extern u32 baseos_ts_kdtb_read, baseos_ts_kdtb_live;
++	u32 t0 = baseos_cntvct_ms(), t1;
+ 	ulong fdt_addr = 0;
+ 	int ret = -ENODEV;
+ 
+@@ -382,6 +385,8 @@
+ 	}
+ 
+ dtb_okay:
++	t1 = baseos_cntvct_ms();
++	baseos_ts_kdtb_read = t1 - t0;
+ 	gd->fdt_blob = (void *)fdt_addr;
+ 	hotkey_run(HK_FDT);
+ 
+@@ -421,6 +426,7 @@
+ 	ret = boot_fdt_add_sysmem_rsv_regions((void *)gd->fdt_blob);
+ 	if (ret)
+ 		return ret;
++	baseos_ts_kdtb_live = baseos_cntvct_ms() - t1;
+ 
+ 	return 0;
+ }
 --- a/cmd/pxe.c
 +++ b/cmd/pxe.c
 @@ -613,6 +613,11 @@
