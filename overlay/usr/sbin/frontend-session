@@ -196,10 +196,12 @@ fi
 [ -n "$FRONTEND_PREFERENCE" ] || FRONTEND_PREFERENCE=auto
 
 # rcS samples the configured selector hotkey and passes the result through /run.
-# Consume it once so init respawns never reopen the selector unexpectedly.
+# Also perform a single fallback sample right before launching the frontend so
+# late presses or polled-driver cold-open latency are reliably caught once per boot.
 if [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
 	: > /run/baseos-frontend-selector-boot-checked
-	if [ -e /run/baseos-frontend-select.boot-request ]; then
+	if [ -e /run/baseos-frontend-select.boot-request ] || \
+	   { [ -x /usr/sbin/boot-selector-held ] && BASEOS_FRONTEND_CONFIG="$BASEOS_FRONTEND_CONFIG" /usr/sbin/boot-selector-held; }; then
 		rm -f /run/baseos-frontend-select.boot-request
 		log "boot selector requested by hotkey"
 		: > /run/baseos-frontend-selector-shown
