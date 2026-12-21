@@ -15,3 +15,51 @@ CONFIG_DM_CHARGE_DISPLAY=y
 CONFIG_CHARGE_ANIMATION=y
 CONFIG_SPL_AB=y
 CONFIG_SPL_GZIP=y
+CONFIG_LZ4=y
+
+# --- Boot-time & footprint trim (Pocket AIS has no Ethernet, SPI flash, USB host boot, or LVDS/RGB) ---
+# Keep CONFIG_CMD_PXE=y because cmd/pxe.c provides sysboot.
+# Disable unused Ethernet drivers.
+# CONFIG_DM_ETH is not set
+# CONFIG_DM_ETH_PHY is not set
+# CONFIG_DWC_ETH_QOS is not set
+# CONFIG_GMAC_ROCKCHIP is not set
+# CONFIG_CMD_DHCP is not set
+# CONFIG_CMD_TFTPBOOT is not set
+
+# Disable unused SPI NOR / SPI NAND / MTD in both SPL and U-Boot Proper.
+# CONFIG_SPL_MTD_SUPPORT is not set
+# CONFIG_SPL_SPI_FLASH_SUPPORT is not set
+# CONFIG_SPL_SPI_SUPPORT is not set
+# CONFIG_SPL_SPI_FLASH_MTD is not set
+# CONFIG_MTD is not set
+# CONFIG_MTD_BLK is not set
+# CONFIG_MTD_DEVICE is not set
+# CONFIG_MTD_SPI_NAND is not set
+# CONFIG_SPI_FLASH is not set
+# CONFIG_SPI_FLASH_MTD is not set
+# CONFIG_ROCKCHIP_SFC is not set
+# CONFIG_CMD_MTD is not set
+# CONFIG_CMD_MTD_BLK is not set
+# CONFIG_CMD_SF is not set
+# CONFIG_CMD_SPI is not set
+
+# Disable unused USB host & storage drivers (HOME-key UMS is handled in Linux).
+# CONFIG_USB_XHCI_HCD is not set
+# CONFIG_USB_XHCI_DWC3 is not set
+# CONFIG_USB_EHCI_HCD is not set
+# CONFIG_USB_EHCI_GENERIC is not set
+# CONFIG_USB_OHCI_HCD is not set
+# CONFIG_USB_OHCI_GENERIC is not set
+# CONFIG_USB_STORAGE is not set
+# CONFIG_CMD_USB is not set
+# CONFIG_ROCKCHIP_USB_BOOT is not set
+
+# Disable unused display bridges (Pocket AIS uses MIPI-DSI only).
+# CONFIG_DRM_ROCKCHIP_LVDS is not set
+# CONFIG_DRM_ROCKCHIP_RGB is not set
+
+# Skip avoidable boot-time probes (RNG seed, nonexistent security partition, minidump).
+# CONFIG_BOARD_RNG_SEED is not set
+# CONFIG_OPTEE_ALWAYS_USE_SECURITY_PARTITION is not set
+# CONFIG_ROCKCHIP_MINIDUMP is not set
