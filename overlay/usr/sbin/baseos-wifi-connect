@@ -1,7 +1,8 @@
 #!/bin/sh
-# baseos-wifi-connect -- Connect wlan0 using /mnt/sdcard/wifi.conf or /data/wpa_supplicant.conf.
+# baseos-wifi-connect -- Connect wlan0 using /data/wpa_supplicant.conf and optional /mnt/sdcard/wifi.conf.
 #
-# /mnt/sdcard/wifi.conf supports two formats:
+# Supports unlimited saved Wi-Fi networks in /data/wpa_supplicant.conf.
+# /mnt/sdcard/wifi.conf supports two formats (seeded/merged without wiping existing saved networks):
 #   1) Simple key=value:
 #        SSID=MyNetwork
 #        PSK=MyPassword
@@ -18,30 +19,87 @@ STATUS_FILE="/run/wifi-status"
 [ -d "/sys/class/net/$IFACE" ] || exit 1
 command -v wpa_supplicant >/dev/null 2>&1 || exit 1
 
-build_wpa_conf() {
+sanitize_wpa_conf() {
+	src="$1"
+	dst="$2"
+	tmp="${dst}.tmp"
+	{
+		grep -q '^[[:space:]]*ctrl_interface=' "$src" 2>/dev/null || echo "ctrl_interface=/run/wpa_supplicant"
+		grep -q '^[[:space:]]*update_config=' "$src" 2>/dev/null || echo "update_config=1"
+		# Strip disabled=1 so all saved networks remain eligible for auto-connect.
+		sed '/^[[:space:]]*disabled[[:space:]]*=[[:space:]]*1[[:space:]]*$/d' "$src"
+	} > "$tmp"
+	mv -f "$tmp" "$dst"
+	chmod 600 "$dst" 2>/dev/null || :
+}
+
+merge_sd_conf() {
 	src="$1"
 	if grep -q 'network=' "$src" 2>/dev/null; then
-		cp "$src" "$RUN_CONF"
+		if [ ! -f "$RUN_CONF" ]; then
+			sanitize_wpa_conf "$src" "$RUN_CONF"
+			return 0
+		fi
+		# Append any network blocks from wifi.conf whose ssid is not already present.
+		awk '
+			NR==FNR {
+				if ($0 ~ /^[[:space:]]*ssid=/) {
+					s=$0
+					sub(/^[[:space:]]*ssid=/, "", s)
+					sub(/[[:space:]]*$/, "", s)
+					seen[s]=1
+				}
+				next
+			}
+			/^[[:space:]]*network[[:space:]]*=[[:space:]]*\{/ {
+				in_blk=1; blk=$0 "\n"; blk_ssid=""; next
+			}
+			in_blk {
+				if ($0 ~ /^[[:space:]]*disabled[[:space:]]*=[[:space:]]*1[[:space:]]*$/) next
+				blk=blk $0 "\n"
+				if ($0 ~ /^[[:space:]]*ssid=/) {
+					s=$0
+					sub(/^[[:space:]]*ssid=/, "", s)
+					sub(/[[:space:]]*$/, "", s)
+					blk_ssid=s
+				}
+				if ($0 ~ /^[[:space:]]*\}[[:space:]]*$/) {
+					in_blk=0
+					if (blk_ssid != "" && !(blk_ssid in seen)) {
+						printf "%s", blk
+						seen[blk_ssid]=1
+					}
+				}
+			}
+		' "$RUN_CONF" "$src" >> "$RUN_CONF"
 		return 0
 	fi
+
 	ssid="$(sed -n 's/^[[:space:]]*SSID[[:space:]]*=[[:space:]]*//p' "$src" | head -n 1 | tr -d '\r')"
 	psk="$(sed -n 's/^[[:space:]]*PSK[[:space:]]*=[[:space:]]*//p' "$src" | head -n 1 | tr -d '\r')"
 	# Strip optional matching double quotes
 	ssid="${ssid#\"}"; ssid="${ssid%\"}"
 	psk="${psk#\"}"; psk="${psk%\"}"
 	[ -n "$ssid" ] || return 1
-	{
-		echo "ctrl_interface=/run/wpa_supplicant"
-		echo "update_config=1"
-		echo "network={"
-		printf '    ssid="%s"\n' "$ssid"
-		if [ -n "$psk" ]; then
-			printf '    psk="%s"\n' "$psk"
-		else
-			echo "    key_mgmt=NONE"
-		fi
-		echo "}"
-	} > "$RUN_CONF"
+
+	if [ ! -f "$RUN_CONF" ]; then
+		{
+			echo "ctrl_interface=/run/wpa_supplicant"
+			echo "update_config=1"
+		} > "$RUN_CONF"
+	fi
+	if ! grep -Fq "ssid=\"$ssid\"" "$RUN_CONF" 2>/dev/null; then
+		{
+			echo "network={"
+			printf '    ssid="%s"\n' "$ssid"
+			if [ -n "$psk" ]; then
+				printf '    psk="%s"\n' "$psk"
+			else
+				echo "    key_mgmt=NONE"
+			fi
+			echo "}"
+		} >> "$RUN_CONF"
+	fi
 	chmod 600 "$RUN_CONF" 2>/dev/null || :
 	return 0
 }
@@ -53,14 +111,20 @@ while [ "$i" -lt 10 ] && [ ! -f "$SD_CONF" ] && [ ! -f "$DATA_CONF" ]; do
 	i=$((i + 1))
 done
 
-if [ -f "$SD_CONF" ] && build_wpa_conf "$SD_CONF"; then
-	[ -w /data ] && cp "$RUN_CONF" "$DATA_CONF" 2>/dev/null || :
-elif [ -f "$DATA_CONF" ]; then
-	cp "$DATA_CONF" "$RUN_CONF"
-else
+rm -f "$RUN_CONF"
+if [ -f "$DATA_CONF" ]; then
+	sanitize_wpa_conf "$DATA_CONF" "$RUN_CONF"
+fi
+if [ -f "$SD_CONF" ]; then
+	merge_sd_conf "$SD_CONF" || :
+fi
+
+if [ ! -f "$RUN_CONF" ]; then
 	echo "unconfigured" > "$STATUS_FILE"
 	exit 0
 fi
+
+[ -w /data ] && cp "$RUN_CONF" "$DATA_CONF" 2>/dev/null && chmod 600 "$DATA_CONF" 2>/dev/null || :
 
 ip link set "$IFACE" up 2>/dev/null || :
 
@@ -74,6 +138,7 @@ wpa_supplicant -B -i "$IFACE" -c "$RUN_CONF" >/dev/null 2>&1 || {
 	echo "wpa_failed" > "$STATUS_FILE"
 	exit 1
 }
+command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$IFACE" enable_network all >/dev/null 2>&1 || :
 
 # Start DHCP client in background.
 if [ -f "/run/udhcpc-$IFACE.pid" ]; then
