@@ -1,10 +1,11 @@
 --- a/disk/part_efi.c
 +++ b/disk/part_efi.c
-@@ -313,31 +313,37 @@
+@@ -313,31 +313,40 @@
  {
  	static gpt_entry *gpt_pte = NULL;
  	static gpt_header *gpt_head = NULL;
 -	int sector, b_gpt_nsec = 0x22;
++	static struct blk_desc *cached_dev_desc = NULL;
 +	static enum if_type cached_if_type = IF_TYPE_UNKNOWN;
 +	static int cached_devnum = -1;
 +	static lbaint_t cached_rawlba;
@@ -25,15 +26,17 @@
  	/*
 -	 * We suppose different dev have different size, eg. emmc vs sd
 -	 * free the pte first if exist and then will malloc and init a new one.
-+	 * Cache GPT header/PTE by actual block device identity instead of
++	 * Cache GPT header/PTE by block device descriptor + identity instead of
 +	 * comparing last_usable_lba + b_gpt_nsec against rawlba (which misses
 +	 * on every call whenever an image GPT is smaller than the SD card,
-+	 * forcing 127 full GPT re-reads per 'part list').
++	 * forcing 127 full GPT re-reads per 'part list'). Including dev_desc
++	 * also refreshes after mmc_dm_reinit() so sig_type/guid_sig stay valid.
  	 */
 -	if (gpt_head && (gpt_head->last_usable_lba + b_gpt_nsec) != dev_desc->rawlba) {
 -		if (dev_desc->rawblksz == 4096) {
 +	if (gpt_pte &&
-+	    (cached_if_type != dev_desc->if_type ||
++	    (cached_dev_desc != dev_desc ||
++	     cached_if_type != dev_desc->if_type ||
 +	     cached_devnum != dev_desc->devnum ||
 +	     cached_rawlba != dev_desc->rawlba ||
 +	     cached_rawblksz != dev_desc->rawblksz)) {
@@ -48,10 +51,11 @@
  		gpt_pte = NULL;
  	}
  
-@@ -362,6 +368,11 @@
+@@ -362,6 +371,12 @@
  		}
  	}
  
++	cached_dev_desc = dev_desc;
 +	cached_if_type = dev_desc->if_type;
 +	cached_devnum = dev_desc->devnum;
 +	cached_rawlba = dev_desc->rawlba;
