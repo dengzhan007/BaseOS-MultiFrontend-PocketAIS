@@ -1,16 +1,63 @@
 --- a/drivers/power/fuel_gauge/fg_rk817.c
 +++ b/drivers/power/fuel_gauge/fg_rk817.c
-@@ -1260,8 +1260,12 @@
+@@ -17,6 +17,9 @@
+ #include <power/fuel_gauge.h>
+ #include <power/rk8xx_pmic.h>
+ #include <linux/usb/phy-rockchip-usb2.h>
++#ifdef CONFIG_RKIMG_BOOTLOADER
++#include <boot_rkimg.h>
++#endif
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -1261,8 +1264,12 @@
  	/* Capture the initial decision once, without filling the trace on polls. */
  	if (!battery->power_trace_done) {
  		ulong start = get_timer(0);
+-
+-		while (!online && get_timer(start) < battery->charger_detect_timeout_ms) {
 +		int on_src = rk817_bat_read(battery, RK817_ON_SOURCE);
 +		bool skip_wait = (on_src >= 0) && (on_src & 0x80) &&
 +				 !(on_src & 0x40) && (battery->voltage_usb < 2000);
- 
--		while (!online && get_timer(start) < battery->charger_detect_timeout_ms) {
++
 +		while (!online && !skip_wait &&
 +		       get_timer(start) < battery->charger_detect_timeout_ms) {
  			mdelay(10);
  			online = rk817_bat_power_is_online(battery);
  		}
+@@ -1858,7 +1865,25 @@
+ 	battery->remain_cap = rk817_bat_get_capacity_uah(battery);
+ 	battery->rsoc = rk817_bat_get_rsoc(battery);
+ 	battery->sm_linek = rk817_bat_calc_linek(battery);
++#ifdef CONFIG_RKIMG_BOOTLOADER
++	{
++		int boot_mode = rockchip_get_boot_mode();
++
++		if (boot_mode != BOOT_MODE_CHARGING &&
++		    boot_mode != BOOT_MODE_UNDEFINE) {
++			/*
++			 * Normal boot exits charge_animation immediately and
++			 * lets Linux handle USB charger detection; skip the
++			 * ~680 ms BC1.2 D+/D- poll in rockchip_chg_get_type().
++			 */
++			battery->chrg_type = NO_CHARGER;
++		} else {
++			battery->chrg_type = rk817_bat_get_charger_type(battery);
++		}
++	}
++#else
+ 	battery->chrg_type = rk817_bat_get_charger_type(battery);
++#endif
+ 	battery->finish_chrg_base = get_timer(0);
+ 	battery->term_sig_base = get_timer(0);
+ 
+@@ -1868,7 +1893,8 @@
+ 
+ 	if (battery->variant == RK817_ID) {
+ 		rk817_bat_set_input_voltage(battery, VLIM_4500MV);
+-		rk817_bat_charger_setting(battery, battery->chrg_type);
++		if (battery->chrg_type != NO_CHARGER)
++			rk817_bat_charger_setting(battery, battery->chrg_type);
+ 	}
+ 	DBG("voltage_k = %d, voltage_b = %d\n",
+ 	    battery->voltage_k, battery->voltage_b);
