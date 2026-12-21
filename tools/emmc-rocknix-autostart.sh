@@ -1,9 +1,17 @@
 #!/bin/sh
 # Universal ROCKNIX-lineage eMMC autostart hook for sharing a Pocket AIS BaseOS TF card.
 #
+# Install path on AISOS / ROCKNIX: /storage/.config/autostart/00-baseos-roms.sh (chmod +x)
+# (Legacy JELOS/LibreELEC images can also call it from /storage/.config/autostart.sh.)
+#
 # Compatible with: AISOS, AisRock, AURKNIX, ROCKNIX, JELOS (and AISOS+AisRock dual image).
 # Strict label match: ONLY activates when a TF card with LABEL=BASEOS-AIS is inserted.
 # Swapping to any other TF card (or removing the TF card) exits cleanly with zero effect.
+
+# Idempotent guard if a distro invokes both autostart/* and autostart.sh.
+if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+  exit 0
+fi
 
 BASEOS_LABEL="BASEOS-AIS"
 BASEOS_DEV=""
@@ -36,21 +44,57 @@ for cand in "$BASEOS_MNT/Roms" "$BASEOS_MNT/roms"; do
 done
 [ -n "$ROMS_SRC" ] || exit 0
 
-# Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms before binding BaseOS Roms/.
+# Detach AISOS/ROCKNIX automount's bind or overlay on /storage/roms and expose a
+# clean tmpfs view so case-sensitive frontends (RGBox / ES) match every platform
+# without creating empty directories on the TF card.
 if grep -q " /storage/roms " /proc/mounts 2>/dev/null; then
   umount -l /storage/roms 2>/dev/null || true
 fi
 
 mkdir -p /storage/roms
-mount --bind "$ROMS_SRC" /storage/roms 2>/dev/null || exit 0
+mount -t tmpfs -o size=4M,mode=0755 tmpfs /storage/roms 2>/dev/null || exit 0
 
-# Optionally bind BIOS folder into /storage/roms/bios if present and not already mounted.
-for bios_cand in "$BASEOS_MNT/BIOS" "$BASEOS_MNT/bios"; do
+bind_dir() {
+  _src="$1"
+  _dst="/storage/roms/$2"
+  [ -d "$_src" ] || return 0
+  if grep -q " $_dst " /proc/mounts 2>/dev/null; then
+    [ -n "$(ls -A "$_dst" 2>/dev/null)" ] && return 0
+    umount -l "$_dst" 2>/dev/null || true
+  fi
+  mkdir -p "$_dst"
+  mount --bind "$_src" "$_dst" 2>/dev/null || true
+}
+
+for d in "$ROMS_SRC"/*; do
+  [ -d "$d" ] || continue
+  name="${d##*/}"
+  low="$(printf '%s' "$name" | tr 'A-Z' 'a-z')"
+  bind_dir "$d" "$low"
+  case "$low" in
+    fc) bind_dir "$d" nes ;;
+    sfc) bind_dir "$d" snes ;;
+    md) bind_dir "$d" megadrive ;;
+    ps|ps1) bind_dir "$d" psx ;;
+    dc) bind_dir "$d" dreamcast ;;
+    gg) bind_dir "$d" gamegear ;;
+    pce) bind_dir "$d" pcengine ;;
+    pcecd) bind_dir "$d" pcenginecd ;;
+    ss) bind_dir "$d" saturn ;;
+    sms) bind_dir "$d" mastersystem ;;
+    ws) bind_dir "$d" wonderswan ;;
+    wsc) bind_dir "$d" wonderswancolor ;;
+    pico|pico8) bind_dir "$d" pico-8 ;;
+    a2600) bind_dir "$d" atari2600 ;;
+    a7800) bind_dir "$d" atari7800 ;;
+    lynx) bind_dir "$d" atarilynx ;;
+  esac
+done
+
+# Optionally bind BIOS folder into /storage/roms/bios if present.
+for bios_cand in "$BASEOS_MNT/BIOS" "$BASEOS_MNT/Bios" "$BASEOS_MNT/bios"; do
   if [ -d "$bios_cand" ]; then
-    mkdir -p /storage/roms/bios
-    if ! grep -q " /storage/roms/bios " /proc/mounts 2>/dev/null; then
-      mount --bind "$bios_cand" /storage/roms/bios 2>/dev/null || true
-    fi
+    bind_dir "$bios_cand" bios
     break
   fi
 done
