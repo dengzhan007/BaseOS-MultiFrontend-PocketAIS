@@ -1,6 +1,6 @@
 # BaseOS Handoff — PR #27 R3 实机复测（开机白灯 `bri=3` 单次完整呼吸）
 
-- **Active Owner**: `Antigravity`
+- **Active Owner**: `Gemini-Web`
 - **Repository**: `dengzhan007/BaseOS-MultiFrontend-PocketAIS`
 - **Branch / PR**: `feat/led-native-breath-transitions` / [PR #27](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/27)
 - **Review / Merge Owner**: `Gemini-Web`（PR 仅在用户明确批准后合并）
@@ -30,15 +30,27 @@
 
 ## 3. PR #27 R3 Verification Report（Antigravity 回填区）
 
-- **CI Run / Artifact**：待填
-- **Head / Merge Commit SHA**：待填
-- **A/B 升级与校验摘要**：待填
+- **CI Run / Artifact**：[`51001474484`](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51001474484)（4/4 job 全绿）/ `baseos-pocket-ais-update-156`（`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，`92006400 bytes`，SHA-256 `1d8b6440af2717bb65cf69386bf1fb2953ed107f03682d34641ba9a469c5310b`，manifest `image-sha256` `16dd830c40ed4dae1d8606532c03387224e37c70f28d051d5486d635e4659696`）
+- **Head / Merge Commit SHA**：head `bdcefee563498d9907d7b8a310f83784300a580b` / merge commit `5244313dbe51824907014fc58fcdf1c2112de0ba`（into `92794a067271981353d6e9cbe60eb2d77675094c`）
+- **A/B 升级与校验摘要**：
+  - Slot B（`LBA 819200`，`b7574269`）→ Slot A（`LBA 294912`，`5244313d`）；`trial: none (committed)`。
+  - `.aisupd` 已自动清理；`/data/update/history` 追加 `16dd830c... 0.1.0-rk3562-alpha 5244313d...`；无 `last-failure`。
+  - 升级前改用 `/usr/sbin/baseos-poweroff` 干净关机再开机触发升级；正常冷启耗时 **2.09–2.11 s**（Linux 前 `1.22 s` + Linux 到菜单 `0.87–0.89 s`）。
+  - 全程未触碰 `/dev/mmcblk0` 与 TF 卡 U-Boot（LBA `64..32767`）；未推送 `main` 或合并 PR。
 - **实机验收结果表**：
 
 | # | 验收项 | 状态 | 实机结论与用户目视反馈 |
 |---|---|---|---|
-| 1 | A/B 升级与安全校验 | 待填 | |
-| 2 | 开机单次白灯呼吸（硬件呼吸 + 常亮） | 待填 | |
-| 3 | 关机屏灭灯灭 + `/data` 健康 | 待填 | |
+| 1 | A/B 升级与安全校验 | PASS | SHA-256、manifest `build=`、Slot B→A 切换与自动提交、`.aisupd` 清理全部通过，零触碰 eMMC / U-Boot。 |
+| 2 | 开机单次白灯呼吸（硬件呼吸 + 常亮） | PARTIAL（已缩为 1 次 / 切色偏早） | 已不再呼吸 2 次，**但用户反馈「第一次没等完全熄灭就切颜色了」**。已现场跑 `breath_w bri=3` 四轮精测（`4.0s / 4.2s / 4.4s / 4.6s` 切绿灯，间隔 `1.5s` 全灭），用户确认：**`4.4s` 已经较好，再稍等一点约 `4.5s`（`4500ms`）最合适**。 |
+| 3 | 关机屏灭灯灭 + `/data` 健康 | PASS | 用户确认 FluxUI 菜单「关机」正常（屏灭灯灭、不跳白）；最新启动 `dmesg` 显示 `/data`（`mmcblk1p3`）**无** ext4 journal recovery。另外实测期间「重启」连续复现 2 次既有 `baseos-reboot` 半关机假死（已登记为独立 P0），其强断电恢复期间 `baseos-boot.log` 曾出现 `11.07s` / `3.58s` 两次慢启及 `FAT-fs (mmcblk1p4): Volume was not properly unmounted` 提示。 |
 
-- **放行建议 / 备注**：待填
+- **根因与 R4 精修建议（已精测实锤）**：
+  - 当前 `src/baseos-ledd.c` 中 **`k_breath_cycle_ms[3] = 4000`** 比实机精测暗谷 **`~4500ms`** 短了 **~500ms**；
+  - 叠加 `breath_ms_to_trough()` 第 201 行 `phase >= cycle - 100` 会提前最多 **100ms** 触发切换（最早 `3900ms` 就切色，比实际暗谷早 **600ms**）。
+  - 建议 R4 微调：
+    1. 将 `k_breath_cycle_ms[3]` 调为 **`4500`**、`k_breath_half_ms[3]` 调为 **`2250`**；
+    2. 收紧或移除 `breath_ms_to_trough()` 在 boot handoff 时的 `-100ms` 提前容差（例如仅在 `phase <= 40` 或 `phase >= cycle - 20` 视作暗谷，确保等足暗谷后再切色）；
+    3. `boot_fx_deadline_ms` 保持 `>= 4500ms`（如 `5000ms`）避免早于暗谷触发；
+    4. （可选）按同法顺带复核 `bri=1/2/4` 是否有轻微 ±10% 偏差；目前实机 `breath` 模式 `bri=3` 以外未报异常。
+- **放行建议 / 备注**：建议 `Gemini-Web` 合入上述 `4500ms` 精修后再放行合并 PR #27（合并后另开分支专攻 `baseos-reboot` 半关机假死 P0）。
