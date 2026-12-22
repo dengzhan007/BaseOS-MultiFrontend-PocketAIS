@@ -1,0 +1,96 @@
+diff --git a/common/bootm.c b/common/bootm.c
+index 25595a4..37011ea 100644
+--- a/common/bootm.c
++++ b/common/bootm.c
+@@ -524,7 +524,18 @@ static int bootm_load_os(bootm_headers_t *images, unsigned long *load_end,
+ 		bootstage_error(BOOTSTAGE_ID_DECOMP_IMAGE);
+ 		return err;
+ 	}
++#if defined(CONFIG_ARM64) && !defined(CONFIG_SPL_BUILD)
++	/*
++	 * On ARM64 U-Boot Proper, boot_jump_linux() calls cleanup_before_linux()
++	 * -> icache_disable() + invalidate_icache_all() + dcache_disable()
++	 * (flush_dcache_all()) before entering Linux, so a multi-tens-of-MiB
++	 * VA-range flush_cache() here is redundant for IH_OS_LINUX.
++	 */
++	if (os.os != IH_OS_LINUX)
++		flush_cache(load, ALIGN(*load_end - load, ARCH_DMA_MINALIGN));
++#else
+ 	flush_cache(load, ALIGN(*load_end - load, ARCH_DMA_MINALIGN));
++#endif
+ #if defined(CONFIG_ARCH_ROCKCHIP) && !defined(CONFIG_SPL_BUILD)
+ 	baseos_ts_decomp = baseos_cntvct_ms();
+ #endif
+diff --git a/lib/Makefile b/lib/Makefile
+index 6c7b135..3f20333 100644
+--- a/lib/Makefile
++++ b/lib/Makefile
+@@ -33,6 +33,11 @@ obj-$(CONFIG_BIDRAM) += bidram.o
+ endif
+ obj-y += ldiv.o
+ obj-$(CONFIG_LZ4) += lz4_wrapper.o
++ifndef CONFIG_SPL_BUILD
++ifdef CONFIG_ARM64
++CFLAGS_lz4_wrapper.o := -O3 -mno-strict-align
++endif
++endif
+ obj-$(CONFIG_MD5) += md5.o
+ obj-y += net_utils.o
+ obj-$(CONFIG_PHYSMEM) += physmem.o
+diff --git a/lib/lz4.c b/lib/lz4.c
+index f518341..75c50ae 100644
+--- a/lib/lz4.c
++++ b/lib/lz4.c
+@@ -15,7 +15,7 @@
+ **************************************/
+ 
+ /* customized version of memcpy, which may overwrite up to 7 bytes beyond dstEnd */
+-static void LZ4_wildCopy(void* dstPtr, const void* srcPtr, void* dstEnd)
++FORCE_INLINE void LZ4_wildCopy(void* dstPtr, const void* srcPtr, void* dstEnd)
+ {
+     BYTE* d = (BYTE*)dstPtr;
+     const BYTE* s = (const BYTE*)srcPtr;
+diff --git a/lib/lz4_wrapper.c b/lib/lz4_wrapper.c
+index 709dcce..52c7b6c 100644
+--- a/lib/lz4_wrapper.c
++++ b/lib/lz4_wrapper.c
+@@ -11,6 +11,31 @@
+ #include <linux/types.h>
+ #include <asm/unaligned.h>
+ 
++#if defined(CONFIG_ARM64) && !defined(CONFIG_SPL_BUILD)
++/*
++ * In ARM64 U-Boot Proper, MMU + D-Cache are enabled (Normal Memory, SCTLR.A=0),
++ * so unaligned 16/32/64-bit loads/stores execute in single instructions when
++ * compiled with -O3 -mno-strict-align instead of byte-shift helpers.
++ */
++static inline __attribute__((always_inline)) u16 LZ4_readLE16(const void *src)
++{
++	u16 v;
++	__builtin_memcpy(&v, src, sizeof(v));
++	return le16_to_cpu(v);
++}
++static inline __attribute__((always_inline)) void LZ4_copy4(void *dst, const void *src)
++{
++	u32 v;
++	__builtin_memcpy(&v, src, sizeof(v));
++	__builtin_memcpy(dst, &v, sizeof(v));
++}
++static inline __attribute__((always_inline)) void LZ4_copy8(void *dst, const void *src)
++{
++	u64 v;
++	__builtin_memcpy(&v, src, sizeof(v));
++	__builtin_memcpy(dst, &v, sizeof(v));
++}
++#else
+ static u16 LZ4_readLE16(const void *src)
+ {
+ 	return get_unaligned_le16(src);
+@@ -23,6 +48,7 @@ static void LZ4_copy8(void *dst, const void *src)
+ {
+ 	put_unaligned(get_unaligned((const u64 *)src), (u64 *)dst);
+ }
++#endif
+ 
+ typedef  uint8_t BYTE;
+ typedef uint16_t U16;
