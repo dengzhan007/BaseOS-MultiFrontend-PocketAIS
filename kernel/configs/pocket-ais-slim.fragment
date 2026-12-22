@@ -8,9 +8,9 @@
 #   - MIPI-DSI 1024x768 panel (VOP + DW-MIPI-DSI + INNO DSIDPHY + simple-panel-dsi + PWM backlight)
 #   - Mali-G52 Bifrost GPU (g25p0 UK 11.47 ABI matching libmali-bifrost-g52-g29p1.so)
 #   - RK817 PMIC / battery / charger / codec + RK3562 SAI + PWM fan
-#   - RK3562 gamepad (play_joystick) + ADC keys + UART1 stick-RGB LED MCU + debugfs vcc-led
+#   - RK3562 gamepad (play_joystick) + ADC keys + UART1 stick-RGB LED MCU + debugfs vcc-led + led-3562
 #   - SDMMC (TF card) + eMMC + USB DWC3 Gadget (ADB FunctionFS + UMS Mass Storage)
-#   - Wi-Fi: AIC8800 SDIO/USB + RK915 modules (cfg80211/mac80211)
+#   - Wi-Fi: AIC8800 SDIO (aic8800_bsp + aic8800_fdrv) + RK915 modules (cfg80211/mac80211)
 #   - Filesystems: ext4, vfat, exfat, squashfs (zlib+lz4), overlayfs, tmpfs, configfs, debugfs
 
 # --- 1. Compiler size optimization ---
@@ -154,9 +154,10 @@ CONFIG_OVERLAY_FS=y
 # CONFIG_SQUASHFS_LZO is not set
 # CONFIG_SQUASHFS_XZ is not set
 
-# --- 8. Networking: Keep IPv4/IPv6 + cfg80211/mac80211 + AIC8800/RK915; drop Ethernet/BT/Netfilter/other WLAN ---
+# --- 8. Networking: Keep IPv4/IPv6 + cfg80211/mac80211 + AIC8800 SDIO & RK915; drop Ethernet/BT/Netfilter/USB WLAN ---
+CONFIG_AIC_WLAN_SUPPORT=m
 CONFIG_AIC8800_WLAN_SUPPORT=m
-CONFIG_AIC8800_USB=m
+# CONFIG_AIC8800_USB is not set
 CONFIG_RK915=m
 # CONFIG_ETHERNET is not set
 # CONFIG_BT is not set
