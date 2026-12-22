@@ -5,6 +5,7 @@
 # Usage: ./build-image.sh [target]
 # Optional:
 #   BASEOS_UBOOT_BIN=/path/to/rk3562-uboot-16m.bin  Override bootloader blob
+#   BASEOS_KERNEL_IMG=/path/to/Image                Override Linux kernel Image
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -27,7 +28,13 @@ elif [ -f "$WORK/uboot-standard/rk3562-uboot-16m.bin" ]; then
 else
   UBOOT_BIN="$FW_DIR/rk3562-uboot-16m.bin"
 fi
-KERNEL_IMG="$FW_DIR/Image"
+if [ -n "${BASEOS_KERNEL_IMG:-}" ]; then
+  KERNEL_IMG="$BASEOS_KERNEL_IMG"
+elif [ -f "$WORK/kernel-slim/Image" ]; then
+  KERNEL_IMG="$WORK/kernel-slim/Image"
+else
+  KERNEL_IMG="$FW_DIR/Image"
+fi
 DTB_IMG="$FW_DIR/$PROFILE_DTB"
 ROOTFS_TAR="$WORK/rootfs.tar"
 EXTLINUX="$HERE/boot/extlinux/extlinux.conf"
@@ -38,6 +45,7 @@ for req in "$UBOOT_BIN" "$KERNEL_IMG" "$DTB_IMG" "$ROOTFS_TAR" "$EXTLINUX"; do
 done
 
 echo "Using bootloader blob: $UBOOT_BIN ($(wc -c < "$UBOOT_BIN") bytes)"
+echo "Using Linux kernel Image: $KERNEL_IMG ($(wc -c < "$KERNEL_IMG") bytes)"
 
 # 4-partition RK3562 A/B GPT geometry (512-byte sectors):
 #   LBA 64..32767      U-Boot (16 MiB gap)
