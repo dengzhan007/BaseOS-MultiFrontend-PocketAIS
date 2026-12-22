@@ -1,0 +1,179 @@
+# Stage 3B: Pocket AIS (RK3562) Slimmed Linux 5.10.226 Kconfig Fragment
+# Applied on top of the hardware-verified dArkOS4RK3562 running kernel .config.
+#
+# Goal: Slash uncompressed Image from 38.25 MiB -> ~12-16 MiB (uImage.lz4 from
+# 16.5 MiB -> ~5.5-7.5 MiB) to halve Stage 3 SD read + LZ4 decompression time
+# and reduce Stage 4 driver probe overhead, while preserving 100% of Pocket AIS
+# hardware support:
+#   - MIPI-DSI 1024x768 panel (VOP2 + DW-MIPI-DSI + simple-panel-dsi + PWM backlight)
+#   - Mali-G52 Bifrost GPU (g25p0 UK 11.47 ABI matching libmali-bifrost-g52-g29p1.so)
+#   - RK817 PMIC / battery / charger / codec + RK3562 SAI + PWM fan
+#   - RK3562 gamepad (play_joystick) + ADC keys + UART1 stick-RGB LED MCU + debugfs vcc-led
+#   - SDMMC (TF card) + eMMC + USB DWC3 Gadget (ADB FunctionFS + UMS Mass Storage)
+#   - Wi-Fi: AIC8800 SDIO/USB + RK915 modules (cfg80211/mac80211)
+#   - Filesystems: ext4, vfat, exfat, squashfs (zlib+lz4), overlayfs, tmpfs, configfs, debugfs
+
+# --- 1. Compiler size optimization ---
+CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+# CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set
+
+# --- 2. Strip heavy debug/tracing/profiling bloat (KEEP DEBUG_FS for baseos-ledd vcc-led!) ---
+CONFIG_DEBUG_FS=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_FTRACE is not set
+# CONFIG_FUNCTION_TRACER is not set
+# CONFIG_DYNAMIC_FTRACE is not set
+# CONFIG_PROFILING is not set
+# CONFIG_KPROBES is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_MAGIC_SYSRQ is not set
+# CONFIG_SCHED_DEBUG is not set
+# CONFIG_SLUB_DEBUG is not set
+# CONFIG_LOCKUP_DETECTOR is not set
+# CONFIG_DETECT_HUNG_TASK is not set
+# CONFIG_RK_DMABUF_DEBUG is not set
+# CONFIG_ROCKCHIP_RGA_DEBUG_FS is not set
+# CONFIG_ROCKCHIP_RKNPU_DEBUG_FS is not set
+
+# --- 3. Strip other Rockchip SoCs (Pocket AIS is RK3562 only) ---
+CONFIG_CPU_RK3562=y
+CONFIG_CLK_RK3562=y
+# CONFIG_CPU_RK1808 is not set
+# CONFIG_CPU_RK3328 is not set
+# CONFIG_CPU_RK3399 is not set
+# CONFIG_CPU_RK3528 is not set
+# CONFIG_CPU_RK3568 is not set
+# CONFIG_CPU_RK3588 is not set
+# CONFIG_CLK_RK1808 is not set
+# CONFIG_CLK_RK3328 is not set
+# CONFIG_CLK_RK3399 is not set
+# CONFIG_CLK_RK3528 is not set
+# CONFIG_CLK_RK3568 is not set
+# CONFIG_CLK_RK3588 is not set
+# CONFIG_RK628_MISC is not set
+# CONFIG_RK630_PHY is not set
+# CONFIG_ROCKCHIP_RKNPU is not set
+
+# --- 4. GPU: Keep Mali-G52 Bifrost built-in, drop Utgard 400/450, Midgard, Panfrost & debug ---
+CONFIG_MALI_BIFROST=y
+CONFIG_MALI_BIFROST_DEVFREQ=y
+# CONFIG_MALI400 is not set
+# CONFIG_MALI450 is not set
+# CONFIG_MALI_MIDGARD is not set
+# CONFIG_DRM_PANFROST is not set
+# CONFIG_MALI_BIFROST_DEBUG is not set
+# CONFIG_MALI_BIFROST_FENCE_DEBUG is not set
+# CONFIG_MALI_BIFROST_GATOR_SUPPORT is not set
+# CONFIG_MALI_BIFROST_ENABLE_TRACE is not set
+# CONFIG_MALI_BIFROST_SYSTEM_TRACE is not set
+# CONFIG_MALI_TRACE_POWER_GPU_WORK_PERIOD is not set
+# CONFIG_MALI_DEBUG is not set
+# CONFIG_MALI_FENCE_DEBUG is not set
+
+# --- 5. Display: Keep MIPI-DSI only, drop HDMI / DP / LVDS / RGB / TVE / CEC ---
+# CONFIG_DRM_DW_HDMI is not set
+# CONFIG_DRM_DW_HDMI_I2S_AUDIO is not set
+# CONFIG_DRM_DW_HDMI_CEC is not set
+# CONFIG_DRM_ANALOGIX_DP is not set
+# CONFIG_DRM_SII902X is not set
+# CONFIG_DRM_DP is not set
+# CONFIG_DRM_DP_AUX_CHARDEV is not set
+# CONFIG_DRM_LOAD_EDID_FIRMWARE is not set
+# CONFIG_DRM_ROCKCHIP_LVDS is not set
+# CONFIG_DRM_ROCKCHIP_RGB is not set
+# CONFIG_DRM_ROCKCHIP_TVE is not set
+# CONFIG_DRM_ROCKCHIP_DP is not set
+
+# --- 6. Drop nonexistent hardware subsystems (MTD, Touchscreen, Camera/V4L2/TV, PCI, ATA, MD, NVMe) ---
+# CONFIG_MTD is not set
+# CONFIG_INPUT_TOUCHSCREEN is not set
+# CONFIG_MEDIA_SUPPORT is not set
+# CONFIG_MEDIA_CEC_SUPPORT is not set
+# CONFIG_PCI is not set
+# CONFIG_ATA is not set
+# CONFIG_MD is not set
+# CONFIG_BLK_DEV_NVME is not set
+# CONFIG_NVME_CORE is not set
+# CONFIG_ISCSI_TCP is not set
+
+# --- 7. Drop unused filesystems (keep ext4, vfat, exfat, squashfs zlib/lz4, overlayfs, fuse) ---
+CONFIG_EXT4_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_ZLIB=y
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_OVERLAY_FS=y
+# CONFIG_BTRFS_FS is not set
+# CONFIG_XFS_FS is not set
+# CONFIG_F2FS_FS is not set
+# CONFIG_JFFS2_FS is not set
+# CONFIG_UBIFS_FS is not set
+# CONFIG_ISO9660_FS is not set
+# CONFIG_UDF_FS is not set
+# CONFIG_NTFS_FS is not set
+# CONFIG_NFS_FS is not set
+# CONFIG_NFSD is not set
+# CONFIG_CIFS is not set
+# CONFIG_EFIVAR_FS is not set
+# CONFIG_SQUASHFS_LZO is not set
+# CONFIG_SQUASHFS_XZ is not set
+
+# --- 8. Networking: Keep IPv4/IPv6 + cfg80211/mac80211 + AIC8800/RK915; drop Ethernet/BT/Netfilter/other WLAN ---
+CONFIG_AIC8800_WLAN_SUPPORT=m
+CONFIG_AIC8800_USB=m
+CONFIG_RK915=m
+# CONFIG_ETHERNET is not set
+# CONFIG_BT is not set
+# CONFIG_NETFILTER is not set
+# CONFIG_PPP is not set
+# CONFIG_CAN is not set
+# CONFIG_NFC is not set
+# CONFIG_WLAN_VENDOR_ADMTEK is not set
+# CONFIG_WLAN_VENDOR_ATH is not set
+# CONFIG_WLAN_VENDOR_ATMEL is not set
+# CONFIG_WLAN_VENDOR_BROADCOM is not set
+# CONFIG_WLAN_VENDOR_CISCO is not set
+# CONFIG_WLAN_VENDOR_INTEL is not set
+# CONFIG_WLAN_VENDOR_INTERSIL is not set
+# CONFIG_WLAN_VENDOR_MARVELL is not set
+# CONFIG_WLAN_VENDOR_MEDIATEK is not set
+# CONFIG_WLAN_VENDOR_MICROCHIP is not set
+# CONFIG_WLAN_VENDOR_RALINK is not set
+# CONFIG_WLAN_VENDOR_REALTEK is not set
+# CONFIG_WLAN_VENDOR_RSI is not set
+# CONFIG_WLAN_VENDOR_ST is not set
+# CONFIG_WLAN_VENDOR_TI is not set
+# CONFIG_WLAN_VENDOR_ZYDAS is not set
+# CONFIG_WLAN_VENDOR_QUANTENNA is not set
+
+# --- 9. Audio: Keep RK817 + Rockchip SAI + multicodecs + dummy codec; drop unused I2C/SoC codecs ---
+CONFIG_SND_SOC_RK817=y
+CONFIG_SND_SOC_ROCKCHIP_SAI=y
+CONFIG_SND_SOC_ROCKCHIP_MULTICODECS=y
+CONFIG_SND_SOC_DUMMY_CODEC=y
+# CONFIG_SND_SOC_ROCKCHIP_HDMI is not set
+# CONFIG_SND_SOC_ROCKCHIP_SPDIF is not set
+# CONFIG_SND_SOC_ROCKCHIP_SPDIFRX is not set
+# CONFIG_SND_SOC_ROCKCHIP_PDM is not set
+# CONFIG_SND_SOC_ROCKCHIP_MAX98090 is not set
+# CONFIG_SND_SOC_ROCKCHIP_RT5645 is not set
+# CONFIG_SND_SOC_HDMI_CODEC is not set
+# CONFIG_SND_SOC_ES7202 is not set
+# CONFIG_SND_SOC_ES7243E is not set
+# CONFIG_SND_SOC_ES8311 is not set
+# CONFIG_SND_SOC_ES8316 is not set
+# CONFIG_SND_SOC_ES8323 is not set
+# CONFIG_SND_SOC_ES8326 is not set
+# CONFIG_SND_SOC_MAX98090 is not set
+# CONFIG_SND_SOC_RK3308 is not set
+# CONFIG_SND_SOC_RK3328 is not set
+# CONFIG_SND_SOC_RK3528 is not set
+# CONFIG_SND_SOC_RT5616 is not set
+# CONFIG_SND_SOC_RT5640 is not set
+# CONFIG_SND_SOC_RT5645 is not set
+# CONFIG_SND_SOC_RT5651 is not set
+# CONFIG_SND_SOC_SPDIF is not set
+# CONFIG_SND_SOC_TS3A227E is not set
