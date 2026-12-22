@@ -134,13 +134,16 @@ CONFIG_PHY_ROCKCHIP_EMMC=y
 # CONFIG_NVME_CORE is not set
 # CONFIG_ISCSI_TCP is not set
 
-# --- 7. Drop unused filesystems (keep ext4, vfat, exfat, squashfs zlib/lz4, overlayfs, fuse) ---
+# --- 7. Drop unused filesystems (keep ext4, vfat, exfat, squashfs zlib/lz4/lzo/xz, overlayfs, fuse) ---
+# NOTE: CONFIG_SQUASHFS_LZO=y is REQUIRED by baseos-emmc-bridge to mount stock /dev/mmcblk0p3/SYSTEM.
 CONFIG_EXT4_FS=y
 CONFIG_VFAT_FS=y
 CONFIG_EXFAT_FS=y
 CONFIG_SQUASHFS=y
 CONFIG_SQUASHFS_ZLIB=y
 CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_LZO=y
+CONFIG_SQUASHFS_XZ=y
 CONFIG_OVERLAY_FS=y
 # CONFIG_BTRFS_FS is not set
 # CONFIG_XFS_FS is not set
@@ -154,8 +157,6 @@ CONFIG_OVERLAY_FS=y
 # CONFIG_NFSD is not set
 # CONFIG_CIFS is not set
 # CONFIG_EFIVAR_FS is not set
-# CONFIG_SQUASHFS_LZO is not set
-# CONFIG_SQUASHFS_XZ is not set
 
 # --- 8. Networking: Keep IPv4/IPv6 + cfg80211/mac80211 + AIC8800 SDIO & RK915; drop Ethernet/BT/Netfilter/USB WLAN ---
 CONFIG_AIC_WLAN_SUPPORT=m

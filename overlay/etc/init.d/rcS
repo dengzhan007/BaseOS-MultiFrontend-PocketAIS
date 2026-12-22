@@ -40,6 +40,11 @@ if ! /bin/mount -t ext4 -o ro,noatime /dev/mmcblk1p3 /data 2>/dev/null; then
 	/bin/mount -t tmpfs tmpfs /data
 fi
 
+# Start joystick LED daemon in background right as display comes up so the
+# white boot LED lights alongside the screen and /run/baseos-led.sock is ready
+# before FluxUI sends its first theme/platform color command.
+[ -x /usr/sbin/baseos-ledd ] && /usr/sbin/baseos-ledd --daemon >/dev/null 2>&1 &
+
 # Check for USB Mass Storage boot (HOME key + USB-C, or /data/usb-storage-next-boot).
 # Fast path: check flag file and U-Boot cmdline first; skip spawning
 # baseos-control-center when U-Boot already sampled GPIO1_D4 (baseos.uboot_gpio=).
@@ -133,20 +138,14 @@ fi
 (
 	_fw=0
 	_exec_seen=0
-	_ledd_started=0
 	while [ ! -s /run/boot-first-frame ] && [ "$_fw" -lt 20 ]; do
 		if [ -s /run/boot-frontend-exec ]; then
-			if [ "$_ledd_started" -eq 0 ]; then
-				_ledd_started=1
-				/usr/sbin/baseos-ledd --daemon >/dev/null 2>&1 &
-			fi
 			_exec_seen=$((_exec_seen + 1))
 			[ "$_exec_seen" -ge 4 ] && break
 		fi
 		/bin/usleep 100000 2>/dev/null || /bin/sleep 1
 		_fw=$((_fw + 1))
 	done
-	[ "$_ledd_started" -eq 1 ] || /usr/sbin/baseos-ledd --daemon >/dev/null 2>&1 &
 	# Setup LZ4 ZRAM after first frame so mkswap/swapon never competes with boot.
 	if [ -e /sys/block/zram0/comp_algorithm ]; then
 		echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || :
