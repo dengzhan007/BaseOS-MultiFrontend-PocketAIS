@@ -41,16 +41,30 @@ safe_baseos_path() {
 
 placeholder_tree() {
   pt_dir=$1
+  pt_depth=${2:-0}
+  [ "$pt_depth" -le 2 ] || return 1
   [ -d "$pt_dir" ] && [ ! -L "$pt_dir" ] || return 1
-  for pt_item in "$pt_dir"/* "$pt_dir"/.[!.]* "$pt_dir"/..?*; do
-    [ -e "$pt_item" ] || [ -L "$pt_item" ] || continue
+  # Bounded, unsorted directory peek: stays O(1) even when Roms/Games holds
+  # thousands of files, avoiding BusyBox shell glob expansion on boot.
+  pt_entries=$(ls -f -- "$pt_dir" 2>/dev/null | head -n 20) || return 1
+  pt_count=0
+  pt_old_ifs=$IFS
+  IFS='
+'
+  for pt_name in $pt_entries; do
+    IFS=$pt_old_ifs
+    [ "$pt_name" = . ] || [ "$pt_name" = .. ] && continue
+    pt_count=$((pt_count + 1))
+    [ "$pt_count" -le 12 ] || return 1
+    pt_item=$pt_dir/$pt_name
     [ ! -L "$pt_item" ] || return 1
     if [ -d "$pt_item" ]; then
-      placeholder_tree "$pt_item" || return 1
+      placeholder_tree "$pt_item" $((pt_depth + 1)) || return 1
     else
-      [ -f "$pt_item" ] && [ "${pt_item##*/}" = .keep ] || return 1
+      [ -f "$pt_item" ] && [ "$pt_name" = .keep ] || return 1
     fi
   done
+  IFS=$pt_old_ifs
   return 0
 }
 
