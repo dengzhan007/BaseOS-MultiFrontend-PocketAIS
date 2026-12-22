@@ -23,7 +23,7 @@ jobs:
 
       - name: Check shell script syntax
         run: |
-          find overlay tools uboot -type f \( -name '*.sh' -o -path 'overlay/usr/*' -o -path 'overlay/etc/init.d/*' -o -path 'overlay/init' \) \
+          find overlay tools uboot kernel -type f \( -name '*.sh' -o -path 'overlay/usr/*' -o -path 'overlay/etc/init.d/*' -o -path 'overlay/init' \) \
             | while read -r f; do
                 head -n 1 "$f" | grep -qE '^#!.*/(sh|ash)' || continue
                 sh -n "$f"
@@ -111,9 +111,50 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-kernel-slim:
+    name: Build Stage 3B Slim Kernel & SDIO Wi-Fi Modules
+    needs: offline-tests
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache compiled Stage 3B slim kernel & Wi-Fi modules
+        id: kernel-cache
+        uses: actions/cache@v4
+        with:
+          path: work/pocket-ais/kernel-slim
+          key: pocket-ais-kernel-slim-arm64-${{ hashFiles('kernel/build-kernel.sh', 'kernel/configs/pocket-ais-slim.fragment') }}
+
+      - name: Install native ARM64 kernel build dependencies
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev dwarves cpio kmod \
+            device-tree-compiler python3 make gcc libc6-dev binutils \
+            git curl lz4 u-boot-tools
+
+      - name: Build slimmed Pocket AIS Linux 5.10.226 kernel & SDIO modules
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        run: |
+          chmod +x kernel/build-kernel.sh
+          ./kernel/build-kernel.sh
+
+      - name: Upload slim kernel & modules for image composition
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-slim-internal-${{ github.run_id }}
+          path: |
+            work/pocket-ais/kernel-slim/Image
+            work/pocket-ais/kernel-slim/uImage.lz4
+            work/pocket-ais/kernel-slim/modules/5.10.226/*.ko
+            work/pocket-ais/kernel-slim/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
   build-pocket-ais:
     name: Build Pocket AIS Image & .aisupd
-    needs: [ offline-tests, build-uboot-standard ]
+    needs: [ offline-tests, build-uboot-standard, build-kernel-slim ]
     # Native ARM64 runner eliminates QEMU emulation overhead for static arm64 tool builds.
     runs-on: ubuntu-24.04-arm
     steps:
@@ -124,6 +165,12 @@ jobs:
         with:
           name: uboot-standard-internal-${{ github.run_id }}
           path: work/pocket-ais/uboot-standard
+
+      - name: Download Stage 3B slim kernel & SDIO Wi-Fi modules
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel-slim-internal-${{ github.run_id }}
+          path: work/pocket-ais/kernel-slim
 
       - name: Cache static aarch64 userspace tools
         uses: actions/cache@v4
@@ -187,6 +234,8 @@ jobs:
             work/pocket-ais/uImage.lz4
             boot/extlinux/extlinux.conf
             work/pocket-ais/charge-bmp/battery_*.bmp
+            work/pocket-ais/kernel-slim/modules/5.10.226/*.ko
+            work/pocket-ais/kernel-slim/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 

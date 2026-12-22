@@ -1,6 +1,8 @@
 #!/bin/sh
 # Assemble work/<target>/rootfs.tar from overlay/, work/tools/, and Wi-Fi firmware.
 # Usage: ./build-rootfs.sh [target]
+# Optional:
+#   BASEOS_MODULES_DIR=/path/to/modules/5.10.226  Override Wi-Fi kernel modules directory
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -132,9 +134,16 @@ if [ -d "$WIFI_FW" ]; then
   fi
 fi
 
-# Stage Linux 5.10.226 Wi-Fi kernel modules (strip debug symbols to save ~10 MiB).
-MOD_SRC="$WORK/firmware/modules/5.10.226"
+# Stage Linux 5.10.226 Wi-Fi kernel modules (prefer Stage 3B slim kernel modules when built).
+if [ -n "${BASEOS_MODULES_DIR:-}" ]; then
+  MOD_SRC="$BASEOS_MODULES_DIR"
+elif [ -d "$WORK/kernel-slim/modules/5.10.226" ]; then
+  MOD_SRC="$WORK/kernel-slim/modules/5.10.226"
+else
+  MOD_SRC="$WORK/firmware/modules/5.10.226"
+fi
 if [ -d "$MOD_SRC" ]; then
+  echo "Using Linux 5.10.226 modules from: $MOD_SRC"
   mkdir -p "$STAGE/lib/modules/5.10.226"
   for ko in "$MOD_SRC"/*.ko; do
     [ -f "$ko" ] || continue
