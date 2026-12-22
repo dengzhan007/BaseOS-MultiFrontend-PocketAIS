@@ -109,6 +109,8 @@ power_quiesce() {
 		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
 		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop 2>/dev/null || :
 		power_stop_holders
+		# Final guardrail: ensure joystick LED power remains off after frontends exit.
+		[ -w /sys/kernel/debug/regulator/vcc-led/enable ] && printf '0\n' > /sys/kernel/debug/regulator/vcc-led/enable 2>/dev/null || :
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && power_mount_rw /data; then
 			/bin/dd if=/dev/urandom of=/data/random-seed bs=512 count=1 2>/dev/null || :
 		fi
