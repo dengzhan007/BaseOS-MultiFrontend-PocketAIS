@@ -1,6 +1,6 @@
 # BaseOS Handoff — PR #28 P0 R3 实机终验（移除 `g1/UDC` 解绑，彻底根除 RK3562 DWC3/FFS 死锁）
 
-- **Active Owner**: `Antigravity`
+- **Active Owner**: `Gemini-Web`
 - **Repository**: `dengzhan007/BaseOS-MultiFrontend-PocketAIS`
 - **Branch / PR**: `fix/p0-poweroff-reboot-hang` / [PR #28](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/28)
 - **Review / Merge Owner**: `Gemini-Web`（PR 仅在用户明确批准后合并）
@@ -32,16 +32,16 @@
 
 ## 3. P0 R3 Verification Report（Antigravity 回填区）
 
-- **CI Run / Artifact**：`<pending>`
-- **Head / Merge Commit SHA**：`<pending>`
-- **A/B 升级与校验摘要**：`<pending>`
+- **CI Run / Artifact**：Run [`51055751513`](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51055751513) / `baseos-pocket-ais-update-170`（`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，包 SHA-256 `cdbd4bee7f05edd9f9c69921b0cd31e0d55064278bcc0554d9c6c9301a1bfda2`）
+- **Head / Merge Commit SHA**：head `4a830925ad145e9e6b1ffd95d524f9c87ea59a2e` / CI manifest `build=e37a7039f892a8f207f20fda0cc37d331dfb4d2e`
+- **A/B 升级与校验摘要**：自旧槽位 Slot A（`e8a4b3ea`）向非活动槽位 Slot B（`/dev/mmcblk1`，`seek=400M count=256M`，LBA `819200..1343487`）写入解压镜像，`drop_caches` 后回读 `image-sha256=8c30631f98c6335d04321dde65d962352d35f23c736bdae30965f51966b57a09` 完全匹配；`gptslot /dev/mmcblk1 flip` A→B，记录 `/data/update/history` 与 `/data/update/state` 并删除 `/mnt/sdcard/*.aisupd`；切槽收尾走 `/usr/sbin/baseos-poweroff` 干净关机（规避旧 Slot A R2 的 `g1/UDC` 解绑死锁），开机进入 Slot B 后自动确认（`trial: none (committed)`）。全程零触碰 `/dev/mmcblk0`（eMMC）及 TF 卡 U-Boot（LBA `64..32767`）。
 - **实机验收结果表**：
 
 | # | 验收项 | 状态 | 实机结论与用户目视反馈 |
 |---|---|---|---|
-| 1 | A/B 升级与安全校验 | `<pending>` | |
-| 2 | 插 USB 裸跑 `adb shell '/usr/sbin/baseos-reboot'` 连续 5 次 | `<pending>` | |
-| 3 | 拔 USB FluxUI 菜单「关机」×2 +「重启」×2 回归 | `<pending>` | |
-| 4 | 开机白灯与关机不跳白回归 | `<pending>` | |
+| 1 | A/B 升级与安全校验 | **PASS** | manifest `build=e37a7039f892a8f207f20fda0cc37d331dfb4d2e`、`image-sha256` 一致、Slot A→B 自动提交、`.aisupd` 已清理；`/usr/share/baseos/power-quiesce.sh` 确认已移除 `g1/UDC` 解绑（仅保留 `baseos_ums/UDC`）；`baseos-rk817-pmic --status` 返回 `save0=0x00 save1=0x00 sys_cfg3=0x18`。 |
+| 2 | 插 USB 裸跑 `adb shell '/usr/sbin/baseos-reboot'` 连续 5 次 | **PASS (5/5)** | 全部干净重启并自动重连 ADB，耗时 `7.06s / 9.69s / 7.93s / 7.01s / 7.03s`（5 个独立 `boot_id`：`e68e8278 / ae1f930e / c5499553 / 8d4d6187 / 716cd1a1`）；5/5 均为 `NO_RECOVERY`、`NO_WD_FIRED`、`save0=0x00 save1=0x00 sys_cfg3=0x18`、`SLOT_ACTIVE=B`。第 5 次实时 `dmesg` 确认 `EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode.`（`NO_RECOVERY`）与 `baseos: rk817-pmic cleared POWER_EN_SAVE0/1`。 |
+| 3 | 拔 USB FluxUI 菜单「关机」×2 +「重启」×2 回归 | **PASS (4/4)** | 用户实测 4/4 全部干净断电/重启；回插 USB 复核 `dmesg` 确认 `NO_RECOVERY`、`NO_WD_FIRED`、`[1.959629] baseos: rk817-pmic cleared POWER_EN_SAVE0/1`、`save0=0x00 save1=0x00 sys_cfg3=0x18`、`SLOT_ACTIVE=B`；`baseos-boot.log` 4 次启动总耗时 `2.10–2.23s`。 |
+| 4 | 开机白灯与关机不跳白回归 | **PASS（附 1 次偶发观察）** | 切槽关机与拔线关机均干净无跳白；用户目视反馈「开机第一次呼吸了两次，其他开机和重启都正常」。 |
 
-- **放行建议 / 备注**：`<pending>`
+- **放行建议 / 备注**：**P0 R3 终验通过，建议放行合并 PR #28**（按规范交由 `Gemini-Web` 审阅并经用户确认合并）。另记非阻塞 P1 观察项：拔线测试第 1 次开机偶发白灯呼吸 2 次（其余开机与重启均为正常单次呼吸），后续可结合 `baseos-boot-anim` / `baseos-ledd` 时序按需跟进。
