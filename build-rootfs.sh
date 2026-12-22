@@ -10,7 +10,7 @@ TARGET="${1:-pocket-ais}"
 eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 TOOLS="$HERE/work/tools"
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd \
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd baseos-rk817-pmic \
            baseos-udevd fbsplash baseos-control-center dropbearmulti curl sftp-server \
            ewdbd avahi-daemon; do
   [ -x "$TOOLS/$bin" ] || {
@@ -67,6 +67,7 @@ install -m 0755 "$TOOLS/gptgrow" "$STAGE/usr/sbin/gptgrow"
 install -m 0755 "$TOOLS/gptslot" "$STAGE/usr/sbin/gptslot"
 install -m 0755 "$TOOLS/baseos-boot-anim" "$STAGE/usr/sbin/baseos-boot-anim"
 install -m 0755 "$TOOLS/baseos-ledd" "$STAGE/usr/sbin/baseos-ledd"
+install -m 0755 "$TOOLS/baseos-rk817-pmic" "$STAGE/usr/sbin/baseos-rk817-pmic"
 install -m 0755 "$TOOLS/baseos-udevd" "$STAGE/usr/sbin/baseos-udevd"
 install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
 install -m 0755 "$TOOLS/dropbearmulti" "$STAGE/usr/sbin/dropbearmulti"
@@ -207,7 +208,7 @@ link_bb /usr/bin \
   sha256sum sort strings tail tee test time timeout top tr tty uniq uptime wc which xargs yes
 
 link_bb /usr/sbin \
-  chroot crond i2cdetect i2cdump i2cget i2cset ntpd rdate
+  chroot crond ntpd rdate
 
 # Write /etc/baseos-release (checked by mkupdate.py and runtime scripts).
 cat > "$STAGE/etc/baseos-release" <<EOF

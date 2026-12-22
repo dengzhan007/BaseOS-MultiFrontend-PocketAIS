@@ -55,11 +55,11 @@ power_holders() {
 		pid="${p#/proc/}"
 		[ "$pid" -gt 1 ] && [ "$pid" -ne "$$" ] || continue
 		match=0
-		for link in "$p/cwd" "$p/exe" "$p"/fd/*; do
+		for link in "$p/root" "$p/cwd" "$p/exe" "$p"/fd/*; do
 			[ -L "$link" ] || continue
 			target="$(readlink "$link" 2>/dev/null || :)"
 			case "$target" in
-				/mnt/sdcard|/mnt/sdcard/*|/mnt/SDCARD|/mnt/SDCARD/*|/data|/data/*)
+				/mnt/sdcard|/mnt/sdcard/*|/mnt/SDCARD|/mnt/SDCARD/*|/data|/data/*|/run/emmc-sys|/run/emmc-sys/*)
 					match=1
 					break
 					;;
@@ -109,7 +109,6 @@ power_quiesce() {
 		(
 			sleep 8 2>/dev/null || :
 			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
-			"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
 			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
 				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
 					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
@@ -121,15 +120,15 @@ power_quiesce() {
 	fi
 
 	if [ "$POWER_FORCE" -eq 0 ]; then
-		# Pocket AIS hardware & runtime teardown. Stop mount holders first so the
-		# joystick LED turns off together with the screen (baseos-ledd already
-		# ignores re-light commands once /run/baseos-shutting-down exists).
-		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
+		# Pocket AIS hardware & runtime teardown. Stop mount holders (including
+		# chroot /run/emmc-sys processes like smbd) BEFORE unmounting emmc-bridge
+		# so readlink /proc/<pid>/root still matches /run/emmc-sys.
 		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
 		# Stop joystick LED in parallel with mount holders so LED turns off cleanly with screen.
 		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
 		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		power_stop_holders
+		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 		# Wait briefly (up to 0.6s) for baseos-ledd to complete crisp power-off
 		# synchronized with the screen before forcing vcc-led off as a safety net.
 		led_wait=0
@@ -145,16 +144,36 @@ power_quiesce() {
 		"${BASEOS_SWAPOFF:-/sbin/swapoff}" -a 2>/dev/null || :
 	fi
 
-	# Unbind any active USB gadget (UMS or ADB) cleanly before flushing.
+	# Quiesce Wi-Fi daemon & link before kernel shutdown/reboot to avoid SDIO driver races.
+	if pidof wpa_supplicant >/dev/null 2>&1; then
+		killall wpa_supplicant 2>/dev/null || :
+		wpa_wait=0
+		while [ "$wpa_wait" -lt 3 ] && pidof wpa_supplicant >/dev/null 2>&1; do
+			sleep 0.1 2>/dev/null || break
+			wpa_wait=$((wpa_wait + 1))
+		done
+	fi
+	if [ -d /sys/class/net/wlan0 ] && [ -x /sbin/ip ]; then
+		/sbin/ip link set wlan0 down 2>/dev/null || :
+	fi
+
+	# Unbind UMS USB gadget only before flushing. Never unbind the ADB FunctionFS
+	# gadget (g1/UDC) while ewdbd holds /dev/usb-ffs/adb endpoints: RK3562 DWC3/FFS
+	# can deadlock inside sysfs UDC store and wedge subsequent reboot -f in kernel.
 	echo 'baseos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
-	for udc_file in /sys/kernel/config/usb_gadget/baseos_ums/UDC /sys/kernel/config/usb_gadget/g1/UDC; do
-		if [ -w "$udc_file" ]; then
-			printf '\n' > "$udc_file" 2>/dev/null || :
+	udc_unbound=0
+	ums_udc=/sys/kernel/config/usb_gadget/baseos_ums/UDC
+	if [ -w "$ums_udc" ]; then
+		cur_udc=""
+		IFS= read -r cur_udc < "$ums_udc" 2>/dev/null || cur_udc=""
+		if [ -n "$cur_udc" ]; then
+			printf '\n' > "$ums_udc" 2>/dev/null || :
+			udc_unbound=1
 		fi
-	done
-	if [ -e "$storage_file" ]; then
-		sleep 0.1 2>/dev/null || :
+	fi
+	if [ "$udc_unbound" -eq 1 ] || [ -e "$storage_file" ]; then
+		sleep 0.15 2>/dev/null || sleep 1
 		rm -f "$storage_file" 2>/dev/null || :
 	fi
 
@@ -180,5 +199,6 @@ power_quiesce() {
 			fi
 		done
 		"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
+		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
 }

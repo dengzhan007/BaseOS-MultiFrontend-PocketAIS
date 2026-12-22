@@ -13,6 +13,15 @@ QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/baseos/power-quiesce.sh}"
 . "$QUIESCE"
 power_parse_args "$@"
 : > "$MARKER"
+: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
+
+# Detach into a fresh session/process group so USB ADB disconnect (ewdbd SIGKILL)
+# or frontend teardown can never terminate the poweroff sequence or its watchdog.
+if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && [ -z "${BASEOS_POWER_DETACHED:-}" ] && command -v setsid >/dev/null 2>&1; then
+	BASEOS_POWER_DETACHED=1 setsid "$0" "$@" </dev/null >/dev/null 2>&1 &
+	exit 0
+fi
+
 power_quiesce
 
 if [ -x "$RK817_OFF" ]; then
