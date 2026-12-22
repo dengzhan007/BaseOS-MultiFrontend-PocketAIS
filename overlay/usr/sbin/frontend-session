@@ -695,6 +695,11 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -f "$LAUNCH" ]; then
 	fi
 	frontend_status=$?
 	cd / 2>/dev/null || :
+	# Do not run path cleanup, catalog scans, or diagnostics UI if power-quiesce
+	# killed the frontend for shutdown/reboot.
+	if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
+		exec sleep 3600
+	fi
 	if [ "$FRONTEND_CATALOG_SELECTED" = yes ] &&
 	   [ -x /usr/sbin/baseos-frontend-paths ]; then
 		/usr/sbin/baseos-frontend-paths cleanup "$SD" >/dev/null 2>&1 || \
