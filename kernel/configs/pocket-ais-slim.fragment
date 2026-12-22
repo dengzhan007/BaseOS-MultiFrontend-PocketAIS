@@ -1,8 +1,8 @@
-# Stage 3B: Pocket AIS (RK3562) Slimmed Linux 5.10.226 Kconfig Fragment
+# Stage 3B + 4A: Pocket AIS (RK3562) Slimmed & Fast-Boot Linux 5.10.226 Kconfig Fragment
 # Applied on top of the hardware-verified dArkOS4RK3562 running kernel .config.
 #
-# Goal: Slash uncompressed Image from 38.25 MiB -> ~12-16 MiB (uImage.lz4 from
-# 16.5 MiB -> ~5.5-7.5 MiB) to halve Stage 3 SD read + LZ4 decompression time
+# Goal: Slash uncompressed Image from 38.25 MiB -> ~17 MiB (uImage.lz4 from
+# 16.5 MiB -> ~7.7 MiB) to halve Stage 3 SD read + LZ4 decompression time
 # and reduce Stage 4 driver probe overhead, while preserving 100% of Pocket AIS
 # hardware support:
 #   - MIPI-DSI 1024x768 panel (VOP + DW-MIPI-DSI + INNO DSIDPHY + simple-panel-dsi + PWM backlight)
@@ -78,12 +78,15 @@ CONFIG_MALI_BIFROST_DEVFREQ=y
 # CONFIG_MALI_DEBUG is not set
 # CONFIG_MALI_FENCE_DEBUG is not set
 
-# --- 5. Display & PHYs: Keep MIPI-DSI + USB2/CombPHY/eMMC only; drop HDMI/DP/LVDS/RGB/TVE/Camera PHYs ---
+# --- 5. Display & PHYs: Keep MIPI-DSI + /dev/fb0 + USB2/CombPHY/eMMC; drop fbcon & unused PHYs ---
 CONFIG_ROCKCHIP_VOP=y
 CONFIG_ROCKCHIP_DW_MIPI_DSI=y
 CONFIG_DRM_DW_MIPI_DSI=y
 CONFIG_DRM_MIPI_DSI=y
 CONFIG_DRM_PANEL_SIMPLE=y
+CONFIG_DRM_FBDEV_EMULATION=y
+# Stage 4A: drop kernel fbcon text console takeover (~25ms + flicker) while keeping /dev/fb0
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
 CONFIG_PHY_ROCKCHIP_INNO_DSIDPHY=y
 CONFIG_PHY_ROCKCHIP_INNO_USB2=y
 CONFIG_PHY_ROCKCHIP_NANENG_COMBO_PHY=y
