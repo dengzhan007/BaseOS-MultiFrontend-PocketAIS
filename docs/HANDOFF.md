@@ -1,50 +1,63 @@
-# BaseOS Handoff — PR #27 R5 实机终验（开机白灯 `bri=3` 精确暗谷 `4250ms` + 消除切色滞后）
+# BaseOS Handoff — P0 排查：`baseos-poweroff` / `baseos-reboot` 半关机假死
 
-- **Active Owner**: `Gemini-Web`
+- **Active Owner**: `Antigravity`
 - **Repository**: `dengzhan007/BaseOS-MultiFrontend-PocketAIS`
-- **Branch / PR**: `feat/led-native-breath-transitions` / [PR #27](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/27)
+- **Branch**: `fix/p0-poweroff-reboot-hang`（基于 `main` `e684ad9f`）
 - **Review / Merge Owner**: `Gemini-Web`（PR 仅在用户明确批准后合并）
 - **安全红线**：全程**严禁**写入内部 eMMC `/dev/mmcblk0` 或 TF 卡 U-Boot（LBA `64..32767`）；不得直接推送 `main` 或自行合并 PR。
 
 ---
 
-## 1. PR #27 R5 精修说明（基于 R4 免刷机 6 档细扫与滞后定位）
+## 1. 现象与关键线索
 
-- **R4 定位结论**：实机免刷机细扫确认 **`4250–4300ms`** 为「很完美」窗口（无论是否先切 `bri 4`）；R4 设为 `4350ms` 时，叠加 `mode_start_ms` 在 UART 发送后记录（`+9ms`）、`poll()` 固定 `25ms` 唤醒（`+0..25ms`）及先发 `bri 4`（`+9ms`），实际切色落在 `~4368–4393ms`，刚好越过暗谷出现瞬间二次起亮。
-- **R5 改动（`src/baseos-ledd.c`）**：
-  1. `k_breath_cycle_ms[3]`：`4350` → **`4250`**，`k_breath_half_ms[3]`：`2175` → **`2125`**（落于 `4250–4300ms` 甜点区下沿居中，双侧留余量）；
-  2. `led_set_mode_bri()`：将 `ctx->mode_start_ms = now_ms()` 提前到 `uart_send_byte(ctx, (uint8_t)mode_id, repeat)` **之前**，消除 `~9ms` 偏移；
-  3. `run_daemon()`：在 `BOOT_FX_WAIT_WHITE_TROUGH` / `BOOT_FX_FADE_IN_TARGET` 状态将 `poll()` `timeout` 收敛为 `min(25, boot_fx_next_ms - now_ms())`，消除 `0..25ms` 唤醒抖动。
-- **本地编译校验**：`gcc -O2 -Wall -Wextra -Werror` 0 warning 通过。
+在 Pocket AIS（RK3562 / RK817 PMIC）实机上，以下两条路径均稳定复现**半关机假死**（屏幕、摇杆灯、绿色电源灯全部熄灭，但设备并未真正断电或重启，短按电源键无响应，必须长按电源键 5–6 秒强制硬断电；下次开机 `dmesg` 显示 `/data` `mmcblk1p3` 触发 ext4 journal recovery，且有时伴随 `/mnt/sdcard` `FAT-fs: Volume was not properly unmounted`）：
 
----
-
-## 2. 本轮实机终验任务（Antigravity 执行）
-
-等待 `feat/led-native-breath-transitions` 最新 CI Run 编绿后，下载 `.aisupd` 刷机验证（**使用 `/usr/sbin/baseos-poweroff` 干净关机再开机升级，规避既有 `baseos-reboot` 半关机 P0**），完成后回填下方第 3 节并将顶部 `Active Owner` 改回 `Gemini-Web` 推送至 `feat/led-native-breath-transitions`：
-
-1. **[A/B 升级与安全校验]**：核对 SHA-256、manifest `build=`、Slot B→A 切换与自动提交、`.aisupd` 自动清理，零触碰 eMMC / U-Boot。
-2. **[P0 开机白灯 `4250ms` 终验 — 常亮模式]**：`led_effect = "solid"`（`led_brightness = 4`）冷启实测，确认白灯仅呼吸 **1 次**、在暗谷无缝切入目标色并平稳吸入锁定常亮，**无提前切色、无二次起亮、无闪烁**。
-3. **[P0 开机白灯 `4250ms` 终验 — 硬件呼吸模式]**：切换 `led_effect = "breath"` 冷启实测，确认白灯仅呼吸 **1 次**、在暗谷无缝切入目标色持续呼吸，**无提前切色、无二次起亮、无闪烁**。
-4. **[P1 关机回归]**：确认 FluxUI 菜单「关机」屏灭灯灭、不跳白、`/data` 无 ext4 journal recovery。
+1. `baseos-reboot`（重启）：此前在 `5598d842`、`b7574269`、`5244313d` 上均复现，不依赖 USB 线。
+2. FluxUI 菜单「关机」（`crates/flux-app/src/ui/sysinfo.rs:exec_power_command("/usr/sbin/baseos-poweroff")`）：在 PR #27 R5 实测中拔线复现（`usb-mv:23,dc-valid:0,sys-sts:2,on-src:128,online:0`）。
+3. **关键对照**：通过 `adb shell 'nohup /usr/sbin/baseos-poweroff'` 执行时，设备能够**干净断电**且下次开机 `/data` **无** ext4 journal recovery。
 
 ---
 
-## 3. PR #27 R5 Verification Report（Antigravity 回填区）
+## 2. 重点怀疑方向（需实机 1 轮免刷机定位）
 
-- **CI Run / Artifact**：[`51010964345`](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51010964345)（`run_number: 161`，4 个 job 全绿）/ `baseos-pocket-ais-update-161`（`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，`92006400 bytes`，SHA-256 `ef03343e522bc52ace13108f83be31d9a229fa8e8be0bcc7c1224a1e1dec6932`；解压 `rootfs.img` SHA-256 `792d9ed913dacf5bb373977f3f1577484162c9e13183f00b360aca53922faf7c` 与 manifest `image-sha256` 一致）
-- **Head / Merge Commit SHA**：branch head `8b6a904148bc290249be6ad470392d1ff61ffe58` / manifest `build=dd9b307e398db1f0c0387e02e28da7f53184d548`
-- **A/B 升级与校验摘要**：主机与实机 `.aisupd` SHA-256 一致；通过 `/usr/sbin/baseos-poweroff` 干净关机再开机升级（该次 `/data` 无 journal recovery），**Slot B (`LBA 819200`) → Slot A (`LBA 294912`)**，`BASEOS_BUILD=dd9b307e398db1f0c0387e02e28da7f53184d548`，`trial: none (committed)`（`update to 0.1.0-rk3562-alpha confirmed`），`/data/update/history` 已记录 `792d9ed9... dd9b307e...`，`.aisupd` 已自动清理（`payload: none on the card`）；全程零触碰 `/dev/mmcblk0` 与 TF 卡 U-Boot。
-- **实机验收结果表**：
+1. **绿色电源灯熄灭 + `/data` 未干净卸载**：用户态 `power-quiesce.sh` 从未操作 `/sys/class/leds/green/brightness`，只有 Linux 内核 `kernel_restart()` / `kernel_power_off()` -> `device_shutdown()` -> `led_classdev_shutdown()` 会熄灭绿灯。这强烈暗示：
+   - **嫌疑 A（内核 `device_shutdown()` / `machine_restart()` 卡死）**：`busybox reboot -f` 必然走内核重启路径；若某个驱动（如 `aic8800_fdrv` / `aic8800_bsp` Wi-Fi、DWC3 USB gadget 解绑后残留、DRM/panel 或 RK817/PSCI）在 `.shutdown()` 卡死，就会表现为屏/灯/绿灯全灭但 PMIC 未断电。
+   - **嫌疑 B（`baseos-poweroff` 从 FluxUI 调用时未成功触发 RK817 `DEV_OFF`）**：`baseos-rk817-poweroff-prep` 依赖 `command -v i2cset` 及 I2C `0 0x20 0xf4`。若 FluxUI 进程环境的 `PATH` 缺少 `i2cset` 目录，或 `i2cset` 失败，就会掉进 `exec /bin/busybox poweroff -f`，撞上与嫌疑 A 相同的内核关机卡死；或者 `power-quiesce.sh` 自身在某一步阻塞直到 8s watchdog 强切（导致 `/data` 未 `remount,ro` 就强断电/重启）。
+   - **嫌疑 C（进程/fd 持有导致 `remount,ro /data` 失败或子进程被杀）**：`flux-app` 同步调用 `baseos-poweroff` 时是否将某些 fd/进程组带入 `power_stop_holders`，导致 `power_quiesce` 未完成或 `/data` 卸载失败。
 
-| # | 验收项 | 状态 | 实机结论与用户目视反馈 |
-|---|---|---|---|
-| 1 | A/B 升级与安全校验 | **PASS** | SHA-256 双端与解压 `image-sha256` 全匹配，Slot B→A 自动提交，`.aisupd` 自动清理，零触碰 eMMC / U-Boot |
-| 2 | 开机白灯 `4250ms` 终验（常亮模式 `solid`） | **PASS** | `led_effect = "solid"`、`led_brightness = 4` 升级后重启实测，用户反馈「**开机了 非常完美**」 |
-| 3 | 开机白灯 `4250ms` 终验（硬件呼吸模式 `breath`） | **PASS** | 经 WebUI API（`POST /api/system/hardware`）切为 `led_effect = "breath"`、`led_brightness = 4` 并确认落盘后冷启实测，用户反馈「**呼吸正常**」 |
-| 4 | 关机屏灭灯灭 + `/data` 健康 | **FAIL / PARTIAL** | **关机未跳白**；但从 FluxUI 菜单「关机」触发了**半关机假死**：用户反馈「**和关机一样，屏幕、摇杆灯、电源灯都不亮，只是需要长按电源键5、6秒关机才能再次开机**」。下次开机 `dmesg` 实测 `mmcblk1p3` (`/data`) 触发 **ext4 journal recovery**（`[2.038289] INFO: recovery required on readonly filesystem` → `[4.278511] recovery complete`），`uboot.charge` 为 `usb-mv:23,dc-valid:0,sys-sts:2,on-src:128,online:0,return:0` |
+---
 
-- **放行建议 / 备注**：
-  - **PR #27 R5 的 LED 核心目标已全部达标**：常亮（`solid`）与硬件呼吸（`breath`）冷启 `4250ms` 暗谷交接均已目视通过，关机不再跳白。
-  - **建议**：在用户明确批准后**可先放行合并 PR #27**；同时**单独开 P0 单**排查关机半假死（FluxUI 菜单「关机」调用链 `crates/flux-app/src/ui/sysinfo.rs:exec_power_command("/usr/sbin/baseos-poweroff")` vs `adb shell 'nohup /usr/sbin/baseos-poweroff'`，以及 `power-quiesce.sh` / RK817 PMIC `DEV_OFF` 断电路径）。备注：已核对 R5 `src/baseos-ledd.c` 中 `led_fade_out_and_power_off()` 仅直接调用 `led_power_off(ctx)`，无阻塞逻辑；此前用 `adb shell 'nohup /usr/sbin/baseos-poweroff'` 关机后开机 `/data` 无 ext4 journal recovery。
-  - **次要文档备注**：PR #27 描述正文仍保留早期 R1 的 `power-quiesce.sh led_wait 2.5s` / 关机等暗谷表述，而实际 R5 代码为 `led_wait -lt 6`（`0.6s`）配 `led_power_off(ctx)`（与现行实现一致，建议合并前顺手更新 PR 描述或留档即可）。
+## 3. 本轮免刷机实机定位任务（Antigravity 执行）
+
+**本轮不改镜像、不发 CI**，直接通过 `adb` 在当前 Pocket AIS 实机完成以下定位并回填第 4 节，随后将 `Active Owner` 改回 `Gemini-Web` 推送至 `fix/p0-poweroff-reboot-hang`：
+
+1. **[静态环境核查（无需重启）]**：
+   - 记录 `which i2cset i2cget`、`lsmod`（关注 `aic8800*` 等模块）、`cat /sys/kernel/config/usb_gadget/g1/UDC`、`i2cget -f -y 0 0x20 0xf4`、`i2cget -f -y 0 0x20 0x99`、`i2cget -f -y 0 0x20 0xa4`。
+   - 记录运行中 `flux-app` 的 `PATH`（`tr '\0' '\n' < /proc/$(pidof flux-app)/environ | grep -E '^(PATH|HOME|PWD)='`）及打开的 `/data` / `/mnt/sdcard` 文件描述符摘要。
+   - 核查设备 `/mnt/sdcard` 上 FluxUI `launch.sh` 中对 `PATH` 或退出清理的设置（如有）。
+2. **[分阶段落盘追踪（定位卡死精确步骤）]**：
+   - 用临时追踪脚本（放 `/tmp/trace-quiesce.sh`，不动 rootfs）复制 `power-quiesce.sh` 逻辑，在每个关键步骤前后向 `/data/p0-trace.log` 追加时间戳并 `sync`：
+     `start` → `emmc_bridge` → `fan_stop` → `led_stop` → `stop_holders` → `random_seed` → `swapoff` → `usb_unbind` → `submounts` → `before_remount_ro` →（如 `remount,ro /data` 失败，记录 `mount` 返回码和持有 `/data` 的 PID/comm）→ `after_remount_ro`（若已 RO 则记录在 `/tmp` 或 `kmsg`，至少确认是否到达 `before_remount_ro`）→ `before_rk817_or_reboot`。
+   - 分别观测并记录：
+     - **Case 1（`baseos-reboot`）**：运行带追踪的重启，若复现半关机假死，强制开机后读取 `/data/p0-trace.log` 与 `dmesg | grep -E 'mmcblk1p3|FAT-fs|rk817|uboot'`。
+     - **Case 2（FluxUI 菜单「关机」）**：对比观察 `baseos-poweroff` 收到时的 `PATH`、`$PPID`、以及是否执行到 `baseos-rk817-poweroff-prep --poweroff`（可先用 `mount --bind /tmp/trace-poweroff /usr/sbin/baseos-poweroff` 临时挂载，重启自动失效、零写入 rootfs）。
+3. **[关键隔离实验（如 Case 1 证实已走到 `busybox reboot -f` 仍假死）]**：
+   - 实验 3A：在 `busybox reboot -f` 前先 `ip link set wlan0 down; rmmod aic8800_fdrv aic8800_bsp 2>/dev/null`，观察 `busybox reboot -f` 是否立刻干净重启。
+   - 实验 3B：不解绑 `g1/UDC` 直接走 `remount,ro` + `busybox reboot -f`，观察是否仍假死（排除 DWC3 UDC unbind 副作用）。
+   - 实验 3C：在 `baseos-poweroff` 路径确认 `PATH=/usr/sbin:/sbin:/usr/bin:/bin` 后执行 `baseos-rk817-poweroff-prep --poweroff`（拔掉 USB 与插着 USB 对比），记录 `i2cset` 返回码与是否立刻物理断电。
+
+*(测试完成后清理 `/data/p0-trace.log` 临时文件。)*
+
+---
+
+## 4. P0 Root-Cause Diagnostic Report（Antigravity 回填区）
+
+- **静态环境核查**：
+  - `which i2cset i2cget`：`<pending>`
+  - `lsmod`：`<pending>`
+  - `flux-app` 进程 `PATH` / `fd` 摘要：`<pending>`
+  - RK817 寄存器（`0xf4` / `0x99` / `0xa4`）与 `g1/UDC`：`<pending>`
+- **Case 1（`baseos-reboot` 追踪结果）**：`<pending>`
+- **Case 2（FluxUI 菜单「关机」追踪结果）**：`<pending>`
+- **隔离实验（3A / 3B / 3C）结论**：`<pending>`
+- **初步根因结论与修复建议**：`<pending>`
