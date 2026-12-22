@@ -1,0 +1,30 @@
+From: BaseOS Pocket AIS <noreply@baseos.local>
+Subject: [PATCH 2/2] input/rk3562-joystick: fast SARADC calibration + async probe
+
+rk3562-joystick serially calibrates 4 stick axes and 2 analog triggers with
+16 samples + 1 warmup and udelay(1000) between each sample, spending ~117ms
+busy-waiting synchronously before rootfs mount.
+
+RK3562 SARADC conversion takes <15us, so 4 averaged samples (after 1 warmup
+discard) spaced by 100us yield identical center/rest accuracy in ~2.5ms total.
+Also mark rk3562_driver PROBE_PREFER_ASYNCHRONOUS.
+
+--- a/drivers/input/joystick/rk3562-joystick.c
++++ b/drivers/input/joystick/rk3562-joystick.c
+@@ -88,5 +88,5 @@
+ /* 自动校准参数 */
+-#define CALIBRATION_SAMPLES	16	/* 探测时采样的平均次数 */
+-#define CALIBRATION_DELAY_US	1000	/* 采样间隔 1ms */
++#define CALIBRATION_SAMPLES	4	/* 探测时采样的平均次数 (Stage 4A: 4x100us) */
++#define CALIBRATION_DELAY_US	100	/* 采样间隔 100us (RK3562 SARADC <15us) */
+ 
+ /* 扳机: 完全按下时的一致电压下限 (微伏) */
+@@ -1120,7 +1120,8 @@ static struct platform_driver rk3562_driver = {
+ 	.driver = {
+ 		.name = DRIVER_NAME,
+ 		.of_match_table = rk3562_of_match,
+ 		.pm = &rk3562_pm_ops,
+ 		.dev_groups = rk3562_groups,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
