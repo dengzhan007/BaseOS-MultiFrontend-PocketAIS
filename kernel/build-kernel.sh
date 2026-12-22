@@ -1,13 +1,13 @@
 #!/bin/sh
 # Build and package a slimmed Pocket AIS RK3562 Linux 5.10.226 kernel (Image + uImage.lz4 + Wi-Fi .ko)
 # from pinned lcdyk0517/3562.bsp.5.10 (exact upstream of dArkOS4RK3562 with Pocket AIS play_joystick,
-# rumble-gpios, and led-3562) using the hardware-verified dArkOS4RK3562 base .config merged with
-# kernel/configs/pocket-ais-slim.fragment.
+# rumble-gpios, and led-3562) + SDIO AIC8800 driver tree from pinned bmdhacks/kernel_rk3562, using
+# the hardware-verified dArkOS4RK3562 base .config merged with kernel/configs/pocket-ais-slim.fragment.
 #
 # Output in work/pocket-ais/kernel-slim/:
 #   - uImage.lz4      (LZ4 -9 legacy uImage targeting 0x00400000 for U-Boot bootm)
 #   - Image           (uncompressed ARM64 Linux kernel)
-#   - modules/5.10.226/*.ko (stripped Wi-Fi modules: aic8800_bsp.ko, aic8800_fdrv.ko, rk915.ko, ...)
+#   - modules/5.10.226/*.ko (stripped Wi-Fi modules: aic8800_bsp.ko, aic8800_fdrv.ko, rk915.ko)
 #   - kernel-slim.config
 #   - SHA256SUMS
 set -eu
@@ -15,10 +15,13 @@ set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 KERNEL_REPO="${RK3562_KERNEL_REPO:-https://github.com/lcdyk0517/3562.bsp.5.10.git}"
 KERNEL_COMMIT="${RK3562_KERNEL_COMMIT:-6d7632cf3cb978630a7573834727c019e77c2d34}"
+AIC_SDIO_REPO="${RK3562_AIC_SDIO_REPO:-https://github.com/bmdhacks/kernel_rk3562.git}"
+AIC_SDIO_COMMIT="${RK3562_AIC_SDIO_COMMIT:-557e5c28ab406a2c8be3d553328c7d784412da0c}"
 REF_IMAGE_URL="${RK3562_REF_IMAGE_URL:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main/boot/Image}"
 
 WORK="$HERE/work/kernel-slim"
 SRC="$WORK/src"
+AIC_SRC="$WORK/aic8800-sdio"
 OUT="$HERE/work/pocket-ais/kernel-slim"
 REF_IMAGE="$HERE/work/pocket-ais/firmware/Image"
 mkdir -p "$WORK" "$OUT/modules/5.10.226" "$HERE/work/pocket-ais/firmware"
@@ -51,6 +54,22 @@ if [ ! -d "$SRC/.git" ]; then
   git -C "$SRC" fetch --depth 1 origin "$KERNEL_COMMIT"
   git -C "$SRC" checkout -q FETCH_HEAD
 fi
+
+# 2b. Overlay SDIO AIC8800 driver tree (aic8800_bsp + aic8800_fdrv) from pinned bmdhacks/kernel_rk3562.
+# lcdyk0517/3562.bsp.5.10 switched in-tree aic8800_fdrv to USB (aic8800_fdrv_usb) for XF55H/NGP45HT
+# and commented out aic8800_bsp; Pocket AIS uses SDIO AIC8800 (verified in PR #22 R1).
+if [ ! -d "$AIC_SRC/drivers/net/wireless/aic8800" ]; then
+  echo "Fetching SDIO AIC8800 driver tree from $AIC_SDIO_REPO @ ${AIC_SDIO_COMMIT}..."
+  rm -rf "$AIC_SRC"
+  git init -q "$AIC_SRC"
+  git -C "$AIC_SRC" remote add origin "$AIC_SDIO_REPO"
+  git -C "$AIC_SRC" config core.sparseCheckout true
+  echo "drivers/net/wireless/aic8800/" > "$AIC_SRC/.git/info/sparse-checkout"
+  git -C "$AIC_SRC" fetch --depth 1 --filter=blob:none origin "$AIC_SDIO_COMMIT"
+  git -C "$AIC_SRC" checkout -q FETCH_HEAD
+fi
+rm -rf "$SRC/drivers/net/wireless/aic8800"
+cp -a "$AIC_SRC/drivers/net/wireless/aic8800" "$SRC/drivers/net/wireless/aic8800"
 
 # 3. Configure kernel: base .config + pocket-ais-slim.fragment -> olddefconfig.
 HOST_ARCH="$(uname -m)"
@@ -94,6 +113,7 @@ for sym in \
   "CONFIG_SQUASHFS=y" \
   "CONFIG_SQUASHFS_ZLIB=y" \
   "CONFIG_OVERLAY_FS=y" \
+  "CONFIG_AIC_WLAN_SUPPORT=m" \
   "CONFIG_AIC8800_WLAN_SUPPORT=m" \
   "CONFIG_RK915=m"; do
   grep -qx "$sym" "$SRC/.config" || {
@@ -119,11 +139,18 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
   -d "$WORK/Image.lz4" "$OUT/uImage.lz4" >/dev/null
 
-# Collect stripped Wi-Fi .ko modules.
+# Collect stripped Wi-Fi .ko modules and verify SDIO AIC8800 modules exist.
+rm -f "$OUT/modules/5.10.226/"*.ko
 find "$SRC/drivers/net/wireless" -type f -name '*.ko' | while read -r ko; do
   dst="$OUT/modules/5.10.226/$(basename "$ko")"
   cp -f "$ko" "$dst"
   "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true
+done
+for req_ko in aic8800_bsp.ko aic8800_fdrv.ko rk915.ko; do
+  [ -s "$OUT/modules/5.10.226/$req_ko" ] || {
+    echo "build-kernel: REQUIRED Wi-Fi module missing: $req_ko" >&2
+    exit 1
+  }
 done
 
 NEW_IMG_SIZE="$(wc -c < "$OUT/Image")"
