@@ -1,6 +1,6 @@
 # BaseOS Handoff — P0 排查：`baseos-poweroff` / `baseos-reboot` 半关机假死
 
-- **Active Owner**: `Antigravity`
+- **Active Owner**: `Gemini-Web`
 - **Repository**: `dengzhan007/BaseOS-MultiFrontend-PocketAIS`
 - **Branch**: `fix/p0-poweroff-reboot-hang`（基于 `main` `e684ad9f`）
 - **Review / Merge Owner**: `Gemini-Web`（PR 仅在用户明确批准后合并）
@@ -50,14 +50,63 @@
 
 ---
 
-## 4. P0 Root-Cause Diagnostic Report（Antigravity 回填区）
+## 4. P0 Root-Cause Diagnostic Report（Antigravity 回填）
+
+> **测试环境**：`BASEOS_BUILD=dd9b307e398db1f0c0387e02e28da7f53184d548`、`Linux pocket-ais 5.10.226 #1 SMP Tue Dec 22 05:17:20 UTC 2026 aarch64 Linux`；未写入 rootfs 或 `/dev/mmcblk0`；测毕已清理 `/data/p0-trace.log`。
 
 - **静态环境核查**：
-  - `which i2cset i2cget`：`<pending>`
-  - `lsmod`：`<pending>`
-  - `flux-app` 进程 `PATH` / `fd` 摘要：`<pending>`
-  - RK817 寄存器（`0xf4` / `0x99` / `0xa4`）与 `g1/UDC`：`<pending>`
-- **Case 1（`baseos-reboot` 追踪结果）**：`<pending>`
-- **Case 2（FluxUI 菜单「关机」追踪结果）**：`<pending>`
-- **隔离实验（3A / 3B / 3C）结论**：`<pending>`
-- **初步根因结论与修复建议**：`<pending>`
+  - `which i2cset i2cget`：`/usr/sbin/i2cset`、`/usr/sbin/i2cget`（**实为失效软链！**）
+    - `/usr/sbin/i2c{detect,dump,get,set} -> /bin/busybox`
+    - `BusyBox v1.36.1 (2025-11-23 14:32:18 UTC)` `busybox --list | grep -i i2c` **为空**，直接执行 `i2cset` / `i2cget` 均报 `applet not found`（退出码 `127`）。
+    - 根因在构建脚本：`build-tools.sh` 使用 Alpine `busybox-static`（未编译 `i2c*` applets），但 `build-rootfs.sh` 仍无条件执行 `link_bb /usr/sbin ... i2cdetect i2cdump i2cget i2cset`。
+    - 内核已开启 `CONFIG_I2C_CHARDEV=y` 且 `/dev/i2c-0`、`/dev/i2c-4` 存在；stock eMMC OS（`/run/emmc-sys/usr/sbin/i2c{detect,dump,get,set,transfer}`）含独立 `i2c-tools`，BaseOS 自身缺失。
+  - `lsmod`：`aic8800_fdrv 462848 0`、`aic8800_bsp 86016 1 aic8800_fdrv`；`rfkill0`（`phy0`）`state=1`。
+  - `flux-app` 进程 `PATH` / `fd` 摘要（`fluxui` PID 277）：
+    - `PATH=/sbin:/usr/sbin:/bin:/usr/bin`、`HOME=/`、`PWD=/mnt/sdcard/Frontends/fluxui`。
+    - `fd`：`0 -> /dev/console`、`1/2 -> /tmp/fluxui.log`、`8 -> /dev/dri/card0`、`9 -> /dev/dma_heap/system-uncached`、`10 -> /dev/mali0`、`4/5/6/18/19/20 -> /dev/input/event*`、`14/22/24/26 -> /dmabuf:` 及若干 socket，**无** `/data` 或 `/mnt/sdcard` 打开句柄。
+    - `launch.sh` 未修改 `PATH`；`cleanup()` 在 `/run/baseos-shutting-down` 存在时跳过 `baseos-led restore`。
+    - **旁路观察**：`smbd`（PID 558 / 546）运行于 `chroot /run/emmc-sys` 并继承了 `fluxui` 的 `/dev/dma_heap/system-uncached`（`fd 9`）；`baseos-emmc-bridge unmount` 仅执行 `umount -l`，`power_holders()` 也仅匹配 `/mnt/sdcard*` 与 `/data*`，不会终止 `smbd`。
+  - RK817 寄存器（因 `i2cget` 不可用，改从 `/sys/kernel/debug/regmap/0-0020/registers` 读取）与 `g1/UDC`：
+    - `0x99`（`POWER_EN_SAVE0`）= `0x7f`、`0xa4`（`POWER_EN_SAVE1`）= `0x07`、`0xf4`（`SYS_CFG3`）= `0x18`。
+    - `sh -x /usr/sbin/baseos-rk817-poweroff-prep` 证实：`command -v i2cset` 通过，随后所有 `i2cset` 调用静默失败（被 `2>/dev/null || :` 吞掉），上述寄存器**完全未变**（`rcS:131` 的 `--clear-only` 与 `baseos-poweroff` 的 `--poweroff` 均为 **100% 静默 no-op**）。
+    - `g1/UDC` = `fe500000.usb`（`baseos_ums/UDC` 不存在）。
+    - 本次会话**初始开机**（测试前上一次关机/异常退出后）`dmesg`：`rk808 0-0020: source: on=0x80, off=0x04`（PWRKEY 长按强制断电）、`EXT4-fs (mmcblk1p3): INFO: recovery required on readonly filesystem`、`FAT-fs (mmcblk1p4): Volume was not properly unmounted`、`uboot.charge=...mode:11,usb-mv:23,dc-valid:0,sys-sts:2,on-src:128,online:0,return:0`。
+
+- **Case 1（`baseos-reboot` 追踪结果，插 USB）**：**未复现假死，均干净重启**
+  - `/tmp/trace-reboot.sh`（分阶段落盘 `/data/p0-trace.log`）：
+    - `[749.41] start mode=reboot ppid=1 path=/run/ewdbd/bin:/sbin:/usr/sbin:/bin:/usr/bin`
+    - `[750.36→750.92] emmc_bridge rc=0` → `[750.94→750.96] fan_stop` → `[750.97] led_stop`
+    - `[750.99→753.37] stop_holders_pids=[219 258 277]`（`frontend-sessio` 响应 `SIGTERM`；`sh`=`launch.sh` 与 `fluxui` 超 1s 后被 `kill -9`）
+    - `[753.45] after_led_wait waited=0 ledd_alive=no` → `[753.49] vcc_led_off` → `[753.51] random_seed` → `[753.58] swapoff`
+    - `[753.61→753.65] usb_unbind`（`g1/UDC` 原值 `fe500000.usb`）→ `[753.69] submounts=[]`
+    - `[753.75] remount_ro /mnt/sdcard rc=0 err=[]` → `[753.77] before_remount_ro /data`（总耗时 `4.36s`，未触发 8s watchdog）。
+    - 下次开机 `dmesg`：`EXT4-fs (mmcblk1p3)` **无** journal recovery；`uboot.charge=...mode:0,return:0`。
+  - 原版 `/usr/sbin/baseos-reboot`（指定 `PATH=/sbin:/usr/sbin:/bin:/usr/bin`）：同样**干净重启并自动重连 ADB**，下次开机 `EXT4-fs (mmcblk1p3)` **无** journal recovery；`uboot.charge=...mode:0,return:0`。
+  - 备注：`FAT-fs (mmcblk1p4): Volume was not properly unmounted` 在每次开机均持续出现，说明 dirty bit 系此前异常断电残留（`mount -o remount,ro` 不会清除磁盘上既有的 dirty bit）。
+
+- **Case 2（FluxUI 菜单「关机」追踪结果，拔 USB）**：**用户目视干净断电，未复现假死**
+  - 通过 `mount --bind /tmp/trace-poweroff.sh /usr/sbin/baseos-poweroff` 零写入 rootfs 追踪（重启自动解除绑定）。
+  - `/data/p0-trace.log`：
+    - `[124.88] start mode=poweroff ppid=276 path=/sbin:/usr/sbin:/bin:/usr/bin`
+    - `[124.92→125.00] emmc_bridge rc=0` → `[125.02→125.05] fan_stop` → `[125.07] led_stop`
+    - `[125.09→127.22] stop_holders_pids=[217 257 276]`（全部响应 `SIGTERM`，`stop_holders_done_after=7`）
+    - `[127.28] after_led_wait waited=0 ledd_alive=no` → `[127.33] vcc_led_off` → `[127.36] random_seed` → `[127.44] swapoff`
+    - `[127.46→127.51] usb_unbind`（`g1/UDC` 原值 `fe500000.usb`）→ `[127.57] submounts=[]`
+    - `[127.63] remount_ro /mnt/sdcard rc=0 err=[]` → `[127.65] before_remount_ro /data`（总耗时 `2.77s`，未触发 8s watchdog）。
+  - 重启回连后 `dmesg`：
+    - `rk808 0-0020: source: on=0x80, off=0x08`（干净 `DEV_OFF`，对比首次开机异常时的 `off=0x04`）。
+    - `EXT4-fs (mmcblk1p3)` **无** journal recovery。
+    - `uboot.charge=...mode:11,usb-mv:23,dc-valid:0,sys-sts:2,on-src:128,online:0,return:0`。
+    - `/sys/kernel/debug/regmap/0-0020/registers` 仍为 `99: 7f / a4: 07 / f4: 18`（确认未走用户态 `i2cset`，完全靠 `exec /bin/busybox poweroff -f` → 内核 `rk808_pm_power_off()`）。
+
+- **隔离实验（3A / 3B / 3C）结论**：
+  - **3A / 3B**：因本轮 Case 1 与 Case 2 均未复现假死（且均是在 `aic8800_fdrv` 已加载、`g1/UDC` 正常解绑的情况下通过），未触发 `rmmod aic8800*` 与跳过 `g1/UDC` 解绑的隔离实验。
+  - **3C**：已实测 BaseOS BusyBox 缺失 `i2cset`/`i2cget`（exit `127`），`baseos-rk817-poweroff-prep --poweroff` 无法执行 I2C 写操作，故未在当前镜像直接执行基于 `i2cset` 的断电测试。
+
+- **初步根因结论与修复建议**：
+  1. **100% 实锤缺陷（必须修复）**：`build-rootfs.sh` 为 Alpine `busybox-static` 创建了不存在的 `i2c{detect,dump,get,set}` 软链，导致 `baseos-rk817-poweroff-prep` 在**启动清位（`rcS:131`）与关机断电（`baseos-poweroff`）两端都 100% 空跑**。建议在 BaseOS 新增静态 C 小工具（直接走内核 `/dev/i2c-0` `I2C_SMBUS` ioctl，无需额外依赖）或编译静态 `i2c-tools`，并移除失效的 BusyBox `i2c*` 软链；同时让 `baseos-rk817-poweroff-prep` 失败时向 `/dev/kmsg` 显式报错而非静默 `2>/dev/null || :`。
+  2. **关于偶发半关机假死（仍需保留观测）**：本轮追踪中 `Case 1`（插 USB 重启）、原版 `baseos-reboot`、`Case 2`（拔 USB FluxUI 关机）均正常完成（`2.77s..4.36s`，`/data` 均干净），但初始开机记录了 `off=0x04` + `/data` ext4 recovery，说明**此前确实发生过内核关机/重启卡死或强切**。重点怀疑方向仍为：
+     - 未经追踪脚本每步 `sync` 延迟时，**`power-quiesce.sh` → `exec reboot -f / poweroff -f` 之间的时序竞态**（注意 `trace-quiesce.sh` 每步加了 `/bin/sync`，客观上给 `baseos-ledd`、`dwc3`、`mmc` 留出了额外落盘/收敛时间）。
+     - **遗留未杀进程**：`smbd`（`chroot /run/emmc-sys`）持有 `/dev/dma_heap/system-uncached` 且未被 `power_stop_holders()` / `baseos-emmc-bridge unmount` 处理；建议在 `power-quiesce.sh` 停止 holder 时一并清理 `emmc-sys` 内的残余进程（如 `smbd`）。
+     - **建议补齐可观测性**：修复 `baseos-rk817-poweroff-prep` 的真实 I2C 能力后，在 `power-quiesce.sh` 的 `remount,ro` 前后与 `before_rk817_or_reboot` 保留轻量 `/dev/kmsg` + 可选持久化日志开关；若后续复现 `off=0x04` 半关机假死，再直接针对 `3A`（`rmmod aic8800*`）与 `3B`（跳过 `g1/UDC` 解绑）做压测复现。
+  3. **次要项**：`mmcblk1p4`（`/mnt/sdcard`）FAT dirty bit 长期残留，可在后续维护中视情况执行一次 `fsck.vfat` 或在确认安全的前提下于 `rcS` 增加非阻塞脏位检查。
