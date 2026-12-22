@@ -55,11 +55,11 @@
  * MCU scans 0 -> max_pwm(bri) -> 0 at fixed step rate, always starting at 0% (dark):
  *   bri=1: ~1.33s cycle (~665ms half)
  *   bri=2: ~2.50s cycle (~1250ms half)
- *   bri=3: ~4.35s cycle (~2175ms half, fine-swept on Pocket AIS)
+ *   bri=3: ~4.25s cycle (~2125ms half, centered in 4250-4300ms sweet spot)
  *   bri=4: ~5.70s cycle (~2850ms half) */
 #define BOOT_WHITE_BRI   3
-static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4350, 5700 };
-static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2175, 2850 };
+static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4250, 5700 };
+static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2125, 2850 };
 
 typedef enum {
 	BOOT_FX_NONE = 0,
@@ -311,9 +311,9 @@ static void led_set_mode_bri(led_ctx_t *ctx, int mode_id, int bri, int repeat, b
 		if (repeat == 1) usleep(1500);
 	}
 	if (mode_id >= 1 && (force || ctx->cur_mode != mode_id)) {
+		ctx->mode_start_ms = now_ms();
 		uart_send_byte(ctx, (uint8_t)mode_id, repeat);
 		ctx->cur_mode = mode_id;
-		ctx->mode_start_ms = now_ms();
 	}
 }
 
@@ -491,7 +491,7 @@ static void run_demo(led_ctx_t *ctx) {
 static void boot_fx_tick(led_ctx_t *ctx);
 
 static void boot_fx_begin_handoff(led_ctx_t *ctx) {
-	/* Boot white is already running MCU native breath_w at bri=3 (~4.35s cycle).
+	/* Boot white is already running MCU native breath_w at bri=3 (~4.25s cycle).
 	 * Let it smoothly finish exhaling to the dark trough (0%) before switching
 	 * seamlessly into the frontend's color. */
 	uint64_t t = now_ms();
@@ -577,7 +577,7 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 		return;
 	}
 	/* Run once per boot: drive MCU native white stepless breathing at bri=3
-	 * (~4.35s full cycle, ensuring one single breath across cold boot) alongside
+	 * (~4.25s full cycle, ensuring one single breath across cold boot) alongside
 	 * the display, then hand off right at the 0% dark trough into the frontend's color. */
 	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
 		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -791,6 +791,12 @@ static int run_daemon(void) {
 	while (!g_quit) {
 		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE || ctx.pending_restore_ms != 0) ? 25 :
 		              (ctx.audio_active ? 200 : 2000);
+		if (ctx.boot_fx_state == BOOT_FX_WAIT_WHITE_TROUGH ||
+		    ctx.boot_fx_state == BOOT_FX_FADE_IN_TARGET) {
+			uint64_t now = now_ms();
+			uint64_t rem = (ctx.boot_fx_next_ms > now) ? (ctx.boot_fx_next_ms - now) : 0;
+			if (rem < (uint64_t)timeout) timeout = (int)rem;
+		}
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
 			ssize_t n = recv(sfd, buf, sizeof(buf) - 1, 0);
