@@ -1,0 +1,141 @@
+#!/bin/sh
+# Build and package a slimmed Pocket AIS RK3562 Linux 5.10.226 kernel (Image + uImage.lz4 + Wi-Fi .ko)
+# from pinned bmdhacks/kernel_rk3562 using the hardware-verified dArkOS4RK3562 base .config
+# merged with kernel/configs/pocket-ais-slim.fragment.
+#
+# Output in work/pocket-ais/kernel-slim/:
+#   - uImage.lz4      (LZ4 -9 legacy uImage targeting 0x00400000 for U-Boot bootm)
+#   - Image           (uncompressed ARM64 Linux kernel)
+#   - modules/5.10.226/*.ko (stripped Wi-Fi modules: aic8800_bsp.ko, aic8800_fdrv.ko, rk915.ko, ...)
+#   - kernel-slim.config
+#   - SHA256SUMS
+set -eu
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+KERNEL_REPO="${RK3562_KERNEL_REPO:-https://github.com/bmdhacks/kernel_rk3562.git}"
+KERNEL_COMMIT="${RK3562_KERNEL_COMMIT:-557e5c28ab406a2c8be3d553328c7d784412da0c}"
+REF_IMAGE_URL="${RK3562_REF_IMAGE_URL:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main/boot/Image}"
+
+WORK="$HERE/work/kernel-slim"
+SRC="$WORK/src"
+OUT="$HERE/work/pocket-ais/kernel-slim"
+REF_IMAGE="$HERE/work/pocket-ais/firmware/Image"
+mkdir -p "$WORK" "$OUT/modules/5.10.226" "$HERE/work/pocket-ais/firmware"
+
+# 1. Obtain reference dArkOS4RK3562 Image to extract the exact hardware-verified base .config.
+if [ ! -s "$REF_IMAGE" ]; then
+  echo "Fetching reference dArkOS4RK3562 Image for base .config extraction..."
+  curl -fL --retry 3 --retry-delay 2 -o "${REF_IMAGE}.tmp" "$REF_IMAGE_URL"
+  mv "${REF_IMAGE}.tmp" "$REF_IMAGE"
+fi
+REF_SIZE="$(wc -c < "$REF_IMAGE")"
+
+BASE_CFG="$WORK/base.config"
+python3 - "$REF_IMAGE" "$BASE_CFG" <<'PYEOF'
+import gzip, sys
+data = open(sys.argv[1], "rb").read()
+st = data.index(b"IKCFG_ST") + 8
+ed = data.index(b"IKCFG_ED", st)
+cfg = gzip.decompress(data[st:ed])
+open(sys.argv[2], "wb").write(cfg)
+print(f"Extracted base .config ({len(cfg)} bytes) from reference Image ({len(data)} bytes)")
+PYEOF
+
+# 2. Clone pinned bmdhacks/kernel_rk3562 (Linux 5.10.226).
+if [ ! -d "$SRC/.git" ]; then
+  echo "Cloning $KERNEL_REPO @ ${KERNEL_COMMIT}..."
+  rm -rf "$SRC"
+  git init -q "$SRC"
+  git -C "$SRC" remote add origin "$KERNEL_REPO"
+  git -C "$SRC" fetch --depth 1 origin "$KERNEL_COMMIT"
+  git -C "$SRC" checkout -q FETCH_HEAD
+fi
+
+# 3. Configure kernel: base .config + pocket-ais-slim.fragment -> olddefconfig.
+HOST_ARCH="$(uname -m)"
+if [ "$HOST_ARCH" = "aarch64" ] || [ "$HOST_ARCH" = "arm64" ]; then
+  CROSS_ARG=""
+  STRIP_BIN="strip"
+else
+  CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
+  CROSS_ARG="CROSS_COMPILE=$CROSS_COMPILE"
+  STRIP_BIN="${CROSS_COMPILE}strip"
+fi
+
+cp -f "$BASE_CFG" "$SRC/.config"
+(
+  cd "$SRC"
+  ARCH=arm64 ./scripts/kconfig/merge_config.sh -m .config \
+    "$HERE/kernel/configs/pocket-ais-slim.fragment"
+)
+# shellcheck disable=SC2086
+make -C "$SRC" ARCH=arm64 $CROSS_ARG olddefconfig
+
+# 4. Guardrail verification: ensure critical Pocket AIS drivers & filesystems remain enabled.
+echo "Verifying critical Pocket AIS Kconfig symbols..."
+for sym in \
+  "CONFIG_CPU_RK3562=y" \
+  "CONFIG_CLK_RK3562=y" \
+  "CONFIG_MALI_BIFROST=y" \
+  "CONFIG_JOYSTICK_RK3562=y" \
+  "CONFIG_DEBUG_FS=y" \
+  "CONFIG_BATTERY_RK817=y" \
+  "CONFIG_CHARGER_RK817=y" \
+  "CONFIG_SND_SOC_RK817=y" \
+  "CONFIG_BACKLIGHT_PWM=y" \
+  "CONFIG_USB_DWC3=y" \
+  "CONFIG_USB_CONFIGFS_F_FS=y" \
+  "CONFIG_USB_CONFIGFS_MASS_STORAGE=y" \
+  "CONFIG_EXT4_FS=y" \
+  "CONFIG_VFAT_FS=y" \
+  "CONFIG_EXFAT_FS=y" \
+  "CONFIG_SQUASHFS=y" \
+  "CONFIG_SQUASHFS_ZLIB=y" \
+  "CONFIG_OVERLAY_FS=y" \
+  "CONFIG_AIC8800_WLAN_SUPPORT=m" \
+  "CONFIG_RK915=m"; do
+  grep -qx "$sym" "$SRC/.config" || {
+    echo "build-kernel: REQUIRED symbol missing after olddefconfig: $sym" >&2
+    exit 1
+  }
+done
+echo "All required Pocket AIS Kconfig symbols verified!"
+
+# 5. Build Image and modules.
+NPROC="$(nproc 2>/dev/null || echo 4)"
+echo "Building Linux 5.10.226 Image & modules (-j$NPROC)..."
+# shellcheck disable=SC2086
+make -C "$SRC" -j"$NPROC" ARCH=arm64 $CROSS_ARG \
+  KCFLAGS="-Wno-error" \
+  Image modules
+
+# 6. Package uImage.lz4 (identical format to build-image.sh).
+cp -f "$SRC/arch/arm64/boot/Image" "$OUT/Image"
+cp -f "$SRC/.config" "$OUT/kernel-slim.config"
+lz4 -9 -f --no-frame-crc "$OUT/Image" "$WORK/Image.lz4" >/dev/null
+mkimage -A arm64 -O linux -T kernel -C lz4 \
+  -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
+  -d "$WORK/Image.lz4" "$OUT/uImage.lz4" >/dev/null
+
+# Collect stripped Wi-Fi .ko modules.
+find "$SRC/drivers/net/wireless" -type f -name '*.ko' | while read -r ko; do
+  dst="$OUT/modules/5.10.226/$(basename "$ko")"
+  cp -f "$ko" "$dst"
+  "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true
+done
+
+NEW_IMG_SIZE="$(wc -c < "$OUT/Image")"
+NEW_UIMG_SIZE="$(wc -c < "$OUT/uImage.lz4")"
+(
+  cd "$OUT"
+  sha256sum uImage.lz4 Image modules/5.10.226/*.ko > SHA256SUMS
+)
+
+echo "============================================================"
+echo "Stage 3B Slim Kernel Build Complete:"
+echo "  Reference Image : $REF_SIZE bytes"
+echo "  Slimmed Image   : $NEW_IMG_SIZE bytes"
+echo "  Slimmed uImage.lz4 : $NEW_UIMG_SIZE bytes"
+echo "============================================================"
+ls -lh "$OUT" "$OUT/modules/5.10.226"
+cat "$OUT/SHA256SUMS"
