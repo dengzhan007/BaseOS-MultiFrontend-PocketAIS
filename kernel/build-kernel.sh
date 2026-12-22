@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build and package a slimmed Pocket AIS RK3562 Linux 5.10.226 kernel (Image + uImage.lz4 + Wi-Fi .ko)
-# from pinned bmdhacks/kernel_rk3562 using the hardware-verified dArkOS4RK3562 base .config
-# merged with kernel/configs/pocket-ais-slim.fragment.
+# from pinned lcdyk0517/3562.bsp.5.10 (exact upstream of dArkOS4RK3562 with Pocket AIS play_joystick,
+# rumble-gpios, and led-3562) using the hardware-verified dArkOS4RK3562 base .config merged with
+# kernel/configs/pocket-ais-slim.fragment.
 #
 # Output in work/pocket-ais/kernel-slim/:
 #   - uImage.lz4      (LZ4 -9 legacy uImage targeting 0x00400000 for U-Boot bootm)
@@ -12,8 +13,8 @@
 set -eu
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-KERNEL_REPO="${RK3562_KERNEL_REPO:-https://github.com/bmdhacks/kernel_rk3562.git}"
-KERNEL_COMMIT="${RK3562_KERNEL_COMMIT:-557e5c28ab406a2c8be3d553328c7d784412da0c}"
+KERNEL_REPO="${RK3562_KERNEL_REPO:-https://github.com/lcdyk0517/3562.bsp.5.10.git}"
+KERNEL_COMMIT="${RK3562_KERNEL_COMMIT:-6d7632cf3cb978630a7573834727c019e77c2d34}"
 REF_IMAGE_URL="${RK3562_REF_IMAGE_URL:-https://raw.githubusercontent.com/llj503/dArkOS4RK3562/main/boot/Image}"
 
 WORK="$HERE/work/kernel-slim"
@@ -41,7 +42,7 @@ open(sys.argv[2], "wb").write(cfg)
 print(f"Extracted base .config ({len(cfg)} bytes) from reference Image ({len(data)} bytes)")
 PYEOF
 
-# 2. Clone pinned bmdhacks/kernel_rk3562 (Linux 5.10.226).
+# 2. Clone pinned lcdyk0517/3562.bsp.5.10 (Linux 5.10.226).
 if [ ! -d "$SRC/.git" ]; then
   echo "Cloning $KERNEL_REPO @ ${KERNEL_COMMIT}..."
   rm -rf "$SRC"
@@ -78,6 +79,7 @@ for sym in \
   "CONFIG_CLK_RK3562=y" \
   "CONFIG_MALI_BIFROST=y" \
   "CONFIG_JOYSTICK_RK3562=y" \
+  "CONFIG_LED_3562=y" \
   "CONFIG_DEBUG_FS=y" \
   "CONFIG_BATTERY_RK817=y" \
   "CONFIG_CHARGER_RK817=y" \
