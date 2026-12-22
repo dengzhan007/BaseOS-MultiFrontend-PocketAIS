@@ -1,0 +1,39 @@
+From: BaseOS Pocket AIS <noreply@baseos.local>
+Subject: [PATCH 1/2] drm/rockchip: early panel-simple-dsi init + async rockchip-drm probe
+
+Pocket AIS boots via extlinux with simple-panel-dsi. Because panel-simple
+is registered after rockchip_drm_init() at module_init, dw-mipi-dsi-rockchip
+hits -EPROBE_DEFER (-517) at ~1.367s and waits ~405ms until late_initcall
+(1.772s), then blocks rootfs mount for ~561ms during panel-simple-dsi reset
+and DCS init sleeps.
+
+1. Register panel_simple_init() at rootfs_initcall (matching Rockchip's own
+   THUNDER_BOOT path) so panel-simple-dsi binds immediately when dw-mipi-dsi
+   probes at ~1.365s.
+2. Mark rockchip_drm_platform_driver PROBE_PREFER_ASYNCHRONOUS so panel
+   prepare/enable sleeps overlap in parallel with mali0, rk817, mmc1, and dmc.
+
+--- a/drivers/gpu/drm/panel/panel-simple.c
++++ b/drivers/gpu/drm/panel/panel-simple.c
+@@ -2618,9 +2618,7 @@ static int __init panel_simple_init(void)
+ 	return 0;
+ }
+-#ifdef CONFIG_ROCKCHIP_THUNDER_BOOT
++/* Pocket AIS Stage 4A: register panel-simple-dsi before rockchip_drm_init()
++ * so dw-mipi-dsi binds immediately without -EPROBE_DEFER until late_initcall. */
+ rootfs_initcall(panel_simple_init);
+-#else
+-module_init(panel_simple_init);
+-#endif
+ 
+ static void __exit panel_simple_exit(void)
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_drv.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_drv.c
+@@ -1440,6 +1440,7 @@ static struct platform_driver rockchip_drm_platform_driver = {
+ 	.driver = {
+ 		.name = "rockchip-drm",
+ 		.of_match_table = rockchip_drm_dt_ids,
+ 		.pm = &rockchip_drm_pm_ops,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };

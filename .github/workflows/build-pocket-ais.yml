@@ -112,18 +112,18 @@ jobs:
           retention-days: 1
 
   build-kernel-slim:
-    name: Build Stage 3B Slim Kernel & SDIO Wi-Fi Modules
+    name: Build Slim Kernel & SDIO Wi-Fi Modules
     needs: offline-tests
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache compiled Stage 3B slim kernel & Wi-Fi modules
+      - name: Cache compiled slim kernel & Wi-Fi modules
         id: kernel-cache
         uses: actions/cache@v4
         with:
           path: work/pocket-ais/kernel-slim
-          key: pocket-ais-kernel-slim-arm64-${{ hashFiles('kernel/build-kernel.sh', 'kernel/configs/pocket-ais-slim.fragment') }}
+          key: pocket-ais-kernel-slim-arm64-${{ hashFiles('kernel/build-kernel.sh', 'kernel/configs/pocket-ais-slim.fragment', 'kernel/patches/**') }}
 
       - name: Install native ARM64 kernel build dependencies
         if: steps.kernel-cache.outputs.cache-hit != 'true'
@@ -166,7 +166,7 @@ jobs:
           name: uboot-standard-internal-${{ github.run_id }}
           path: work/pocket-ais/uboot-standard
 
-      - name: Download Stage 3B slim kernel & SDIO Wi-Fi modules
+      - name: Download slim kernel & SDIO Wi-Fi modules
         uses: actions/download-artifact@v4
         with:
           name: kernel-slim-internal-${{ github.run_id }}
