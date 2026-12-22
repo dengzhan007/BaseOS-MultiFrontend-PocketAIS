@@ -109,7 +109,6 @@ power_quiesce() {
 		(
 			sleep 8 2>/dev/null || :
 			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
-			"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
 			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
 				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
 					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
@@ -121,15 +120,15 @@ power_quiesce() {
 	fi
 
 	if [ "$POWER_FORCE" -eq 0 ]; then
-		# Pocket AIS hardware & runtime teardown. Stop mount holders first so the
-		# joystick LED turns off together with the screen (baseos-ledd already
-		# ignores re-light commands once /run/baseos-shutting-down exists).
-		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
+		# Pocket AIS hardware & runtime teardown. Stop mount holders (including
+		# chroot /run/emmc-sys processes like smbd) BEFORE unmounting emmc-bridge
+		# so readlink /proc/<pid>/root still matches /run/emmc-sys.
 		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
 		# Stop joystick LED in parallel with mount holders so LED turns off cleanly with screen.
 		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
 		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		power_stop_holders
+		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 		# Wait briefly (up to 0.6s) for baseos-ledd to complete crisp power-off
 		# synchronized with the screen before forcing vcc-led off as a safety net.
 		led_wait=0
@@ -145,7 +144,8 @@ power_quiesce() {
 		"${BASEOS_SWAPOFF:-/sbin/swapoff}" -a 2>/dev/null || :
 	fi
 
-	# Quiesce Wi-Fi link before kernel shutdown/reboot to avoid SDIO driver races.
+	# Quiesce Wi-Fi daemon & link before kernel shutdown/reboot to avoid SDIO driver races.
+	killall wpa_supplicant 2>/dev/null || :
 	if [ -d /sys/class/net/wlan0 ] && [ -x /sbin/ip ]; then
 		/sbin/ip link set wlan0 down 2>/dev/null || :
 	fi
