@@ -5,7 +5,7 @@
 # 16.5 MiB -> ~5.5-7.5 MiB) to halve Stage 3 SD read + LZ4 decompression time
 # and reduce Stage 4 driver probe overhead, while preserving 100% of Pocket AIS
 # hardware support:
-#   - MIPI-DSI 1024x768 panel (VOP2 + DW-MIPI-DSI + simple-panel-dsi + PWM backlight)
+#   - MIPI-DSI 1024x768 panel (VOP + DW-MIPI-DSI + INNO DSIDPHY + simple-panel-dsi + PWM backlight)
 #   - Mali-G52 Bifrost GPU (g25p0 UK 11.47 ABI matching libmali-bifrost-g52-g29p1.so)
 #   - RK817 PMIC / battery / charger / codec + RK3562 SAI + PWM fan
 #   - RK3562 gamepad (play_joystick) + ADC keys + UART1 stick-RGB LED MCU + debugfs vcc-led
@@ -35,7 +35,9 @@ CONFIG_IKCONFIG_PROC=y
 # CONFIG_DETECT_HUNG_TASK is not set
 # CONFIG_RK_DMABUF_DEBUG is not set
 # CONFIG_ROCKCHIP_RGA_DEBUG_FS is not set
+# CONFIG_ROCKCHIP_RGA_DEBUGGER is not set
 # CONFIG_ROCKCHIP_RKNPU_DEBUG_FS is not set
+# CONFIG_ROCKCHIP_DRM_DEBUG is not set
 
 # --- 3. Strip other Rockchip SoCs (Pocket AIS is RK3562 only) ---
 CONFIG_CPU_RK3562=y
@@ -52,9 +54,13 @@ CONFIG_CLK_RK3562=y
 # CONFIG_CLK_RK3528 is not set
 # CONFIG_CLK_RK3568 is not set
 # CONFIG_CLK_RK3588 is not set
+# CONFIG_ROCKCHIP_PLL_RK3399 is not set
+# CONFIG_ROCKCHIP_PLL_RK3588 is not set
 # CONFIG_RK628_MISC is not set
 # CONFIG_RK630_PHY is not set
 # CONFIG_ROCKCHIP_RKNPU is not set
+# CONFIG_ROCKCHIP_REMOTECTL is not set
+# CONFIG_ROCKCHIP_MTD_VENDOR_STORAGE is not set
 
 # --- 4. GPU: Keep Mali-G52 Bifrost built-in, drop Utgard 400/450, Midgard, Panfrost & debug ---
 CONFIG_MALI_BIFROST=y
@@ -72,7 +78,26 @@ CONFIG_MALI_BIFROST_DEVFREQ=y
 # CONFIG_MALI_DEBUG is not set
 # CONFIG_MALI_FENCE_DEBUG is not set
 
-# --- 5. Display: Keep MIPI-DSI only, drop HDMI / DP / LVDS / RGB / TVE / CEC ---
+# --- 5. Display & PHYs: Keep MIPI-DSI + USB2/CombPHY/eMMC only; drop HDMI/DP/LVDS/RGB/TVE/Camera PHYs ---
+CONFIG_ROCKCHIP_VOP=y
+CONFIG_ROCKCHIP_DW_MIPI_DSI=y
+CONFIG_DRM_DW_MIPI_DSI=y
+CONFIG_DRM_MIPI_DSI=y
+CONFIG_DRM_PANEL_SIMPLE=y
+CONFIG_PHY_ROCKCHIP_INNO_DSIDPHY=y
+CONFIG_PHY_ROCKCHIP_INNO_USB2=y
+CONFIG_PHY_ROCKCHIP_NANENG_COMBO_PHY=y
+CONFIG_PHY_ROCKCHIP_EMMC=y
+# CONFIG_ROCKCHIP_ANALOGIX_DP is not set
+# CONFIG_ROCKCHIP_CDN_DP is not set
+# CONFIG_ROCKCHIP_DRM_TVE is not set
+# CONFIG_ROCKCHIP_DW_HDMI is not set
+# CONFIG_ROCKCHIP_DW_DP is not set
+# CONFIG_ROCKCHIP_INNO_HDMI is not set
+# CONFIG_ROCKCHIP_LVDS is not set
+# CONFIG_ROCKCHIP_RGB is not set
+# CONFIG_ROCKCHIP_DW_HDCP2 is not set
+# CONFIG_ROCKCHIP_SERDES_DRM_PANEL is not set
 # CONFIG_DRM_DW_HDMI is not set
 # CONFIG_DRM_DW_HDMI_I2S_AUDIO is not set
 # CONFIG_DRM_DW_HDMI_CEC is not set
@@ -81,10 +106,18 @@ CONFIG_MALI_BIFROST_DEVFREQ=y
 # CONFIG_DRM_DP is not set
 # CONFIG_DRM_DP_AUX_CHARDEV is not set
 # CONFIG_DRM_LOAD_EDID_FIRMWARE is not set
-# CONFIG_DRM_ROCKCHIP_LVDS is not set
-# CONFIG_DRM_ROCKCHIP_RGB is not set
-# CONFIG_DRM_ROCKCHIP_TVE is not set
-# CONFIG_DRM_ROCKCHIP_DP is not set
+# CONFIG_PHY_ROCKCHIP_CSI2_DPHY is not set
+# CONFIG_PHY_ROCKCHIP_MIPI_RX is not set
+# CONFIG_PHY_ROCKCHIP_SAMSUNG_DCPHY is not set
+# CONFIG_PHY_ROCKCHIP_SAMSUNG_HDPTX is not set
+# CONFIG_PHY_ROCKCHIP_SAMSUNG_HDPTX_HDMI is not set
+# CONFIG_PHY_ROCKCHIP_DP is not set
+# CONFIG_PHY_ROCKCHIP_INNO_HDMI is not set
+# CONFIG_PHY_ROCKCHIP_NANENG_EDP is not set
+# CONFIG_PHY_ROCKCHIP_PCIE is not set
+# CONFIG_PHY_ROCKCHIP_SNPS_PCIE3 is not set
+# CONFIG_PHY_ROCKCHIP_TYPEC is not set
+# CONFIG_PHY_ROCKCHIP_USBDP is not set
 
 # --- 6. Drop nonexistent hardware subsystems (MTD, Touchscreen, Camera/V4L2/TV, PCI, ATA, MD, NVMe) ---
 # CONFIG_MTD is not set
