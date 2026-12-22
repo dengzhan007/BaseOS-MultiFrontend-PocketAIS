@@ -2,7 +2,8 @@
 # Build and package a slimmed Pocket AIS RK3562 Linux 5.10.226 kernel (Image + uImage.lz4 + Wi-Fi .ko)
 # from pinned lcdyk0517/3562.bsp.5.10 (exact upstream of dArkOS4RK3562 with Pocket AIS play_joystick,
 # rumble-gpios, and led-3562) + SDIO AIC8800 driver tree from pinned bmdhacks/kernel_rk3562, using
-# the hardware-verified dArkOS4RK3562 base .config merged with kernel/configs/pocket-ais-slim.fragment.
+# the hardware-verified dArkOS4RK3562 base .config merged with kernel/configs/pocket-ais-slim.fragment
+# and Pocket AIS fast-boot patches in kernel/patches/.
 #
 # Output in work/pocket-ais/kernel-slim/:
 #   - uImage.lz4      (LZ4 -9 legacy uImage targeting 0x00400000 for U-Boot bootm)
@@ -53,6 +54,9 @@ if [ ! -d "$SRC/.git" ]; then
   git -C "$SRC" remote add origin "$KERNEL_REPO"
   git -C "$SRC" fetch --depth 1 origin "$KERNEL_COMMIT"
   git -C "$SRC" checkout -q FETCH_HEAD
+else
+  # Reset tracked files cleanly before re-applying overlays & patches on incremental builds.
+  git -C "$SRC" checkout -q -- .
 fi
 
 # 2b. Overlay SDIO AIC8800 driver tree (aic8800_bsp + aic8800_fdrv) from pinned bmdhacks/kernel_rk3562.
@@ -70,6 +74,15 @@ if [ ! -d "$AIC_SRC/drivers/net/wireless/aic8800" ]; then
 fi
 rm -rf "$SRC/drivers/net/wireless/aic8800"
 cp -a "$AIC_SRC/drivers/net/wireless/aic8800" "$SRC/drivers/net/wireless/aic8800"
+
+# 2c. Apply Pocket AIS kernel patches (Stage 4A+ fast-boot & async probe).
+if [ -d "$HERE/kernel/patches" ]; then
+  for p in "$HERE/kernel/patches/"*.patch; do
+    [ -f "$p" ] || continue
+    echo "Applying kernel patch: $(basename "$p")"
+    git -C "$SRC" apply --whitespace=nowarn "$p"
+  done
+fi
 
 # 3. Configure kernel: base .config + pocket-ais-slim.fragment -> olddefconfig.
 HOST_ARCH="$(uname -m)"
@@ -97,6 +110,7 @@ for sym in \
   "CONFIG_CPU_RK3562=y" \
   "CONFIG_CLK_RK3562=y" \
   "CONFIG_MALI_BIFROST=y" \
+  "CONFIG_DRM_FBDEV_EMULATION=y" \
   "CONFIG_JOYSTICK_RK3562=y" \
   "CONFIG_LED_3562=y" \
   "CONFIG_DEBUG_FS=y" \
@@ -161,7 +175,7 @@ NEW_UIMG_SIZE="$(wc -c < "$OUT/uImage.lz4")"
 )
 
 echo "============================================================"
-echo "Stage 3B Slim Kernel Build Complete:"
+echo "Pocket AIS Slim Kernel Build Complete:"
 echo "  Reference Image : $REF_SIZE bytes"
 echo "  Slimmed Image   : $NEW_IMG_SIZE bytes"
 echo "  Slimmed uImage.lz4 : $NEW_UIMG_SIZE bytes"
