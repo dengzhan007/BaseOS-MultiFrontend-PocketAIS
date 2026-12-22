@@ -44,6 +44,7 @@
 #define SOCK_PATH           "/run/baseos-led.sock"
 #define CFG_PATH            "/data/led.conf"
 #define SHUTDOWN_GUARD_PATH "/run/baseos-shutting-down"
+#define BOOT_FX_DONE_PATH   "/run/baseos-ledd-boot-done"
 
 #define CMD_INIT_12      0x22
 #define MODE_WHITE       7
@@ -251,7 +252,8 @@ static void led_ensure_powered(led_ctx_t *ctx) {
 static void led_power_off(led_ctx_t *ctx) {
 	if (ctx->powered != 0) {
 		uart_send_byte(ctx, MODE_OFF, 3);
-		if (ctx->uart_fd >= 0) tcdrain(ctx->uart_fd);
+		/* 3 bytes at 9600 8N1 take ~3.1 ms; fixed sleep avoids any TTY tcdrain hang. */
+		usleep(12000);
 		vcc_write(0);
 		ctx->powered = 0;
 		ctx->inited = 0;
@@ -465,11 +467,11 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 		if (ctx->boot_fx_step >= 1) {
 			led_set_mode_bri(ctx, MODE_WHITE, ctx->boot_fx_step, 1, ctx->boot_fx_step == BRI_MAX);
 			ctx->boot_fx_step--;
-			ctx->boot_fx_next_ms = t + 100;
+			ctx->boot_fx_next_ms = t + 120;
 		} else {
 			led_set_mode_bri(ctx, MODE_OFF, 0, 2, true);
 			ctx->boot_fx_state = BOOT_FX_DARK_PAUSE;
-			ctx->boot_fx_next_ms = t + 180;
+			ctx->boot_fx_next_ms = t + 220;
 		}
 		return;
 	}
@@ -492,7 +494,7 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 		if (ctx->boot_fx_step <= target_bri) {
 			led_set_mode_bri(ctx, base_mode, ctx->boot_fx_step, 1, ctx->boot_fx_step == 1);
 			ctx->boot_fx_step++;
-			ctx->boot_fx_next_ms = t + 100;
+			ctx->boot_fx_next_ms = t + 120;
 		} else {
 			if (target_mode != base_mode) {
 				led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
@@ -510,9 +512,11 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 		led_power_off(ctx);
 		return;
 	}
-	/* On normal boot, vcc-led is already powered and MCU displays white.
-	 * Fade white out smoothly, pause briefly dark, then fade into target. */
-	if (vcc_read() == 1) {
+	/* Run once per boot (do not rely on vcc-led debugfs counter which can read 0
+	 * even when regulator-boot-on already lit the MCU white). */
+	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
+		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (mfd >= 0) close(mfd);
 		ctx->boot_target_mode = ctx->cfg_mode;
 		ctx->boot_target_bri = ctx->cfg_bri;
 		ctx->boot_fx_state = BOOT_FX_FADE_OUT_WHITE;
@@ -751,6 +755,16 @@ int main(int argc, char **argv) {
 	}
 	if (argc >= 3 && strcmp(argv[1], "--send") == 0) {
 		if (send_to_daemon(argv[2]) == 0) return 0;
+		/* During early boot (before daemon finishes binding socket), wait briefly
+		 * so frontend color commands update the daemon's smooth boot transition
+		 * instead of bypassing it via run_direct(). Never wait during shutdown. */
+		if (!is_shutting_down() && strcasecmp(argv[2], "stop") != 0 &&
+		    access(BOOT_FX_DONE_PATH, F_OK) != 0) {
+			for (int i = 0; i < 25; i++) {
+				usleep(10000);
+				if (send_to_daemon(argv[2]) == 0) return 0;
+			}
+		}
 		return run_direct(argv[2]);
 	}
 	if (argc >= 3 && strcmp(argv[1], "--direct") == 0) {
