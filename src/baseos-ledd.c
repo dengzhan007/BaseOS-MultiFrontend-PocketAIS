@@ -41,11 +41,21 @@
 
 #define UART_DEV_DEFAULT "/dev/ttyS1"
 #define VCC_LED_PATH     "/sys/kernel/debug/regulator/vcc-led/enable"
-#define SOCK_PATH        "/run/baseos-led.sock"
-#define CFG_PATH         "/data/led.conf"
+#define SOCK_PATH           "/run/baseos-led.sock"
+#define CFG_PATH            "/data/led.conf"
+#define SHUTDOWN_GUARD_PATH "/run/baseos-shutting-down"
+#define BOOT_FX_DONE_PATH   "/run/baseos-ledd-boot-done"
 
 #define CMD_INIT_12      0x22
+#define MODE_WHITE       7
 #define MODE_OFF         9
+
+typedef enum {
+	BOOT_FX_NONE = 0,
+	BOOT_FX_FADE_OUT_WHITE,
+	BOOT_FX_DARK_PAUSE,
+	BOOT_FX_FADE_IN_TARGET
+} boot_fx_state_t;
 #define BRI_MAX          4
 #define DEFAULT_MODE_ID  4
 #define DEFAULT_BRI      3
@@ -146,7 +156,25 @@ typedef struct {
 	uint64_t quiet_since_ms;
 	uint64_t last_audio_ms;
 	uint64_t last_stream_tx_ms;
+
+	/* Smooth boot handoff: fade out white -> dark pause -> fade in target */
+	boot_fx_state_t boot_fx_state;
+	int boot_fx_step;
+	int boot_target_mode;
+	int boot_target_bri;
+	uint64_t boot_fx_next_ms;
 } led_ctx_t;
+
+static bool is_shutting_down(void) {
+	return access(SHUTDOWN_GUARD_PATH, F_OK) == 0;
+}
+
+static int mode_to_static_base(int mode_id) {
+	if (mode_id >= 1 && mode_id <= 7) return mode_id;
+	if (mode_id >= 17 && mode_id <= 23) return mode_id - 16;
+	if (mode_id == 8 || mode_id == 24) return 4; /* Cyan base for rainbow fade-in */
+	return DEFAULT_MODE_ID;
+}
 
 static int vcc_read(void) {
 	int fd = open(VCC_LED_PATH, O_RDONLY);
@@ -224,6 +252,8 @@ static void led_ensure_powered(led_ctx_t *ctx) {
 static void led_power_off(led_ctx_t *ctx) {
 	if (ctx->powered != 0) {
 		uart_send_byte(ctx, MODE_OFF, 3);
+		/* 3 bytes at 9600 8N1 take ~3.1 ms; fixed sleep avoids any TTY tcdrain hang. */
+		usleep(12000);
 		vcc_write(0);
 		ctx->powered = 0;
 		ctx->inited = 0;
@@ -423,6 +453,81 @@ static void run_demo(led_ctx_t *ctx) {
 	apply_saved(ctx);
 }
 
+static void boot_fx_tick(led_ctx_t *ctx) {
+	if (ctx->boot_fx_state == BOOT_FX_NONE) return;
+	if (is_shutting_down()) {
+		ctx->boot_fx_state = BOOT_FX_NONE;
+		led_power_off(ctx);
+		return;
+	}
+	uint64_t t = now_ms();
+	if (t < ctx->boot_fx_next_ms) return;
+
+	if (ctx->boot_fx_state == BOOT_FX_FADE_OUT_WHITE) {
+		if (ctx->boot_fx_step >= 1) {
+			led_set_mode_bri(ctx, MODE_WHITE, ctx->boot_fx_step, 1, ctx->boot_fx_step == BRI_MAX);
+			ctx->boot_fx_step--;
+			ctx->boot_fx_next_ms = t + 120;
+		} else {
+			led_set_mode_bri(ctx, MODE_OFF, 0, 2, true);
+			ctx->boot_fx_state = BOOT_FX_DARK_PAUSE;
+			ctx->boot_fx_next_ms = t + 220;
+		}
+		return;
+	}
+
+	if (ctx->boot_fx_state == BOOT_FX_DARK_PAUSE) {
+		if (ctx->boot_target_mode == MODE_OFF || ctx->boot_target_bri <= 0) {
+			led_power_off(ctx);
+			ctx->boot_fx_state = BOOT_FX_NONE;
+			return;
+		}
+		ctx->boot_fx_state = BOOT_FX_FADE_IN_TARGET;
+		ctx->boot_fx_step = 1;
+		/* Fall through immediately to light step 1 after dark pause */
+	}
+
+	if (ctx->boot_fx_state == BOOT_FX_FADE_IN_TARGET) {
+		int target_mode = ctx->boot_target_mode;
+		int target_bri = clamp_int(ctx->boot_target_bri, 1, BRI_MAX);
+		int base_mode = mode_to_static_base(target_mode);
+		if (ctx->boot_fx_step <= target_bri) {
+			led_set_mode_bri(ctx, base_mode, ctx->boot_fx_step, 1, ctx->boot_fx_step == 1);
+			ctx->boot_fx_step++;
+			ctx->boot_fx_next_ms = t + 120;
+		} else {
+			if (target_mode != base_mode) {
+				led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
+			}
+			ctx->boot_fx_state = BOOT_FX_NONE;
+		}
+	}
+}
+
+static void boot_fx_start_or_apply(led_ctx_t *ctx) {
+	load_cfg(ctx);
+	ctx->audio_active = false;
+	ctx->audio_breathing = false;
+	if (is_shutting_down()) {
+		led_power_off(ctx);
+		return;
+	}
+	/* Run once per boot (do not rely on vcc-led debugfs counter which can read 0
+	 * even when regulator-boot-on already lit the MCU white). */
+	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
+		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (mfd >= 0) close(mfd);
+		ctx->boot_target_mode = ctx->cfg_mode;
+		ctx->boot_target_bri = ctx->cfg_bri;
+		ctx->boot_fx_state = BOOT_FX_FADE_OUT_WHITE;
+		ctx->boot_fx_step = BRI_MAX;
+		ctx->boot_fx_next_ms = now_ms();
+		boot_fx_tick(ctx);
+		return;
+	}
+	apply_saved(ctx);
+}
+
 static void handle_command(led_ctx_t *ctx, char *cmd) {
 	while (*cmd && isspace((unsigned char)*cmd)) cmd++;
 	char *end = cmd + strlen(cmd);
@@ -435,14 +540,31 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 
 	if (sscanf(cmd, "%31s", verb) != 1) return;
 
-	if (!strcasecmp(verb, "apply") || !strcasecmp(verb, "restore")) {
-		apply_saved(ctx);
-		return;
-	}
 	if (!strcasecmp(verb, "stop") || !strcasecmp(verb, "off")) {
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
+		ctx->boot_fx_state = BOOT_FX_NONE;
 		led_power_off(ctx);
+		if (!strcasecmp(verb, "stop") || is_shutting_down()) {
+			g_quit = 1;
+		}
+		return;
+	}
+
+	/* Never re-enable LEDs once power-quiesce has entered shutdown. */
+	if (is_shutting_down()) {
+		ctx->boot_fx_state = BOOT_FX_NONE;
+		return;
+	}
+
+	if (!strcasecmp(verb, "apply") || !strcasecmp(verb, "restore")) {
+		if (ctx->boot_fx_state != BOOT_FX_NONE) {
+			load_cfg(ctx);
+			ctx->boot_target_mode = ctx->cfg_mode;
+			ctx->boot_target_bri = ctx->cfg_bri;
+			return;
+		}
+		apply_saved(ctx);
 		return;
 	}
 	if (!strcasecmp(verb, "mode")) {
@@ -451,6 +573,10 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			if (m > 0) {
 				ctx->audio_active = false;
 				ctx->audio_breathing = false;
+				if (ctx->boot_fx_state != BOOT_FX_NONE) {
+					ctx->boot_target_mode = m;
+					return;
+				}
 				if (m == MODE_OFF) {
 					led_power_off(ctx);
 				} else {
@@ -466,6 +592,11 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			int bri = normalize_bri(a);
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
+			if (ctx->boot_fx_state != BOOT_FX_NONE) {
+				ctx->boot_target_bri = bri;
+				if (bri == 0) ctx->boot_target_mode = MODE_OFF;
+				return;
+			}
 			if (bri == 0) {
 				led_power_off(ctx);
 			} else {
@@ -482,6 +613,11 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			rgb_to_mcu(a, b, c, &m, &bri);
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
+			if (ctx->boot_fx_state != BOOT_FX_NONE) {
+				ctx->boot_target_mode = m;
+				ctx->boot_target_bri = bri;
+				return;
+			}
 			uint64_t t = now_ms();
 			if (m == ctx->cur_mode && bri == ctx->cur_bri) return;
 			if (t - ctx->last_stream_tx_ms < 15) return;
@@ -491,12 +627,14 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		return;
 	}
 	if (!strcasecmp(verb, "audio")) {
+		ctx->boot_fx_state = BOOT_FX_NONE;
 		int n = sscanf(cmd, "%*s %d %d %d %d", &a, &b, &c, &d);
 		if (n == 1) handle_audio(ctx, a, 0, 0, 0, 0);
 		else if (n >= 4) handle_audio(ctx, a, 1, b, c, d);
 		return;
 	}
 	if (!strcasecmp(verb, "beat")) {
+		ctx->boot_fx_state = BOOT_FX_NONE;
 		int n = sscanf(cmd, "%*s %d %63s", &a, arg1);
 		if (n >= 1) {
 			int bri = (a <= 0) ? 0 : (a <= BRI_MAX ? a : (1 + (clamp_int(a, 1, 100) * (BRI_MAX - 1)) / 100));
@@ -509,6 +647,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		return;
 	}
 	if (!strcasecmp(verb, "demo")) {
+		ctx->boot_fx_state = BOOT_FX_NONE;
 		run_demo(ctx);
 		return;
 	}
@@ -545,7 +684,7 @@ static int run_daemon(void) {
 	ctx.cur_mode = -1;
 	ctx.cur_bri = -1;
 
-	apply_saved(&ctx);
+	boot_fx_start_or_apply(&ctx);
 
 	struct pollfd pfd;
 	pfd.fd = sfd;
@@ -553,7 +692,8 @@ static int run_daemon(void) {
 
 	char buf[256];
 	while (!g_quit) {
-		int timeout = ctx.audio_active ? 200 : 2000;
+		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE) ? 25 :
+		              (ctx.audio_active ? 200 : 2000);
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
 			ssize_t n = recv(sfd, buf, sizeof(buf) - 1, 0);
@@ -561,6 +701,9 @@ static int run_daemon(void) {
 				buf[n] = '\0';
 				handle_command(&ctx, buf);
 			}
+		}
+		if (ctx.boot_fx_state != BOOT_FX_NONE) {
+			boot_fx_tick(&ctx);
 		} else if (pr == 0 && ctx.audio_active) {
 			/* Auto-restore user's saved static mode after 3s of audio silence */
 			if (now_ms() - ctx.last_audio_ms >= 3000) {
@@ -612,6 +755,16 @@ int main(int argc, char **argv) {
 	}
 	if (argc >= 3 && strcmp(argv[1], "--send") == 0) {
 		if (send_to_daemon(argv[2]) == 0) return 0;
+		/* During early boot (before daemon finishes binding socket), wait briefly
+		 * so frontend color commands update the daemon's smooth boot transition
+		 * instead of bypassing it via run_direct(). Never wait during shutdown. */
+		if (!is_shutting_down() && strcasecmp(argv[2], "stop") != 0 &&
+		    access(BOOT_FX_DONE_PATH, F_OK) != 0) {
+			for (int i = 0; i < 25; i++) {
+				usleep(10000);
+				if (send_to_daemon(argv[2]) == 0) return 0;
+			}
+		}
 		return run_direct(argv[2]);
 	}
 	if (argc >= 3 && strcmp(argv[1], "--direct") == 0) {

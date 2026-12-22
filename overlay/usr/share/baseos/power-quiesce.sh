@@ -102,20 +102,43 @@ power_quiesce() {
 	esac
 
 	: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
+	echo 'baseos: power_quiesce start' > /dev/kmsg 2>/dev/null || :
+
+	# Hard 8s failsafe watchdog: guarantees reboot/poweroff can never wedge forever.
+	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
+		(
+			sleep 8 2>/dev/null || :
+			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
+			"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
+			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
+				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
+					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
+				exec "${BASEOS_BUSYBOX:-/bin/busybox}" poweroff -f
+			else
+				exec "${BASEOS_BUSYBOX:-/bin/busybox}" reboot -f
+			fi
+		) </dev/null >/dev/null 2>&1 &
+	fi
 
 	if [ "$POWER_FORCE" -eq 0 ]; then
-		# Pocket AIS hardware & runtime teardown before stopping mount holders.
+		# Pocket AIS hardware & runtime teardown. Stop mount holders first so the
+		# joystick LED turns off together with the screen (baseos-ledd already
+		# ignores re-light commands once /run/baseos-shutting-down exists).
 		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
-		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop 2>/dev/null || :
+		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		power_stop_holders
+		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop 2>/dev/null || :
+		[ -w /sys/kernel/debug/regulator/vcc-led/enable ] && printf '0\n' > /sys/kernel/debug/regulator/vcc-led/enable 2>/dev/null || :
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && power_mount_rw /data; then
 			/bin/dd if=/dev/urandom of=/data/random-seed bs=512 count=1 2>/dev/null || :
 		fi
+		echo 'baseos: power_quiesce swapoff' > /dev/kmsg 2>/dev/null || :
 		"${BASEOS_SWAPOFF:-/sbin/swapoff}" -a 2>/dev/null || :
 	fi
 
 	# Unbind any active USB gadget (UMS or ADB) cleanly before flushing.
+	echo 'baseos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
 	for udc_file in /sys/kernel/config/usb_gadget/baseos_ums/UDC /sys/kernel/config/usb_gadget/g1/UDC; do
 		if [ -w "$udc_file" ]; then

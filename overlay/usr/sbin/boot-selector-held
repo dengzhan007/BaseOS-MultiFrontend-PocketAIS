@@ -1,6 +1,8 @@
 #!/bin/sh
 # Sample the configured boot frontend selector hotkey (default: L1,R1) once
-# at cold boot using Pocket AIS evdev EVIOCGKEY (and ABS_HAT0X/Y if D-pad).
+# at cold boot. Fast-path reads live GPIO state directly from debugfs (<1 ms)
+# for default GPIO keys (L1,R1), avoiding the 120 ms evdev poll window and
+# dynamic-linker startup of baseos-control-center on normal boots.
 # HOME (USB Mass Storage) and BACK (U-Boot eMMC switch) are never matched here.
 
 CONFIG="${BASEOS_FRONTEND_CONFIG:-/run/baseos.conf}"
@@ -16,6 +18,50 @@ if [ -r "$CONFIG" ]; then
 				;;
 		esac
 	done < "$CONFIG"
+fi
+
+# Pure-shell GPIO fast path for default L1/R1 selector keys (0 ms wait, 0 forks).
+if [ -r /sys/kernel/debug/gpio ]; then
+	_want=0
+	case "$SELECTOR_KEYS" in
+		L1,R1|R1,L1) _want=2 ;;
+		L1|R1)       _want=1 ;;
+	esac
+	if [ "$_want" -gt 0 ]; then
+		_seen=0
+		_held=0
+		while IFS= read -r _gl; do
+			case "$_gl" in
+				*"|BTN_L1"*|*"|BTN_R1"*)
+					case "$SELECTOR_KEYS:$_gl" in
+						L1:*"|BTN_R1"*|R1:*"|BTN_L1"*) continue ;;
+					esac
+					_rest=${_gl#*)}
+					case "$_rest" in
+						*" in "*)
+							_seen=$((_seen + 1))
+							case "$_rest" in
+								*"ACTIVE LOW"*)
+									case "$_rest" in *" lo "*) _held=1; break ;; esac
+									;;
+								*)
+									case "$_rest" in *" hi "*) _held=1; break ;; esac
+									;;
+							esac
+							;;
+					esac
+					;;
+			esac
+		done < /sys/kernel/debug/gpio
+		if [ "$_held" -eq 1 ]; then
+			echo "baseos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=1 waited=0ms" > /dev/kmsg 2>/dev/null || :
+			exit 0
+		fi
+		if [ "$_seen" -ge "$_want" ]; then
+			echo "baseos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=0 waited=0ms" > /dev/kmsg 2>/dev/null || :
+			exit 1
+		fi
+	fi
 fi
 
 [ -x "$CC" ] || exit 1
