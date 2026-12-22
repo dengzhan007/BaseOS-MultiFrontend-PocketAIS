@@ -1,0 +1,48 @@
+name: Build RK3562 Slim Kernel (5.10.226)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'kernel/**'
+      - '.github/workflows/build-kernel-rk3562.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'kernel/**'
+      - '.github/workflows/build-kernel-rk3562.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-kernel-slim:
+    name: Compile Slim RK3562 Linux 5.10.226
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native ARM64 kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev dwarves \
+            make gcc git curl python3 lz4 u-boot-tools kmod
+
+      - name: Build & package slimmed Pocket AIS 5.10.226 kernel
+        run: |
+          chmod +x kernel/build-kernel.sh
+          ./kernel/build-kernel.sh
+
+      - name: Upload compiled slim kernel & Wi-Fi modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: rk3562-kernel-slim-${{ github.run_number }}
+          path: work/pocket-ais/kernel-slim/**
+          if-no-files-found: error
+          retention-days: 14
