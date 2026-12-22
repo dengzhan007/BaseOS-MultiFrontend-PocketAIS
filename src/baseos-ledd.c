@@ -49,12 +49,22 @@
 #define CMD_INIT_12      0x22
 #define MODE_WHITE       7
 #define MODE_OFF         9
+#define MODE_BREATH_W    23
+
+/* Hardware-calibrated Pocket AIS MCU native breath timings by bri (1..4):
+ * MCU scans 0 -> max_pwm(bri) -> 0 at fixed step rate, always starting at 0% (dark):
+ *   bri=1: ~1.33s cycle (~665ms half)
+ *   bri=2: ~2.50s cycle (~1250ms half)
+ *   bri=3: ~4.25s cycle (~2125ms half, centered in 4250-4300ms sweet spot)
+ *   bri=4: ~5.70s cycle (~2850ms half) */
+#define BOOT_WHITE_BRI   3
+static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4250, 5700 };
+static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2125, 2850 };
 
 typedef enum {
 	BOOT_FX_NONE = 0,
 	BOOT_FX_WAIT_FRONTEND,
-	BOOT_FX_FADE_OUT_WHITE,
-	BOOT_FX_DARK_PAUSE,
+	BOOT_FX_WAIT_WHITE_TROUGH,
 	BOOT_FX_FADE_IN_TARGET
 } boot_fx_state_t;
 #define BRI_MAX          4
@@ -140,6 +150,7 @@ typedef struct {
 	int inited;
 	int cur_mode;
 	int cur_bri;
+	uint64_t mode_start_ms;
 
 	/* Saved persistent config */
 	int cfg_mode;
@@ -158,9 +169,8 @@ typedef struct {
 	uint64_t last_audio_ms;
 	uint64_t last_stream_tx_ms;
 
-	/* Smooth boot handoff: fade out white -> dark pause -> fade in target */
+	/* Smooth boot handoff: native MCU white breath -> trough -> native target breath */
 	boot_fx_state_t boot_fx_state;
-	int boot_fx_step;
 	int boot_target_mode;
 	int boot_target_bri;
 	uint64_t boot_fx_next_ms;
@@ -174,11 +184,22 @@ static bool is_shutting_down(void) {
 	return access(SHUTDOWN_GUARD_PATH, F_OK) == 0;
 }
 
-static int mode_to_static_base(int mode_id) {
-	if (mode_id >= 1 && mode_id <= 7) return mode_id;
-	if (mode_id >= 17 && mode_id <= 23) return mode_id - 16;
-	if (mode_id == 8 || mode_id == 24) return 4; /* Cyan base for rainbow fade-in */
-	return DEFAULT_MODE_ID;
+static bool is_breath_mode(int mode_id) {
+	return mode_id >= 17 && mode_id <= 24;
+}
+
+static uint64_t breath_ms_to_trough(const led_ctx_t *ctx, uint64_t t, bool require_first_peak) {
+	int bri = clamp_int(ctx->cur_bri, 1, BRI_MAX);
+	uint64_t cycle = k_breath_cycle_ms[bri];
+	uint64_t half  = k_breath_half_ms[bri];
+	if (ctx->mode_start_ms == 0 || t <= ctx->mode_start_ms) return cycle;
+	uint64_t elapsed = t - ctx->mode_start_ms;
+	if (require_first_peak && elapsed < half) {
+		return cycle - elapsed;
+	}
+	uint64_t phase = elapsed % cycle;
+	if (phase <= 40 || phase >= cycle - 20) return 0;
+	return cycle - phase;
 }
 
 static int vcc_read(void) {
@@ -264,6 +285,7 @@ static void led_power_off(led_ctx_t *ctx) {
 		ctx->inited = 0;
 		ctx->cur_mode = MODE_OFF;
 		ctx->cur_bri = 0;
+		ctx->mode_start_ms = 0;
 	}
 }
 
@@ -289,32 +311,15 @@ static void led_set_mode_bri(led_ctx_t *ctx, int mode_id, int bri, int repeat, b
 		if (repeat == 1) usleep(1500);
 	}
 	if (mode_id >= 1 && (force || ctx->cur_mode != mode_id)) {
+		ctx->mode_start_ms = now_ms();
 		uart_send_byte(ctx, (uint8_t)mode_id, repeat);
 		ctx->cur_mode = mode_id;
 	}
 }
 
-/* Smoothly fade out from the currently active color & brightness without flashing white. */
+/* Crisp screen-synchronized power off: avoids discrete 4-step dimming and
+ * single-wire UART1 open-loop breath phase drift on shutdown/reboot. */
 static void led_fade_out_and_power_off(led_ctx_t *ctx) {
-	if (ctx->powered == 1 && ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF) {
-		int start_bri = clamp_int(ctx->cur_bri, 1, BRI_MAX);
-		/* For native breath modes (17..24), lock onto their static base color first
-		 * so stepping brightness down never triggers a bright breath peak. */
-		if (ctx->cur_mode >= 17 && ctx->cur_mode <= 24) {
-			int base_mode = mode_to_static_base(ctx->cur_mode);
-			led_set_mode_bri(ctx, base_mode, start_bri, 1, true);
-			usleep(80000);
-		}
-		for (int b = start_bri - 1; b >= 1; b--) {
-			uint8_t byte = (uint8_t)(52 - b);
-			uart_send_byte(ctx, byte, 1);
-			ctx->cur_bri = b;
-			usleep(90000);
-		}
-		if (start_bri == 1) {
-			usleep(60000);
-		}
-	}
 	led_power_off(ctx);
 }
 
@@ -486,11 +491,13 @@ static void run_demo(led_ctx_t *ctx) {
 static void boot_fx_tick(led_ctx_t *ctx);
 
 static void boot_fx_begin_handoff(led_ctx_t *ctx) {
-	/* LED is already white level 4 from boot; start dimming at level 3 immediately
-	 * so the fade-out -> brief trough -> fade-in feels like one continuous breath. */
-	ctx->boot_fx_state = BOOT_FX_FADE_OUT_WHITE;
-	ctx->boot_fx_step = BRI_MAX - 1;
-	ctx->boot_fx_next_ms = now_ms();
+	/* Boot white is already running MCU native breath_w at bri=3 (~4.25s cycle).
+	 * Let it smoothly finish exhaling to the dark trough (0%) before switching
+	 * seamlessly into the frontend's color. */
+	uint64_t t = now_ms();
+	uint64_t rem = breath_ms_to_trough(ctx, t, true);
+	ctx->boot_fx_state = BOOT_FX_WAIT_WHITE_TROUGH;
+	ctx->boot_fx_next_ms = t + rem;
 	boot_fx_tick(ctx);
 }
 
@@ -505,57 +512,59 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 
 	if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND) {
 		if (t >= ctx->boot_fx_deadline_ms) {
-			if (ctx->boot_target_mode == MODE_WHITE && ctx->boot_target_bri == BRI_MAX) {
-				ctx->boot_fx_state = BOOT_FX_NONE;
-			} else {
-				boot_fx_begin_handoff(ctx);
-			}
+			boot_fx_begin_handoff(ctx);
 		}
 		return;
 	}
 
 	if (t < ctx->boot_fx_next_ms) return;
 
-	if (ctx->boot_fx_state == BOOT_FX_FADE_OUT_WHITE) {
-		if (ctx->boot_fx_step >= 1) {
-			led_set_mode_bri(ctx, MODE_WHITE, ctx->boot_fx_step, 2, ctx->boot_fx_step == BRI_MAX - 1);
-			ctx->boot_fx_step--;
-			ctx->boot_fx_next_ms = t + 90;
-		} else {
-			led_set_mode_bri(ctx, MODE_OFF, 0, 2, true);
-			ctx->boot_fx_state = BOOT_FX_DARK_PAUSE;
-			ctx->boot_fx_next_ms = t + 90;
-		}
-		return;
-	}
-
-	if (ctx->boot_fx_state == BOOT_FX_DARK_PAUSE) {
-		if (ctx->boot_target_mode == MODE_OFF || ctx->boot_target_bri <= 0) {
+	if (ctx->boot_fx_state == BOOT_FX_WAIT_WHITE_TROUGH) {
+		int target_mode = ctx->boot_target_mode;
+		int target_bri = clamp_int(ctx->boot_target_bri, 1, BRI_MAX);
+		if (target_mode == MODE_OFF || ctx->boot_target_bri <= 0) {
 			led_power_off(ctx);
 			ctx->boot_fx_state = BOOT_FX_NONE;
 			return;
 		}
+		if (is_breath_mode(target_mode)) {
+			/* Target is already a native MCU breath mode (17..24): switch once
+			 * at the dark trough so it inhales smoothly and keeps breathing
+			 * continuously with zero flash and zero second switch. */
+			led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
+			ctx->boot_fx_state = BOOT_FX_NONE;
+			return;
+		}
+		if (target_mode == 8) {
+			/* Rainbow scroll: start cleanly from the dark trough. */
+			led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
+			ctx->boot_fx_state = BOOT_FX_NONE;
+			return;
+		}
+		/* Static color target (1..7): inhale steplessly via MCU breath_<color>
+		 * from 0% to peak (100%, calibrated k_breath_half_ms[target_bri]), then
+		 * lock seamlessly onto the static color. */
+		int breath_mode = static_to_breath(target_mode);
+		led_set_mode_bri(ctx, breath_mode, target_bri, 3, true);
 		ctx->boot_fx_state = BOOT_FX_FADE_IN_TARGET;
-		ctx->boot_fx_step = 1;
-		/* Fall through immediately to light step 1 for continuous breathing */
+		ctx->boot_fx_next_ms = now_ms() + k_breath_half_ms[target_bri];
+		return;
 	}
 
 	if (ctx->boot_fx_state == BOOT_FX_FADE_IN_TARGET) {
 		int target_mode = ctx->boot_target_mode;
 		int target_bri = clamp_int(ctx->boot_target_bri, 1, BRI_MAX);
-		int base_mode = mode_to_static_base(target_mode);
-		if (ctx->boot_fx_step <= target_bri) {
-			bool first_or_last = (ctx->boot_fx_step == 1 || ctx->boot_fx_step == target_bri);
-			/* Repeat=3 on wakeup after MODE_OFF and on final step so UART1 MCU never drops the color. */
-			led_set_mode_bri(ctx, base_mode, ctx->boot_fx_step, first_or_last ? 3 : 2, first_or_last);
-			ctx->boot_fx_step++;
-			ctx->boot_fx_next_ms = t + 90;
-		} else {
-			if (target_mode != base_mode) {
+		if (target_mode == MODE_OFF || ctx->boot_target_bri <= 0) {
+			led_power_off(ctx);
+		} else if (is_breath_mode(target_mode)) {
+			if (ctx->cur_mode != target_mode || ctx->cur_bri != target_bri) {
 				led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
 			}
-			ctx->boot_fx_state = BOOT_FX_NONE;
+		} else {
+			/* Peak (100%) reached: lock seamlessly onto the static color. */
+			led_set_mode_bri(ctx, target_mode, target_bri, 3, true);
 		}
+		ctx->boot_fx_state = BOOT_FX_NONE;
 	}
 }
 
@@ -567,18 +576,17 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 		led_power_off(ctx);
 		return;
 	}
-	/* Run once per boot: keep boot white steady until the frontend actually sends
-	 * its first color command, then perform one continuous exhale->inhale breath. */
+	/* Run once per boot: drive MCU native white stepless breathing at bri=3
+	 * (~4.25s full cycle, ensuring one single breath across cold boot) alongside
+	 * the display, then hand off right at the 0% dark trough into the frontend's color. */
 	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
 		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		if (mfd >= 0) close(mfd);
-		/* Explicitly drive white level 4 so cold boots (where vcc-led was off)
-		 * reliably light up white alongside the display. */
-		led_set_mode_bri(ctx, MODE_WHITE, BRI_MAX, 3, true);
+		led_set_mode_bri(ctx, MODE_BREATH_W, BOOT_WHITE_BRI, 3, true);
 		ctx->boot_target_mode = ctx->cfg_mode;
 		ctx->boot_target_bri = ctx->cfg_bri;
 		ctx->boot_fx_state = BOOT_FX_WAIT_FRONTEND;
-		ctx->boot_fx_deadline_ms = now_ms() + 3500;
+		ctx->boot_fx_deadline_ms = now_ms() + 5000;
 		return;
 	}
 	apply_saved(ctx);
@@ -632,8 +640,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			return;
 		}
 		/* Defer restore by 250 ms: frontends often call `restore` right before
-		 * invoking `poweroff`, so waiting briefly lets `stop` cancel it and fade
-		 * out smoothly from the active frontend color without flashing white. */
+		 * invoking `poweroff`, so waiting briefly lets `stop` cancel it cleanly. */
 		ctx->pending_restore_ms = now_ms() + 250;
 		return;
 	}
@@ -784,6 +791,12 @@ static int run_daemon(void) {
 	while (!g_quit) {
 		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE || ctx.pending_restore_ms != 0) ? 25 :
 		              (ctx.audio_active ? 200 : 2000);
+		if (ctx.boot_fx_state == BOOT_FX_WAIT_WHITE_TROUGH ||
+		    ctx.boot_fx_state == BOOT_FX_FADE_IN_TARGET) {
+			uint64_t now = now_ms();
+			uint64_t rem = (ctx.boot_fx_next_ms > now) ? (ctx.boot_fx_next_ms - now) : 0;
+			if (rem < (uint64_t)timeout) timeout = (int)rem;
+		}
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
 			ssize_t n = recv(sfd, buf, sizeof(buf) - 1, 0);
