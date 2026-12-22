@@ -165,6 +165,9 @@ typedef struct {
 	int boot_target_bri;
 	uint64_t boot_fx_next_ms;
 	uint64_t boot_fx_deadline_ms;
+
+	/* Deferred restore: prevents pre-poweroff `restore` from flashing white */
+	uint64_t pending_restore_ms;
 } led_ctx_t;
 
 static bool is_shutting_down(void) {
@@ -515,13 +518,13 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 
 	if (ctx->boot_fx_state == BOOT_FX_FADE_OUT_WHITE) {
 		if (ctx->boot_fx_step >= 1) {
-			led_set_mode_bri(ctx, MODE_WHITE, ctx->boot_fx_step, 1, ctx->boot_fx_step == BRI_MAX - 1);
+			led_set_mode_bri(ctx, MODE_WHITE, ctx->boot_fx_step, 2, ctx->boot_fx_step == BRI_MAX - 1);
 			ctx->boot_fx_step--;
 			ctx->boot_fx_next_ms = t + 90;
 		} else {
 			led_set_mode_bri(ctx, MODE_OFF, 0, 2, true);
 			ctx->boot_fx_state = BOOT_FX_DARK_PAUSE;
-			ctx->boot_fx_next_ms = t + 60;
+			ctx->boot_fx_next_ms = t + 90;
 		}
 		return;
 	}
@@ -542,7 +545,9 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 		int target_bri = clamp_int(ctx->boot_target_bri, 1, BRI_MAX);
 		int base_mode = mode_to_static_base(target_mode);
 		if (ctx->boot_fx_step <= target_bri) {
-			led_set_mode_bri(ctx, base_mode, ctx->boot_fx_step, 1, ctx->boot_fx_step == 1);
+			bool first_or_last = (ctx->boot_fx_step == 1 || ctx->boot_fx_step == target_bri);
+			/* Repeat=3 on wakeup after MODE_OFF and on final step so UART1 MCU never drops the color. */
+			led_set_mode_bri(ctx, base_mode, ctx->boot_fx_step, first_or_last ? 3 : 2, first_or_last);
 			ctx->boot_fx_step++;
 			ctx->boot_fx_next_ms = t + 90;
 		} else {
@@ -567,9 +572,9 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
 		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		if (mfd >= 0) close(mfd);
-		led_ensure_powered(ctx);
-		ctx->cur_mode = MODE_WHITE;
-		ctx->cur_bri = BRI_MAX;
+		/* Explicitly drive white level 4 so cold boots (where vcc-led was off)
+		 * reliably light up white alongside the display. */
+		led_set_mode_bri(ctx, MODE_WHITE, BRI_MAX, 3, true);
 		ctx->boot_target_mode = ctx->cfg_mode;
 		ctx->boot_target_bri = ctx->cfg_bri;
 		ctx->boot_fx_state = BOOT_FX_WAIT_FRONTEND;
@@ -592,6 +597,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (sscanf(cmd, "%31s", verb) != 1) return;
 
 	if (!strcasecmp(verb, "stop")) {
+		ctx->pending_restore_ms = 0;
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
 		ctx->boot_fx_state = BOOT_FX_NONE;
@@ -600,6 +606,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		return;
 	}
 	if (!strcasecmp(verb, "off")) {
+		ctx->pending_restore_ms = 0;
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
 		ctx->boot_fx_state = BOOT_FX_NONE;
@@ -612,11 +619,26 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 
 	/* Never re-enable LEDs once power-quiesce has entered shutdown. */
 	if (is_shutting_down()) {
+		ctx->pending_restore_ms = 0;
 		ctx->boot_fx_state = BOOT_FX_NONE;
 		return;
 	}
 
-	if (!strcasecmp(verb, "apply") || !strcasecmp(verb, "restore")) {
+	if (!strcasecmp(verb, "restore")) {
+		if (ctx->boot_fx_state != BOOT_FX_NONE) {
+			load_cfg(ctx);
+			ctx->boot_target_mode = ctx->cfg_mode;
+			ctx->boot_target_bri = ctx->cfg_bri;
+			return;
+		}
+		/* Defer restore by 250 ms: frontends often call `restore` right before
+		 * invoking `poweroff`, so waiting briefly lets `stop` cancel it and fade
+		 * out smoothly from the active frontend color without flashing white. */
+		ctx->pending_restore_ms = now_ms() + 250;
+		return;
+	}
+	if (!strcasecmp(verb, "apply")) {
+		ctx->pending_restore_ms = 0;
 		if (ctx->boot_fx_state != BOOT_FX_NONE) {
 			load_cfg(ctx);
 			ctx->boot_target_mode = ctx->cfg_mode;
@@ -630,11 +652,12 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		if (sscanf(cmd, "%*s %63s", arg1) == 1) {
 			int m = parse_mode_name(arg1);
 			if (m > 0) {
+				ctx->pending_restore_ms = 0;
 				ctx->audio_active = false;
 				ctx->audio_breathing = false;
 				if (ctx->boot_fx_state != BOOT_FX_NONE) {
 					ctx->boot_target_mode = m;
-					if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND) {
+					if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND && m != MODE_OFF) {
 						boot_fx_begin_handoff(ctx);
 					}
 					return;
@@ -652,14 +675,12 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "bri")) {
 		if (sscanf(cmd, "%*s %d", &a) == 1) {
 			int bri = normalize_bri(a);
+			ctx->pending_restore_ms = 0;
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
 			if (ctx->boot_fx_state != BOOT_FX_NONE) {
 				ctx->boot_target_bri = bri;
 				if (bri == 0) ctx->boot_target_mode = MODE_OFF;
-				if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND) {
-					boot_fx_begin_handoff(ctx);
-				}
 				return;
 			}
 			if (bri == 0) {
@@ -676,12 +697,13 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		if (sscanf(cmd, "%*s %d %d %d", &a, &b, &c) == 3) {
 			int m = MODE_OFF, bri = 0;
 			rgb_to_mcu(a, b, c, &m, &bri);
+			ctx->pending_restore_ms = 0;
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
 			if (ctx->boot_fx_state != BOOT_FX_NONE) {
 				ctx->boot_target_mode = m;
 				ctx->boot_target_bri = bri;
-				if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND) {
+				if (ctx->boot_fx_state == BOOT_FX_WAIT_FRONTEND && m != MODE_OFF && bri > 0) {
 					boot_fx_begin_handoff(ctx);
 				}
 				return;
@@ -760,7 +782,7 @@ static int run_daemon(void) {
 
 	char buf[256];
 	while (!g_quit) {
-		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE) ? 25 :
+		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE || ctx.pending_restore_ms != 0) ? 25 :
 		              (ctx.audio_active ? 200 : 2000);
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
@@ -768,6 +790,14 @@ static int run_daemon(void) {
 			if (n > 0) {
 				buf[n] = '\0';
 				handle_command(&ctx, buf);
+			}
+		}
+		if (ctx.pending_restore_ms != 0) {
+			if (is_shutting_down()) {
+				ctx.pending_restore_ms = 0;
+			} else if (now_ms() >= ctx.pending_restore_ms) {
+				ctx.pending_restore_ms = 0;
+				apply_saved(&ctx);
 			}
 		}
 		if (ctx.boot_fx_state != BOOT_FX_NONE) {
