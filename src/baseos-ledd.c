@@ -55,11 +55,11 @@
  * MCU scans 0 -> max_pwm(bri) -> 0 at fixed step rate, always starting at 0% (dark):
  *   bri=1: ~1.33s cycle (~665ms half)
  *   bri=2: ~2.50s cycle (~1250ms half)
- *   bri=3: ~4.00s cycle (~2000ms half)
+ *   bri=3: ~4.35s cycle (~2175ms half, fine-swept on Pocket AIS)
  *   bri=4: ~5.70s cycle (~2850ms half) */
 #define BOOT_WHITE_BRI   3
-static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4000, 5700 };
-static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2000, 2850 };
+static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4350, 5700 };
+static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2175, 2850 };
 
 typedef enum {
 	BOOT_FX_NONE = 0,
@@ -198,7 +198,7 @@ static uint64_t breath_ms_to_trough(const led_ctx_t *ctx, uint64_t t, bool requi
 		return cycle - elapsed;
 	}
 	uint64_t phase = elapsed % cycle;
-	if (phase <= 100 || phase >= cycle - 100) return 0;
+	if (phase <= 40 || phase >= cycle - 20) return 0;
 	return cycle - phase;
 }
 
@@ -491,7 +491,7 @@ static void run_demo(led_ctx_t *ctx) {
 static void boot_fx_tick(led_ctx_t *ctx);
 
 static void boot_fx_begin_handoff(led_ctx_t *ctx) {
-	/* Boot white is already running MCU native breath_w at bri=3 (~4.0s cycle).
+	/* Boot white is already running MCU native breath_w at bri=3 (~4.35s cycle).
 	 * Let it smoothly finish exhaling to the dark trough (0%) before switching
 	 * seamlessly into the frontend's color. */
 	uint64_t t = now_ms();
@@ -577,7 +577,7 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 		return;
 	}
 	/* Run once per boot: drive MCU native white stepless breathing at bri=3
-	 * (~4.0s full cycle, ensuring one single breath across cold boot) alongside
+	 * (~4.35s full cycle, ensuring one single breath across cold boot) alongside
 	 * the display, then hand off right at the 0% dark trough into the frontend's color. */
 	if (access(BOOT_FX_DONE_PATH, F_OK) != 0) {
 		int mfd = open(BOOT_FX_DONE_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -586,7 +586,7 @@ static void boot_fx_start_or_apply(led_ctx_t *ctx) {
 		ctx->boot_target_mode = ctx->cfg_mode;
 		ctx->boot_target_bri = ctx->cfg_bri;
 		ctx->boot_fx_state = BOOT_FX_WAIT_FRONTEND;
-		ctx->boot_fx_deadline_ms = now_ms() + 4500;
+		ctx->boot_fx_deadline_ms = now_ms() + 5000;
 		return;
 	}
 	apply_saved(ctx);
