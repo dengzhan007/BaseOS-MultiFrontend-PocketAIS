@@ -55,11 +55,11 @@ power_holders() {
 		pid="${p#/proc/}"
 		[ "$pid" -gt 1 ] && [ "$pid" -ne "$$" ] || continue
 		match=0
-		for link in "$p/cwd" "$p/exe" "$p"/fd/*; do
+		for link in "$p/root" "$p/cwd" "$p/exe" "$p"/fd/*; do
 			[ -L "$link" ] || continue
 			target="$(readlink "$link" 2>/dev/null || :)"
 			case "$target" in
-				/mnt/sdcard|/mnt/sdcard/*|/mnt/SDCARD|/mnt/SDCARD/*|/data|/data/*)
+				/mnt/sdcard|/mnt/sdcard/*|/mnt/SDCARD|/mnt/SDCARD/*|/data|/data/*|/run/emmc-sys|/run/emmc-sys/*)
 					match=1
 					break
 					;;
@@ -145,16 +145,27 @@ power_quiesce() {
 		"${BASEOS_SWAPOFF:-/sbin/swapoff}" -a 2>/dev/null || :
 	fi
 
+	# Quiesce Wi-Fi link before kernel shutdown/reboot to avoid SDIO driver races.
+	if [ -d /sys/class/net/wlan0 ] && [ -x /sbin/ip ]; then
+		/sbin/ip link set wlan0 down 2>/dev/null || :
+	fi
+
 	# Unbind any active USB gadget (UMS or ADB) cleanly before flushing.
 	echo 'baseos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
+	udc_unbound=0
 	for udc_file in /sys/kernel/config/usb_gadget/baseos_ums/UDC /sys/kernel/config/usb_gadget/g1/UDC; do
 		if [ -w "$udc_file" ]; then
-			printf '\n' > "$udc_file" 2>/dev/null || :
+			cur_udc=""
+			IFS= read -r cur_udc < "$udc_file" 2>/dev/null || cur_udc=""
+			if [ -n "$cur_udc" ]; then
+				printf '\n' > "$udc_file" 2>/dev/null || :
+				udc_unbound=1
+			fi
 		fi
 	done
-	if [ -e "$storage_file" ]; then
-		sleep 0.1 2>/dev/null || :
+	if [ "$udc_unbound" -eq 1 ] || [ -e "$storage_file" ]; then
+		sleep 0.15 2>/dev/null || sleep 1
 		rm -f "$storage_file" 2>/dev/null || :
 	fi
 
@@ -180,5 +191,6 @@ power_quiesce() {
 			fi
 		done
 		"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
+		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
 }
