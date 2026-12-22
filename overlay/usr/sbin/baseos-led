@@ -11,6 +11,8 @@
 #   baseos-led rgb <r> <g> <b>          Stream 0..255 RGB color to LEDs (non-persistent, low latency)
 #   baseos-led audio <lvl> [b m t]      Stream music-reactive 0..100 level (and optional bass/mid/treble)
 #   baseos-led beat <lvl> [color]       Instant beat pulse (non-persistent)
+#   baseos-led boot-cycle [3800-4800]   Get or set boot white-breath handoff cycle in ms (default 4250)
+#   baseos-led test-boot [ms]           Preview one-shot boot white-breath -> current color handoff
 #   baseos-led demo                     Run 4.6-second smooth 4-level + color-wheel pulse demo
 #   baseos-led restore                  Restore saved static mode immediately
 #   baseos-led off                      Turn off LEDs and persist MODE=LED_OFF
@@ -24,6 +26,9 @@ CFG=/data/led.conf
 LEDD=/usr/sbin/baseos-ledd
 DEFAULT_MODE=LED_G_B
 DEFAULT_BRI=3
+DEFAULT_BOOT_CYCLE_MS=4250
+MIN_BOOT_CYCLE_MS=3800
+MAX_BOOT_CYCLE_MS=4800
 
 normalize_bri() {
 	b="${1:-}"
@@ -38,17 +43,31 @@ normalize_bri() {
 	fi
 }
 
+normalize_boot_cycle_ms() {
+	v="${1:-}"
+	case "$v" in ''|*[!0-9]*) echo "$DEFAULT_BOOT_CYCLE_MS"; return 0 ;; esac
+	if [ "$v" -lt "$MIN_BOOT_CYCLE_MS" ]; then
+		echo "$MIN_BOOT_CYCLE_MS"
+	elif [ "$v" -gt "$MAX_BOOT_CYCLE_MS" ]; then
+		echo "$MAX_BOOT_CYCLE_MS"
+	else
+		echo "$v"
+	fi
+}
+
 load_cfg() {
 	MODE="$DEFAULT_MODE"
 	BRI="$DEFAULT_BRI"
+	BOOT_CYCLE_MS="$DEFAULT_BOOT_CYCLE_MS"
 	[ -r "$CFG" ] && . "$CFG" 2>/dev/null || :
 	BRI="$(normalize_bri "$BRI")"
 	[ "$BRI" -eq 0 ] && BRI="$DEFAULT_BRI"
+	BOOT_CYCLE_MS="$(normalize_boot_cycle_ms "$BOOT_CYCLE_MS")"
 }
 
 save_cfg() {
 	[ -w /data ] || return 0
-	printf 'MODE=%s\nBRI=%s\n' "$MODE" "$BRI" > "$CFG" 2>/dev/null || :
+	printf 'MODE=%s\nBRI=%s\nBOOT_CYCLE_MS=%s\n' "$MODE" "$BRI" "$BOOT_CYCLE_MS" > "$CFG" 2>/dev/null || :
 }
 
 send_cmd() {
@@ -117,12 +136,40 @@ do_bri() {
 	send_cmd "bri $BRI"
 }
 
+do_boot_cycle() {
+	raw="${1:-}"
+	load_cfg
+	if [ -z "$raw" ]; then
+		echo "$BOOT_CYCLE_MS"
+		return 0
+	fi
+	if [ "$raw" = "default" ] || [ "$raw" = "reset" ]; then
+		raw="$DEFAULT_BOOT_CYCLE_MS"
+	fi
+	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led boot-cycle [3800-4800|default]" >&2; return 2 ;; esac
+	BOOT_CYCLE_MS="$(normalize_boot_cycle_ms "$raw")"
+	save_cfg
+	send_cmd "boot_cycle $BOOT_CYCLE_MS" || :
+	echo "$BOOT_CYCLE_MS"
+}
+
+do_test_boot() {
+	raw="${1:-}"
+	if [ -n "$raw" ]; then
+		case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led test-boot [3800-4800]" >&2; return 2 ;; esac
+		ms="$(normalize_boot_cycle_ms "$raw")"
+		send_cmd "test_boot $ms"
+	else
+		send_cmd "test_boot"
+	fi
+}
+
 do_status() {
 	load_cfg
 	pwr="$(cat "$LED_POWER" 2>/dev/null || echo ?)"
 	daemon=no
 	[ -S "$SOCK" ] && pidof baseos-ledd >/dev/null 2>&1 && daemon=yes
-	echo "MODE=$MODE BRI=$BRI VCC_LED=$pwr DAEMON=$daemon SOCK=$SOCK"
+	echo "MODE=$MODE BRI=$BRI BOOT_CYCLE_MS=$BOOT_CYCLE_MS VCC_LED=$pwr DAEMON=$daemon SOCK=$SOCK"
 }
 
 case "${1:-apply}" in
@@ -132,13 +179,15 @@ case "${1:-apply}" in
 	rgb) shift; send_cmd "rgb ${1:-0} ${2:-0} ${3:-0}" ;;
 	audio) shift; send_cmd "audio $*" ;;
 	beat) shift; send_cmd "beat $*" ;;
+	boot-cycle|boot_cycle) shift; do_boot_cycle "${1:-}" ;;
+	test-boot|test_boot) shift; do_test_boot "${1:-}" ;;
 	demo) send_cmd "demo" ;;
 	off) do_mode LED_OFF ;;
 	stop) send_cmd "stop" ;;
 	daemon) do_daemon ;;
 	status) do_status ;;
 	*)
-		echo "usage: baseos-led {apply|mode <NAME>|bri <0-4>|rgb <r> <g> <b>|audio <lvl> [b m t]|beat <lvl> [color]|demo|restore|off|stop|daemon|status}" >&2
+		echo "usage: baseos-led {apply|mode <NAME>|bri <0-4>|rgb <r> <g> <b>|audio <lvl> [b m t]|beat <lvl> [color]|boot-cycle [ms]|test-boot [ms]|demo|restore|off|stop|daemon|status}" >&2
 		exit 2
 		;;
 esac
