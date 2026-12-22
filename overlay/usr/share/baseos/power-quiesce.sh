@@ -126,9 +126,18 @@ power_quiesce() {
 		# ignores re-light commands once /run/baseos-shutting-down exists).
 		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
+		# Start smooth LED fade-out from current color/brightness in parallel
+		# with stopping mount holders so the LED dims smoothly with the screen.
+		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
 		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		power_stop_holders
-		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop 2>/dev/null || :
+		# Wait briefly (up to 0.6s) for baseos-ledd to finish fading out before
+		# forcing vcc-led off as a safety net.
+		led_wait=0
+		while [ "$led_wait" -lt 6 ] && pidof baseos-ledd >/dev/null 2>&1; do
+			sleep 0.1 2>/dev/null || break
+			led_wait=$((led_wait + 1))
+		done
 		[ -w /sys/kernel/debug/regulator/vcc-led/enable ] && printf '0\n' > /sys/kernel/debug/regulator/vcc-led/enable 2>/dev/null || :
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && power_mount_rw /data; then
 			/bin/dd if=/dev/urandom of=/data/random-seed bs=512 count=1 2>/dev/null || :
