@@ -145,25 +145,33 @@ power_quiesce() {
 	fi
 
 	# Quiesce Wi-Fi daemon & link before kernel shutdown/reboot to avoid SDIO driver races.
-	killall wpa_supplicant 2>/dev/null || :
+	if pidof wpa_supplicant >/dev/null 2>&1; then
+		killall wpa_supplicant 2>/dev/null || :
+		wpa_wait=0
+		while [ "$wpa_wait" -lt 3 ] && pidof wpa_supplicant >/dev/null 2>&1; do
+			sleep 0.1 2>/dev/null || break
+			wpa_wait=$((wpa_wait + 1))
+		done
+	fi
 	if [ -d /sys/class/net/wlan0 ] && [ -x /sbin/ip ]; then
 		/sbin/ip link set wlan0 down 2>/dev/null || :
 	fi
 
-	# Unbind any active USB gadget (UMS or ADB) cleanly before flushing.
+	# Unbind UMS USB gadget only before flushing. Never unbind the ADB FunctionFS
+	# gadget (g1/UDC) while ewdbd holds /dev/usb-ffs/adb endpoints: RK3562 DWC3/FFS
+	# can deadlock inside sysfs UDC store and wedge subsequent reboot -f in kernel.
 	echo 'baseos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
 	udc_unbound=0
-	for udc_file in /sys/kernel/config/usb_gadget/baseos_ums/UDC /sys/kernel/config/usb_gadget/g1/UDC; do
-		if [ -w "$udc_file" ]; then
-			cur_udc=""
-			IFS= read -r cur_udc < "$udc_file" 2>/dev/null || cur_udc=""
-			if [ -n "$cur_udc" ]; then
-				printf '\n' > "$udc_file" 2>/dev/null || :
-				udc_unbound=1
-			fi
+	ums_udc=/sys/kernel/config/usb_gadget/baseos_ums/UDC
+	if [ -w "$ums_udc" ]; then
+		cur_udc=""
+		IFS= read -r cur_udc < "$ums_udc" 2>/dev/null || cur_udc=""
+		if [ -n "$cur_udc" ]; then
+			printf '\n' > "$ums_udc" 2>/dev/null || :
+			udc_unbound=1
 		fi
-	done
+	fi
 	if [ "$udc_unbound" -eq 1 ] || [ -e "$storage_file" ]; then
 		sleep 0.15 2>/dev/null || sleep 1
 		rm -f "$storage_file" 2>/dev/null || :
