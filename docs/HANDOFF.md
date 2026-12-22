@@ -1,6 +1,6 @@
 # BaseOS Handoff — P0 R1 实机验收（RK817 静态 PMIC 工具 + `power-quiesce.sh` 关机/重启加固）
 
-- **Active Owner**: `Antigravity`
+- **Active Owner**: `Gemini-Web`
 - **Repository**: `dengzhan007/BaseOS-MultiFrontend-PocketAIS`
 - **Branch**: `fix/p0-poweroff-reboot-hang`
 - **Review / Merge Owner**: `Gemini-Web`（PR 仅在用户明确批准后合并）
@@ -41,17 +41,26 @@
 
 ## 3. P0 R1 Verification Report（Antigravity 回填区）
 
-- **CI Run / Artifact**：`<pending>`
-- **Head / Merge Commit SHA**：`<pending>`
-- **A/B 升级与校验摘要**：`<pending>`
+- **CI Run / Artifact**：Run [`51017326510`](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51017326510)（4/4 job 全绿）/ `baseos-pocket-ais-update-164`（artifact id `17530700075`，`.aisupd` SHA-256 `9ccdf5313002b06282df80f70dcbb8fff06494070913b82cac8d82734f9d8a47`）
+- **Head / Merge Commit SHA**：Head `8f21fb01db1fa77157d6cdbfbd5c4a18d1e2cfd2` / PR merge `build=4dd5b3c217f0623d833e052397584c4c4de0f30a`（`image-sha256=a04d7a1b91f26384cf3da814ceb56e9a169cb07ad52752704ce61baf907cafd8`）
+- **A/B 升级与校验摘要**：升级前 Slot A（`dd9b307e...`, LBA `294912`）→ 写入校验 35s → 切至 Slot B（`4dd5b3c2...`, LBA `819200`）并自动 `confirmed`、`trial: none (committed)`、`.aisupd` 自动删除；零触碰 `/dev/mmcblk0` 与 TF 卡 U-Boot。
 - **实机验收结果表**：
 
 | # | 验收项 | 状态 | 实机结论与用户目视反馈 |
 |---|---|---|---|
-| 1 | A/B 升级与安全校验 | `<pending>` | |
-| 2 | RK817 PMIC `--status`（`save0=0x00 save1=0x00`）与清理失效 `i2c*` 软链 | `<pending>` | |
-| 3 | FluxUI 菜单「关机」连续 3 次（拔 USB） | `<pending>` | |
-| 4 | FluxUI 菜单「重启」连续 3 次（拔 USB / 插 USB） | `<pending>` | |
-| 5 | 开机白灯与关机不跳白回归 | `<pending>` | |
+| 1 | A/B 升级与安全校验 | **PASS** | `baseos-update status` 确认 `version: 0.1.0-rk3562-alpha (4dd5b3c2...)`、`slot: B (active LBA 819200)`、`trial: none (committed)`、`payload: none on the card`；正常启动 `2.08–2.20s`。 |
+| 2 | RK817 PMIC `--status`（`save0=0x00 save1=0x00`）与清理失效 `i2c*` 软链 | **PASS** | `/usr/sbin/i2c*` 已清除（`which i2cset i2cget` 为空）；`/usr/sbin/baseos-rk817-pmic`（67,176B 静态）正常执行，`--status` 实测 `save0=0x00 save1=0x00 sys_cfg3=0x18`，`dmesg` 多次确认 `baseos: rk817-pmic cleared POWER_EN_SAVE0/1`。 |
+| 3 | FluxUI 菜单「关机」连续 3 次（拔 USB） | **PASS** | 3/3 干净断电，短按电源键均可正常开机（无需长按 5–6s）；最后一次开机 `dmesg` 实测 `rk808 0-0020: source: on=0x80, off=0x08`、`mmcblk1p3` **NO_RECOVERY**。 |
+| 4 | FluxUI 菜单「重启」连续 3 次（拔 USB / 插 USB） | **FAIL（插 USB 1/2 复现卡死；拔 USB 3/3 通过）** | **拔 USB 3/3 正常**；但**插 USB** 压测（`/usr/sbin/baseos-reboot`）：第 1 次 16s 回连 `NO_RECOVERY`，**第 2 次卡死**（背光亮黑屏、摇杆灯灭、ADB 断开、8s watchdog 未能拉起；长按强关后 `off=0x04`、`EXT4-fs (mmcblk1p3): INFO: recovery required`、`FAT-fs (mmcblk1p4): Volume was not properly unmounted.`）。后续带逐行 `sync` 的 `p0-trace.log` 重启成功并抓到 `power-quiesce.sh` 顺序 Bug（见备注）。 |
+| 5 | 开机白灯与关机不跳白回归 | **PASS（附 1 次冷启异常观察）** | 拔 USB 关机 3 次后，**第 1 次冷启动呼吸灯亮了两次**，后 2 次冷启动与 3 次重启均正常。 |
 
-- **放行建议 / 备注**：`<pending>`
+- **放行建议 / 备注**：**暂缓合并 PR #28，建议出 R2 修复后复测**：
+  1. **【P0 实锤顺序 Bug】`power_stop_holders()` 漏杀 `chroot /run/emmc-sys` 内的 `smbd`**：
+     - 正常运行期实测 `power_holders()` 可命中 3 个 `smbd`（`/proc/<pid>/root -> /run/emmc-sys`）与 3 个 FluxUI 进程；
+     - 但 `power-quiesce.sh` 第 127 行先执行了 `baseos-emmc-bridge unmount`（`umount -l /run/emmc-sys`），导致第 132 行 `power_stop_holders()` 执行时 `readlink /proc/<pid>/root` 失配，`p0-trace.log` 实测 `HOLDERS: 223 261 280` **完全漏掉了 3 个 `smbd`**。
+     - **建议**：将 `power_stop_holders` 移到 `baseos-emmc-bridge unmount` **之前**（或在 `umount -l /run/emmc-sys` 前显式先终止 `root=/run/emmc-sys*` 进程）。
+  2. **【P0 插 USB 重启第 2 次卡死排查线索】**：
+     - 摇杆灯已灭说明过了 `baseos-led stop`，但 `mmcblk1p3` 与 `mmcblk1p4` 均为 dirty recovery，说明卡在 `remount,ro` 完成前，且 8s watchdog 未生效（疑为内核 D-state 或 `sync`/`reboot -f` 卡住；单独测试 `/sbin/ip link set wlan0 down` 空闲态 0.04s `RC=0`）。
+     - 建议 R2 同步评估：在 `power-quiesce.sh` 中对 `watchdog` 跳过可能阻塞的 `sync` 或先 `kill` `wpa_supplicant` 再 `wlan0 down`，以及修正 `power_stop_holders` 与 `baseos-emmc-bridge unmount` 顺序后再压测插 USB 重启 ≥5 次。
+  3. **【P1 观察】**：拔 USB 第 1 次冷启动白灯呼吸亮了两次，后 2 次正常，可供 R2 一并留意。
+  4. **【环境说明】**：测试临时文件 `/mnt/sdcard/p0-trace.log` 与 `/tmp/traced-reboot.sh` 已删除；`mmcblk1p4` 的 FAT dirty bit 系插 USB 重启 #2 强关残留（未运行 `fsck.fat`），设备当前停留在 Slot B（`4dd5b3c2...`）正常运行。
