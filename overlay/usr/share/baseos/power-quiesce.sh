@@ -131,10 +131,10 @@ power_quiesce() {
 		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
 		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		power_stop_holders
-		# Wait briefly (up to 0.6s) for baseos-ledd to finish fading out before
-		# forcing vcc-led off as a safety net.
+		# Wait (up to 2.5s, well inside the 8s hard watchdog) for baseos-ledd to
+		# finish its native stepless breath exhale before forcing vcc-led off.
 		led_wait=0
-		while [ "$led_wait" -lt 6 ] && pidof baseos-ledd >/dev/null 2>&1; do
+		while [ "$led_wait" -lt 25 ] && pidof baseos-ledd >/dev/null 2>&1; do
 			sleep 0.1 2>/dev/null || break
 			led_wait=$((led_wait + 1))
 		done
