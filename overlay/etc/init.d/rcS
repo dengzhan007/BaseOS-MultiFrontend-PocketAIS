@@ -128,22 +128,25 @@ fi
 	/usr/sbin/baseos-fan apply 2>/dev/null || :
 ) &
 
-# Setup LZ4 ZRAM in background (512 MiB default for 2GB RAM).
+# Deferred background services: start right after first frame (or 400 ms after
+# frontend exec if the frontend does not write /run/boot-first-frame, max 2s grace).
 (
+	_fw=0
+	_exec_seen=0
+	while [ ! -s /run/boot-first-frame ] && [ "$_fw" -lt 20 ]; do
+		if [ -s /run/boot-frontend-exec ]; then
+			_exec_seen=$((_exec_seen + 1))
+			[ "$_exec_seen" -ge 4 ] && break
+		fi
+		/bin/usleep 100000 2>/dev/null || /bin/sleep 1
+		_fw=$((_fw + 1))
+	done
+	# Setup LZ4 ZRAM after first frame so mkswap/swapon never competes with boot.
 	if [ -e /sys/block/zram0/comp_algorithm ]; then
 		echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || :
 		echo 536870912 > /sys/block/zram0/disksize 2>/dev/null || :
 		mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null || :
 	fi
-) &
-
-# Deferred background services: start right after first frame (max 2s grace).
-(
-	_fw=0
-	while [ ! -s /run/boot-first-frame ] && [ "$_fw" -lt 20 ]; do
-		/bin/usleep 100000 2>/dev/null || /bin/sleep 1
-		_fw=$((_fw + 1))
-	done
 	/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
 	if [ -e /run/baseos-mark-storage-expanded ] && [ -r /sys/block/mmcblk1/size ]; then
 		/bin/mkdir -p /data/baseos 2>/dev/null || :
