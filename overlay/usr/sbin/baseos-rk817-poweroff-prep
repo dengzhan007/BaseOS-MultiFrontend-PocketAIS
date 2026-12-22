@@ -1,23 +1,10 @@
 #!/bin/sh
 # baseos-rk817-poweroff-prep -- Clear RK817 POWER_EN_SAVE0/1 (0x99/0xa4)
-# and optionally assert DEV_OFF (SYS_CFG3 0xf4 bit0) to cut power cleanly.
-command -v i2cset >/dev/null 2>&1 || exit 0
-
-# Clear saved power-enable bits so rk817 reboot notifier does not auto-boot.
-i2cset -f -y 0 0x20 0x99 0x00 2>/dev/null || :
-i2cset -f -y 0 0x20 0xa4 0x00 2>/dev/null || :
-
-if [ "${1:-}" = "--poweroff" ]; then
-	sync
-	cur=""
-	if command -v i2cget >/dev/null 2>&1; then
-		cur="$(i2cget -f -y 0 0x20 0xf4 2>/dev/null || true)"
-	fi
-	if [ -n "$cur" ]; then
-		val=$(( cur | 0x01 ))
-		i2cset -f -y 0 0x20 0xf4 "$(printf '0x%02x' "$val")" 2>/dev/null || :
-	else
-		i2cset -f -y 0 0x20 0xf4 0x01 2>/dev/null || :
-	fi
-	sync
+# and optionally assert DEV_OFF (SYS_CFG3 0xf4 bit0) via static baseos-rk817-pmic.
+PMIC_BIN="${BASEOS_RK817_PMIC:-/usr/sbin/baseos-rk817-pmic}"
+if [ -x "$PMIC_BIN" ]; then
+	exec "$PMIC_BIN" "$@"
 fi
+echo "baseos: rk817-poweroff-prep missing $PMIC_BIN" > /dev/kmsg 2>/dev/null || :
+echo "baseos-rk817-poweroff-prep: missing $PMIC_BIN" >&2
+exit 1
