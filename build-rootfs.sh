@@ -3,6 +3,7 @@
 # Usage: ./build-rootfs.sh [target]
 # Optional:
 #   BASEOS_MODULES_DIR=/path/to/modules/5.10.226  Override Wi-Fi kernel modules directory
+#   FLUXUI_BUNDLE_DIR=/path/to/fluxui             Override unified FluxUI bundle directory
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -42,6 +43,7 @@ mkdir -p "$STAGE"
 mkdir -p \
   "$STAGE/bin" "$STAGE/sbin" "$STAGE/lib" "$STAGE/lib/firmware" \
   "$STAGE/etc" "$STAGE/etc/ssl/certs" \
+  "$STAGE/opt" \
   "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/libexec" \
   "$STAGE/usr/share/baseos" \
   "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
@@ -68,6 +70,18 @@ if [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ] || [ "$HERE/tools/gen_bootlogo.py" -
 fi
 if [ -s "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
   install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/baseos/usb_storage.bmp"
+fi
+
+# Stage unified single-system FluxUI bundle into /opt/fluxui/ when present.
+FLUXUI_SRC="${FLUXUI_BUNDLE_DIR:-$WORK/fluxui}"
+BASEOS_UNIFIED_FLUXUI=0
+if [ -f "$FLUXUI_SRC/launch.sh" ] && [ -f "$FLUXUI_SRC/bin/fluxui" ]; then
+  mkdir -p "$STAGE/opt/fluxui"
+  cp -a "$FLUXUI_SRC/." "$STAGE/opt/fluxui/"
+  chmod 0755 "$STAGE/opt/fluxui/launch.sh" "$STAGE/opt/fluxui/bin/fluxui"
+  [ ! -f "$STAGE/opt/fluxui/bin/linksave" ] || chmod 0755 "$STAGE/opt/fluxui/bin/linksave"
+  BASEOS_UNIFIED_FLUXUI=1
+  echo "Bundled unified FluxUI into /opt/fluxui ($(du -sh "$STAGE/opt/fluxui" | cut -f1))"
 fi
 
 install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
@@ -237,6 +251,7 @@ BASEOS_PANEL_ROTATION_CCW=$PROFILE_PANEL_ROTATION_CCW
 BASEOS_WIFI=$PROFILE_WIFI
 BASEOS_FAN=$PROFILE_FAN
 BASEOS_HDMI=$PROFILE_HDMI
+BASEOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
 EOF
 
 # Ensure executable bits on all overlay scripts.
