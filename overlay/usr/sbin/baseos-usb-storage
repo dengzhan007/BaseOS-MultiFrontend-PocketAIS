@@ -4,11 +4,13 @@
 # Safety guarantees:
 #   - STRICTLY exports only the TF card BASEOS-AIS data partition (/dev/mmcblk1p4).
 #   - HARD REFUSAL on /dev/mmcblk0* (internal eMMC) to protect stock OS.
+#   - Single-function mass_storage gadget (ADB/ewdbd disabled) for Windows/macOS compatibility.
 #   - Coordinates with frontend-session via /run/usb-storage-{device,ready,failed}.
 #
 # Usage:
 #   baseos-usb-storage --should-enter       # exit 0 if boot-time USB storage requested
 #   baseos-usb-storage --start [--dry-run] [block-dev]
+#   baseos-usb-storage --stop               # cleanly detach LUN and unbind UDC
 #   baseos-usb-storage --watch              # powered-on HOME + USB-C hot-plug watcher
 set -eu
 
@@ -16,6 +18,7 @@ DEFAULT_DEV="/dev/mmcblk1p4"
 NEXT_BOOT_FLAG="${BASEOS_USB_NEXT_BOOT_FLAG:-/data/usb-storage-next-boot}"
 CMDLINE_FILE="${BASEOS_CMDLINE_FILE:-/proc/cmdline}"
 RUN_DIR="${BASEOS_RUN_DIR:-/run}"
+GADGET="/sys/kernel/config/usb_gadget/baseos_ums"
 
 refuse_emmc() {
   case "$1" in
@@ -24,6 +27,32 @@ refuse_emmc() {
       exit 2
       ;;
   esac
+}
+
+first_udc() {
+  for u in /sys/class/udc/*; do
+    [ -e "$u" ] || continue
+    echo "${u##*/}"
+    return 0
+  done
+  return 1
+}
+
+gadget_is_bound() {
+  bound_udc=
+  [ -r "$GADGET/UDC" ] && IFS= read -r bound_udc < "$GADGET/UDC" 2>/dev/null || bound_udc=
+  [ -n "$bound_udc" ]
+}
+
+any_other_gadget_bound() {
+  for u in /sys/kernel/config/usb_gadget/*/UDC; do
+    [ -r "$u" ] || continue
+    [ "$u" = "$GADGET/UDC" ] && continue
+    val=
+    IFS= read -r val < "$u" 2>/dev/null || val=
+    [ -n "$val" ] && return 0
+  done
+  return 1
 }
 
 home_key_held_sysfs() {
@@ -70,12 +99,13 @@ do_start() {
   fi
 
   mkdir -p "$RUN_DIR"
+  rm -f "$RUN_DIR/usb-storage-ready" "$RUN_DIR/usb-storage-failed" 2>/dev/null || true
   echo "$dev" > "$RUN_DIR/usb-storage-device"
 
   # Wait briefly for TF card partition node to appear.
   w=0
   while [ ! -b "$dev" ] && [ "$w" -lt 20 ]; do
-    sleep 1
+    sleep 0.25 2>/dev/null || sleep 1
     w=$((w + 1))
   done
   if [ ! -b "$dev" ]; then
@@ -84,7 +114,7 @@ do_start() {
     return 1
   fi
 
-  # Ensure p4 is not mounted locally before handing it to the USB host.
+  # Fail closed if the partition or any child partition is mounted locally.
   if grep -q "^$dev " /proc/mounts 2>/dev/null; then
     umount "$dev" 2>/dev/null || {
       : > "$RUN_DIR/usb-storage-failed"
@@ -102,56 +132,75 @@ do_start() {
     mount -t configfs none /sys/kernel/config 2>/dev/null || true
   fi
 
-  G="/sys/kernel/config/usb_gadget/baseos_ums"
   if [ ! -d /sys/kernel/config/usb_gadget ]; then
     : > "$RUN_DIR/usb-storage-failed"
     echo "baseos-usb-storage: configfs usb_gadget unavailable" >&2
     return 1
   fi
 
-  udc="$(ls /sys/class/udc 2>/dev/null | head -n 1 || true)"
+  # Wait up to ~5s for the RK3562 DWC3 UDC to finish async kernel probing.
+  udc=
+  u_try=0
+  while [ "$u_try" -lt 20 ]; do
+    udc="$(first_udc || true)"
+    [ -n "$udc" ] && break
+    sleep 0.25 2>/dev/null || sleep 1
+    u_try=$((u_try + 1))
+  done
   if [ -z "$udc" ]; then
     : > "$RUN_DIR/usb-storage-failed"
     echo "baseos-usb-storage: no UDC controller found under /sys/class/udc" >&2
     return 1
   fi
 
-  mkdir -p "$G"
-  echo 0x2207 > "$G/idVendor"
-  echo 0x0010 > "$G/idProduct"
-  echo 0x0100 > "$G/bcdDevice"
-  echo 0x0200 > "$G/bcdUSB"
+  if any_other_gadget_bound; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: refusing to bind while another USB gadget owns $udc" >&2
+    return 1
+  fi
 
-  mkdir -p "$G/strings/0x409"
-  echo "BaseOS-PocketAIS" > "$G/strings/0x409/serialnumber"
-  echo "AISLPC" > "$G/strings/0x409/manufacturer"
-  echo "Pocket AIS BASEOS-AIS" > "$G/strings/0x409/product"
+  mkdir -p "$GADGET"
+  echo 0x2207 > "$GADGET/idVendor"
+  echo 0x0010 > "$GADGET/idProduct"
+  echo 0x0100 > "$GADGET/bcdDevice"
+  echo 0x0200 > "$GADGET/bcdUSB"
 
-  mkdir -p "$G/configs/c.1/strings/0x409"
-  echo "USB Mass Storage" > "$G/configs/c.1/strings/0x409/configuration"
-  echo 500 > "$G/configs/c.1/MaxPower"
+  mkdir -p "$GADGET/strings/0x409"
+  echo "BaseOS-PocketAIS" > "$GADGET/strings/0x409/serialnumber"
+  echo "AISLPC" > "$GADGET/strings/0x409/manufacturer"
+  echo "Pocket AIS BASEOS-AIS" > "$GADGET/strings/0x409/product"
 
-  mkdir -p "$G/functions/mass_storage.usb0"
-  echo 1 > "$G/functions/mass_storage.usb0/stall"
-  echo 0 > "$G/functions/mass_storage.usb0/lun.0/cdrom"
-  echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro"
-  echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable"
-  echo "$dev" > "$G/functions/mass_storage.usb0/lun.0/file"
+  mkdir -p "$GADGET/configs/c.1/strings/0x409"
+  echo "USB Mass Storage" > "$GADGET/configs/c.1/strings/0x409/configuration"
+  echo 500 > "$GADGET/configs/c.1/MaxPower"
 
-  ln -sf "$G/functions/mass_storage.usb0" "$G/configs/c.1/mass_storage.usb0"
-  echo "$udc" > "$G/UDC"
+  mkdir -p "$GADGET/functions/mass_storage.usb0"
+  echo 1 > "$GADGET/functions/mass_storage.usb0/stall"
+  echo 0 > "$GADGET/functions/mass_storage.usb0/lun.0/cdrom"
+  echo 0 > "$GADGET/functions/mass_storage.usb0/lun.0/ro"
+  echo 1 > "$GADGET/functions/mass_storage.usb0/lun.0/removable"
+  echo "$dev" > "$GADGET/functions/mass_storage.usb0/lun.0/file"
+
+  [ -e "$GADGET/configs/c.1/mass_storage.usb0" ] \
+    || ln -s "$GADGET/functions/mass_storage.usb0" "$GADGET/configs/c.1/mass_storage.usb0"
+
+  if ! echo "$udc" > "$GADGET/UDC" 2>/dev/null || ! gadget_is_bound; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: failed to bind UDC $udc" >&2
+    return 1
+  fi
 
   : > "$RUN_DIR/usb-storage-ready"
   echo "baseos-usb-storage: exported $dev via UDC $udc"
 }
 
-
 do_stop() {
-  G="/sys/kernel/config/usb_gadget/baseos_ums"
-  if [ -d "$G" ]; then
-    [ -w "$G/UDC" ] && echo "" > "$G/UDC" 2>/dev/null || true
-    [ -w "$G/functions/mass_storage.usb0/lun.0/file" ] && \
-      echo "" > "$G/functions/mass_storage.usb0/lun.0/file" 2>/dev/null || true
+  if [ -d "$GADGET" ]; then
+    # Detach LUN backing store first and flush buffers before unbinding UDC.
+    [ -w "$GADGET/functions/mass_storage.usb0/lun.0/file" ] && \
+      echo "" > "$GADGET/functions/mass_storage.usb0/lun.0/file" 2>/dev/null || true
+    sync
+    [ -w "$GADGET/UDC" ] && echo "" > "$GADGET/UDC" 2>/dev/null || true
   fi
   rm -f "$RUN_DIR/usb-storage-ready" "$RUN_DIR/usb-storage-failed" 2>/dev/null || true
   sync
@@ -170,6 +219,7 @@ do_watch() {
   prev="$(read_usb_online)"
   while :; do
     sleep 1
+    [ -e /run/baseos-shutting-down ] && break
     cur="$(read_usb_online)"
     if [ "$prev" = "0" ] && [ "$cur" = "1" ]; then
       if home_key_held_sysfs; then
