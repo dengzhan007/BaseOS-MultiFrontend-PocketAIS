@@ -1,7 +1,8 @@
 #!/bin/sh
 # The frontend session, respawned by busybox init. Replaces the whole stock
 # chain (launcher.service -> launcher.sh -> loadapp.sh -> dmenu_ln -> boot
-# shim). Runs any discovered frontend through the BaseOS adapter contract.
+# shim). Supports unified single-system FluxUI (/opt/fluxui/launch.sh) direct
+# boot as well as legacy BaseOS multi-frontend adapter fallback.
 
 # Do not respawn a new frontend while baseos-reboot or baseos-poweroff is
 # quiescing filesystems for shutdown.
@@ -188,6 +189,7 @@ fi
 # BaseOS-owned multi-frontend catalog. Metadata lives below .baseos;
 # original frontend program directories are treated as read-only input.
 FRONTEND_CATALOG_SELECTED=no
+UNIFIED_FLUXUI_ACTIVE=no
 FRONTEND_PREFERENCE=auto
 if [ -r "$BASEOS_FRONTEND_CONFIG" ]; then
 	while IFS= read -r frontend_config_line || [ -n "$frontend_config_line" ]; do
@@ -198,9 +200,83 @@ if [ -r "$BASEOS_FRONTEND_CONFIG" ]; then
 fi
 [ -n "$FRONTEND_PREFERENCE" ] || FRONTEND_PREFERENCE=auto
 
+# Unified single-system direct-boot path: when FluxUI is bundled into rootfs
+# at /opt/fluxui/launch.sh (and multi-frontend mode is not explicitly forced),
+# boot FluxUI directly without scanning Frontends/ or opening frontend-select.
+# Supports instant adb push / Web OTA binary iteration via /data/fluxui-override/fluxui.
+if [ "$CARD_MISSING" -eq 0 ] && [ -x /opt/fluxui/launch.sh ] && \
+   [ "${BASEOS_FORCE_MULTIFRONTEND:-0}" != "1" ] && \
+   [ ! -e /run/baseos-frontend-select.boot-request ]; then
+	case "$FRONTEND_PREFERENCE" in
+		auto|fluxui|fluxui--pocket-ais)
+			SELECTED=fluxui--pocket-ais
+			FRONTEND_NAME=FluxUI
+			FRONTEND_PACKAGE_ID=fluxui
+			FRONTEND_PROFILE_ID=pocket-ais
+			FRONTEND_PACKAGE_DIR=/opt/fluxui
+			FRONTEND_PROGRAM_ROOT=/opt/fluxui
+			FRONTEND_CATALOG_SELECTED=yes
+			UNIFIED_FLUXUI_ACTIVE=yes
+			LAUNCH=/opt/fluxui/launch.sh
+			FRONTEND=baseos
+			LAUNCH_TYPE=script
+
+			BASEOS_FRONTEND_ID=$SELECTED
+			BASEOS_FRONTEND_ROOT=$SD
+			BASEOS_CARD_ROOT=$SD
+			BASEOS_FRONTEND_PROGRAM_ROOT=$FRONTEND_PROGRAM_ROOT
+			BASEOS_FRONTEND_PATHMAP_ID=$FRONTEND_PACKAGE_ID
+			BASEOS_INSTANCE_ID=$SELECTED
+			BASEOS_INSTANCE_DIR=$SD/.baseos/instances/$SELECTED
+			BASEOS_DATA_DIR=$BASEOS_INSTANCE_DIR/data
+			BASEOS_USERDATA_DIR=$BASEOS_INSTANCE_DIR/userdata
+			BASEOS_CONFIG_DIR=$BASEOS_INSTANCE_DIR/config
+			BASEOS_FAVORITES_DIR=$BASEOS_INSTANCE_DIR/favorites
+			BASEOS_RECENTS_DIR=$BASEOS_INSTANCE_DIR/recents
+			BASEOS_PACKAGE_ID=$FRONTEND_PACKAGE_ID
+			BASEOS_PROFILE_ID=$FRONTEND_PROFILE_ID
+			BASEOS_PACKAGE_DIR=$FRONTEND_PACKAGE_DIR
+			BASEOS_GAMES_DIR=$SD/Games
+			BASEOS_SAVES_DIR=$SD/Saves
+			BASEOS_BIOS_DIR=$SD/Bios
+			BASEOS_CHEATS_DIR=$SD/Cheats
+			BASEOS_OVERLAYS_DIR=$SD/Overlays
+			BASEOS_SHADERS_DIR=$SD/Shaders
+			BASEOS_LAUNCHER=$LAUNCH
+			BASEOS_UNIFIED_FLUXUI=1
+
+			if [ ! -d "$BASEOS_USERDATA_DIR" ] || [ ! -d "$BASEOS_CONFIG_DIR" ]; then
+				mkdir -p "$SD/Games" "$SD/Saves" "$SD/Bios" "$SD/Cheats" \
+					"$SD/Overlays" "$SD/Shaders" \
+					"$BASEOS_CONFIG_DIR" "$BASEOS_INSTANCE_DIR/cache" \
+					"$BASEOS_INSTANCE_DIR/states" "$BASEOS_INSTANCE_DIR/database" \
+					"$BASEOS_INSTANCE_DIR/assets" "$BASEOS_INSTANCE_DIR/logs" \
+					"$BASEOS_FAVORITES_DIR" "$BASEOS_RECENTS_DIR" \
+					"$BASEOS_DATA_DIR" "$BASEOS_USERDATA_DIR" 2>/dev/null || :
+			fi
+
+			if [ -x /data/fluxui-override/fluxui ]; then
+				FLUXUI_BIN_OVERRIDE=/data/fluxui-override/fluxui
+				export FLUXUI_BIN_OVERRIDE
+				log "unified FluxUI direct-boot using hot-update override $FLUXUI_BIN_OVERRIDE"
+			else
+				log "unified FluxUI direct-boot from /opt/fluxui"
+			fi
+
+			export BASEOS_FRONTEND_ID BASEOS_FRONTEND_ROOT BASEOS_CARD_ROOT
+			export BASEOS_FRONTEND_PROGRAM_ROOT BASEOS_FRONTEND_PATHMAP_ID
+			export BASEOS_INSTANCE_ID BASEOS_INSTANCE_DIR BASEOS_DATA_DIR BASEOS_USERDATA_DIR
+			export BASEOS_CONFIG_DIR BASEOS_FAVORITES_DIR BASEOS_RECENTS_DIR
+			export BASEOS_PACKAGE_ID BASEOS_PROFILE_ID BASEOS_PACKAGE_DIR
+			export BASEOS_GAMES_DIR BASEOS_SAVES_DIR BASEOS_BIOS_DIR BASEOS_CHEATS_DIR
+			export BASEOS_OVERLAYS_DIR BASEOS_SHADERS_DIR BASEOS_LAUNCHER BASEOS_UNIFIED_FLUXUI
+			;;
+	esac
+fi
+
 # Sample the configured selector hotkey once per boot right before launching
 # the frontend (honouring any /run/baseos-frontend-select.boot-request flag).
-if [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
+if [ "$UNIFIED_FLUXUI_ACTIVE" != yes ] && [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
 	: > /run/baseos-frontend-selector-boot-checked
 	if [ -e /run/baseos-frontend-select.boot-request ] || \
 	   { [ -x /usr/sbin/boot-selector-held ] && BASEOS_FRONTEND_CONFIG="$BASEOS_FRONTEND_CONFIG" /usr/sbin/boot-selector-held; }; then
@@ -224,7 +300,7 @@ if [ ! -e /run/baseos-frontend-selector-boot-checked ]; then
 fi
 # Also honour a one-time selection written when the user left the diagnostics
 # screen via the frontend selector after a previous frontend exited.
-if [ -s /run/baseos-frontend-selection ]; then
+if [ "$UNIFIED_FLUXUI_ACTIVE" != yes ] && [ -s /run/baseos-frontend-selection ]; then
 	read -r FRONTEND_PREFERENCE < /run/baseos-frontend-selection || FRONTEND_PREFERENCE=auto
 	rm -f /run/baseos-frontend-selection
 	[ -n "$FRONTEND_PREFERENCE" ] || FRONTEND_PREFERENCE=auto
@@ -236,7 +312,7 @@ fi
 # baseos-frontend-manager catalog scan below.
 AUTO_FRONTEND_CACHE=$SD/.baseos/auto-frontend-id
 fast_id=$FRONTEND_PREFERENCE
-if [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" = auto ] &&
+if [ "$UNIFIED_FLUXUI_ACTIVE" != yes ] && [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" = auto ] &&
    [ -s "$AUTO_FRONTEND_CACHE" ] && [ ! -L "$AUTO_FRONTEND_CACHE" ]; then
 	auto_cache_fresh=yes
 	for auto_dir in "$SD/Frontends" "$SD/System" "$SD/.baseos/compat" 		"$SD/.baseos/frontends" "$SD/.baseos/frontend-disabled" 		"$SD/.baseos/compat-disabled" "$SD/.baseos/frontends-disabled"; do
@@ -250,7 +326,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" = auto ] &&
 		[ -z "$cached_auto_id" ] || [ "$cached_auto_id" = auto ] || fast_id=$cached_auto_id
 	fi
 fi
-if [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" != auto ] &&
+if [ "$UNIFIED_FLUXUI_ACTIVE" != yes ] && [ "$CARD_MISSING" -eq 0 ] && [ "$fast_id" != auto ] &&
    [ -r /usr/sbin/baseos-frontend-discovery ]; then
 	. /usr/sbin/baseos-frontend-discovery
 	fast_ok=no
@@ -700,7 +776,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -f "$LAUNCH" ]; then
 	if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
 		exec sleep 3600
 	fi
-	if [ "$FRONTEND_CATALOG_SELECTED" = yes ] &&
+	if [ "$UNIFIED_FLUXUI_ACTIVE" != yes ] && [ "$FRONTEND_CATALOG_SELECTED" = yes ] &&
 	   [ -x /usr/sbin/baseos-frontend-paths ]; then
 		/usr/sbin/baseos-frontend-paths cleanup "$SD" >/dev/null 2>&1 || \
 			log "WARNING: frontend path aliases did not fully clean up"
