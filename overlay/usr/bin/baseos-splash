@@ -1,5 +1,6 @@
 #!/bin/sh
-# Draw a compact status pill for exceptional boot work, or the charger boot logo.
+# Draw a compact status pill for exceptional boot work, a centered BMP screen
+# (e.g. USB Mass Storage mode), or the charger boot logo.
 #
 # Ordinary boots never invoke fbsplash, leaving the bootloader logo untouched
 # until the frontend draws its first frame.
@@ -12,6 +13,13 @@ if [ "${1:-}" = "--charger-boot" ]; then
 	# Charging began with a battery image. Match the static boot logo once
 	# POWER is accepted: make-bootlogo.sh uses this fully lit wordmark too.
 	exec "$SPLASH_BIN" 100
+fi
+
+if [ "${1:-}" = "--bmp" ]; then
+	[ "$#" -eq 2 ] || exit 2
+	[ -r "$2" ] || exit 0
+	[ -x "$SPLASH_BIN" ] || exit 0
+	exec "$SPLASH_BIN" --bmp "$2"
 fi
 
 [ "${1:-}" = "--important" ] || exit 2
