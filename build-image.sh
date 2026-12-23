@@ -80,10 +80,14 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -d "$TMP/Image.lz4" "$UIMAGE_LZ4" >/dev/null
 echo "Packaged LZ4 kernel: $(wc -c < "$KERNEL_IMG") B Image -> $(wc -c < "$UIMAGE_LZ4") B uImage.lz4"
 
-# Generate FluxUI Editorial Dark power-off charging BMP frames for U-Boot distro logo.
+# Generate FluxUI Editorial Dark power-off charging BMP frames and bootlogo for U-Boot distro logo.
 CHARGE_BMP_DIR="$WORK/charge-bmp"
 rm -rf "$CHARGE_BMP_DIR"
 python3 "$HERE/tools/gen_charge_bmp.py" --out-dir "$CHARGE_BMP_DIR"
+
+BOOTLOGO_DIR="$WORK/bootlogo"
+rm -rf "$BOOTLOGO_DIR"
+python3 "$HERE/tools/gen_bootlogo.py" --out-dir "$BOOTLOGO_DIR"
 
 echo "Creating sparse image ($TOTAL_SECTORS sectors = $((TOTAL_SECTORS / 2048)) MiB)..."
 rm -f "$OUT"
@@ -105,6 +109,9 @@ mmd -i "$BOOT_IMG" ::/extlinux
 mcopy -i "$BOOT_IMG" "$UIMAGE_LZ4" ::/uImage.lz4
 mcopy -i "$BOOT_IMG" "$DTB_IMG" "::/$PROFILE_DTB"
 mcopy -i "$BOOT_IMG" "$EXTLINUX" ::/extlinux/extlinux.conf
+if [ -f "$BOOTLOGO_DIR/logo.bmp" ]; then
+  mcopy -i "$BOOT_IMG" "$BOOTLOGO_DIR/logo.bmp" ::/logo.bmp
+fi
 for bmp in battery_0.bmp battery_1.bmp battery_2.bmp battery_3.bmp battery_4.bmp battery_5.bmp battery_fail.bmp; do
   if [ -f "$CHARGE_BMP_DIR/$bmp" ]; then
     mcopy -i "$BOOT_IMG" "$CHARGE_BMP_DIR/$bmp" "::/$bmp"
