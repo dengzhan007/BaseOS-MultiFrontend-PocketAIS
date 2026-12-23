@@ -60,6 +60,16 @@ install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
 install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/baseos/boot.ttf"
 install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
+
+# Generate FluxUI Editorial Dark bootlogo & USB Mass Storage BMP assets.
+BOOTLOGO_DIR="$WORK/bootlogo"
+if [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ] || [ "$HERE/tools/gen_bootlogo.py" -nt "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
+  python3 "$HERE/tools/gen_bootlogo.py" --out-dir "$BOOTLOGO_DIR"
+fi
+if [ -s "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
+  install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/baseos/usb_storage.bmp"
+fi
+
 install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
 install -m 0644 "$TOOLS/ca-certificates.crt" "$STAGE/etc/ssl/certs/ca-certificates.crt"
 install -m 0755 "$TOOLS/e2fsck" "$STAGE/usr/sbin/e2fsck"
