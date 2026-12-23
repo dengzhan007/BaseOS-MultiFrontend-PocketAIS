@@ -50,12 +50,15 @@
  		}
 --- a/drivers/video/drm/rockchip_display.c
 +++ b/drivers/video/drm/rockchip_display.c
-@@ -1471,7 +1471,7 @@
+@@ -1471,7 +1471,10 @@
  		 * as plain files on the bootable partition, not in
  		 * resource.img.
  		 */
 -		if (len < 0)
-+		if (len < 0 && bmp_name && !strncmp(bmp_name, "battery_", 8))
++		if (len < 0 && bmp_name &&
++		    (!strncmp(bmp_name, "battery_", 8) ||
++		     !strcmp(bmp_name, "logo.bmp") ||
++		     !strcmp(bmp_name, "logo_kernel.bmp")))
  			len = rockchip_read_distro_file(bmp_data, bmp_name,
  							MAX_IMAGE_BYTES);
  #endif
