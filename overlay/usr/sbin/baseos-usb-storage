@@ -5,6 +5,8 @@
 #   - STRICTLY exports only the TF card BASEOS-AIS data partition (/dev/mmcblk1p4).
 #   - HARD REFUSAL on /dev/mmcblk0* (internal eMMC) to protect stock OS.
 #   - Single-function mass_storage gadget (ADB/ewdbd disabled) for Windows/macOS compatibility.
+#   - Refuses to export if another USB gadget owns UDC or if the target block device
+#     (or any child partition / bind mount) is still mounted in /proc/mounts.
 #   - Coordinates with frontend-session via /run/usb-storage-{device,ready,failed}.
 #
 # Usage:
@@ -53,6 +55,13 @@ any_other_gadget_bound() {
     [ -n "$val" ] && return 0
   done
   return 1
+}
+
+is_dev_mounted() {
+  awk -v dev="$1" '
+    $1 == dev || index($1, dev "p") == 1 { found = 1; exit 0 }
+    END { exit(found ? 0 : 1) }
+  ' /proc/mounts 2>/dev/null
 }
 
 home_key_held_sysfs() {
@@ -114,20 +123,11 @@ do_start() {
     return 1
   fi
 
-  # Fail closed if the partition or any child partition is mounted locally.
-  if grep -q "^$dev " /proc/mounts 2>/dev/null; then
-    umount "$dev" 2>/dev/null || {
-      : > "$RUN_DIR/usb-storage-failed"
-      echo "baseos-usb-storage: refusing to export busy mounted device $dev" >&2
-      return 1
-    }
-  fi
-
   # Load configfs & mass_storage modules if built as modules.
   modprobe libcomposite 2>/dev/null || true
   modprobe usb_f_mass_storage 2>/dev/null || true
 
-  # Mount configfs and configure USB Mass Storage Gadget.
+  # Mount configfs and verify UDC exclusivity BEFORE inspecting or touching mounts.
   if ! grep -q ' /sys/kernel/config ' /proc/mounts 2>/dev/null; then
     mount -t configfs none /sys/kernel/config 2>/dev/null || true
   fi
@@ -156,6 +156,15 @@ do_start() {
   if any_other_gadget_bound; then
     : > "$RUN_DIR/usb-storage-failed"
     echo "baseos-usb-storage: refusing to bind while another USB gadget owns $udc" >&2
+    return 1
+  fi
+
+  # Fail closed if the block device (or any child partition / bind mount) is
+  # mounted locally. During exclusive UMS boot rcS skips mounting p4 entirely;
+  # never unmount live bind mounts mid-session.
+  if is_dev_mounted "$dev"; then
+    : > "$RUN_DIR/usb-storage-failed"
+    echo "baseos-usb-storage: refusing to export mounted device $dev (reboot into UMS mode)" >&2
     return 1
   fi
 
