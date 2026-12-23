@@ -1,7 +1,8 @@
-// Minimal framebuffer boot splash/status renderer for the H700 base OS.
+// Minimal framebuffer boot splash/status renderer for BaseOS.
 //
 //   fbsplash <progress 0-100>              full-screen static logo
 //   fbsplash <progress 0-100|-1> <message> compact status pill overlay
+//   fbsplash --bmp <path>                  centered 24/32-bit uncompressed BMP on #000000
 //
 // The mode follows the message, not a flag: with a message the renderer
 // overlays a compact status surface and preserves every pixel outside it; with
@@ -9,9 +10,9 @@
 // charger wait when POWER is accepted. Other runtime calls pass a message.
 // -1 suppresses the pill's progress track (an action or error state).
 //
-// No options are accepted, and anything option-shaped is a hard error — see
-// reject_options(). Text is crisp anti-aliased Lexend via freetype; if the font
-// is missing it falls back to a built-in bitmap so boot never blocks.
+// Unknown options are a hard error — see reject_options(). Text is crisp
+// anti-aliased Lexend via freetype; if the font is missing it falls back to a
+// built-in bitmap so boot never blocks.
 //
 // Panels that are mounted turned relative to how the device is held are handled
 // by present(), which rotates a finished render onto the framebuffer. Every
@@ -254,9 +255,6 @@ static int ft_measure(FT_Face face, const char *s, int tracking) {
 	return w;
 }
 
-// Draw a line of text. Each pixel's colour is interpolated between dim and
-// bright by its position relative to reveal_x (a soft ramp), giving the
-// left-to-right illumination; pass reveal_x >= right edge for solid bright.
 static void ft_draw(uint8_t *fb, struct fb_var_screeninfo *v, struct fb_fix_screeninfo *f,
                     FT_Face face, const char *s, int x, int baseline, int tracking,
                     int reveal_x, int ramp, const int dim[3], const int bright[3]) {
@@ -334,20 +332,7 @@ static void bmp_text(uint8_t *fb, struct fb_var_screeninfo *v, struct fb_fix_scr
 }
 
 // --- what lies under the pill ------------------------------------------------
-//
-// Every message is its own fbsplash process, and each pill composites over
-// whatever is on screen. A narrower pill drawn after a wider one would leave
-// the wider one's ends showing ("INSTAL… ADD FRONTEND TO SD CARD …ER ON"). So
-// each pill leaves behind, in RAM only, the pixels it covered and the pixels
-// it drew; the next one puts the old background back before drawing its own.
-//
-// The record lives on tmpfs (main() only enables it when /run is one), never on
-// the card or /data: it describes this power-on's screen and nothing else. It
-// is written in the same logical, upright coordinates the pill is drawn in, so
-// rotated panels need nothing special. The background is only put back if the
-// screen still shows exactly the pill that was drawn there; if anything else has
-// drawn over it since (the frontend, the charger), the record is stale and is
-// ignored. NULL disables the whole mechanism.
+
 static const char *under_path;
 
 #define UNDER_MAGIC "BOSPILL1"
@@ -358,7 +343,6 @@ typedef struct {
 	int32_t x, y, w, h;
 } UnderHeader;
 
-// Copy a rectangle between a framebuffer-stride buffer and a packed one.
 static void pack_rect(uint8_t *packed, uint8_t *buf, const struct fb_var_screeninfo *v,
                       const struct fb_fix_screeninfo *f, int x, int y, int w, int h, int to_packed) {
 	size_t bytes = v->bits_per_pixel / 8, row = (size_t)w * bytes;
@@ -382,9 +366,6 @@ static int rect_equals(const uint8_t *buf, const struct fb_var_screeninfo *v,
 	return 1;
 }
 
-// The previous pill's record, or NULL when there is none or it does not
-// describe this screen. On success *hdr holds its rectangle and the returned
-// buffer holds the background followed by the drawn pill, both packed.
 static uint8_t *under_load(const struct fb_var_screeninfo *v, UnderHeader *hdr) {
 	if (!under_path)
 		return NULL;
@@ -408,8 +389,6 @@ static uint8_t *under_load(const struct fb_var_screeninfo *v, UnderHeader *hdr) 
 	return pixels;
 }
 
-// Replace the record atomically; on any failure leave none, since a record
-// that no longer matches the screen is worse than no record.
 static void under_save(const struct fb_var_screeninfo *v, int x, int y, int w, int h,
                        const uint8_t *under, const uint8_t *drawn) {
 	if (!under_path)
@@ -481,14 +460,6 @@ static void render_pill(uint8_t *fb, struct fb_var_screeninfo *vp,
 	int pill_y = H - pill_height - clampi(H / 12, 34, 64);
 	int radius = pill_height / 2;
 
-	// Compose off-screen and present in one blit. Drawing straight into the
-	// mapped framebuffer means the panel is scanning out every intermediate
-	// step: the background fill erases the label, then freetype re-renders it
-	// glyph by glyph, and repeated progress repaints read as a flicker across
-	// the text. One buffer and one memcpy make each repaint atomic to the eye.
-	// (NextUI's show2 does the same thing through SDL — redraw everything into
-	// an off-screen surface, present once — but with a long-lived process,
-	// which §5 of docs/04 rules out here.)
 	int box_x = clampi(pill_x - 1, 0, W - 1), box_y = clampi(pill_y - 1, 0, H - 1);
 	int box_w = clampi(pill_width + 2, 1, W - box_x);
 	int box_h = clampi(pill_height + 2, 1, H - box_y);
@@ -497,39 +468,27 @@ static void render_pill(uint8_t *fb, struct fb_var_screeninfo *vp,
 	uint8_t *old_pixels = under_load(&v, &old);
 	uint8_t *canvas = malloc(map_len);
 	if (canvas) {
-		// Seeding the canvas from the framebuffer is load-bearing, not a
-		// wasted read. What goes back is a rectangle, but the pill is a
-		// rounded shape: the corners, and the antialiased edge blended
-		// against them, must already hold the boot-logo pixels or the blit
-		// would stamp a black box around the pill. It is also what keeps
-		// round_rect's alpha blending compositing over the real background.
 		blit_rect(canvas, fb, &v, &f, box_x, box_y, box_w, box_h);
 		if (old_pixels)
 			blit_rect(canvas, fb, &v, &f, old.x, old.y, old.w, old.h);
 	} else {
-		canvas = fb; // Never fail to draw; a visible flicker beats no status.
+		canvas = fb;
 	}
 
-	// Put back what the previous pill covered, if the screen still shows that
-	// pill. Done on the canvas, so the old pill gives way to the new one in the
-	// same blit with no bare-logo frame in between.
 	size_t old_len = old_pixels ? (size_t)old.w * old.h * (v.bits_per_pixel / 8) : 0;
 	if (old_pixels && rect_equals(canvas, &v, &f, old.x, old.y, old.w, old.h,
 	                              old_pixels + old_len))
 		pack_rect(old_pixels, canvas, &v, &f, old.x, old.y, old.w, old.h, 0);
 	else if (old_pixels) {
 		free(old_pixels);
-		old_pixels = NULL; // Stale: something else has drawn there since.
+		old_pixels = NULL;
 	}
 
-	// The box is now background only; keep it for the next message.
 	size_t box_len = (size_t)box_w * box_h * (v.bits_per_pixel / 8);
 	uint8_t *under = under_path ? malloc(box_len * 2) : NULL;
 	if (under)
 		pack_rect(under, canvas, &v, &f, box_x, box_y, box_w, box_h, 1);
 
-	// Opaque enough for legibility over arbitrary custom artwork, with a quiet
-	// one-pixel edge that keeps the pill distinct on dark boot logos.
 	round_rect(canvas, &v, &f, pill_x, pill_y, pill_width, pill_height,
 	           radius, border, 245);
 	round_rect(canvas, &v, &f, pill_x + 1, pill_y + 1,
@@ -584,7 +543,6 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 	struct fb_fix_screeninfo f = *fp;
 	int W = (int)v.xres, H = (int)v.yres;
 
-	// Ground.
 	for (int y = 0; y < H; y++) {
 		uint8_t r, g, b;
 		bg_rgb(y, H, &r, &g, &b);
@@ -604,7 +562,6 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 		have_ft = 1;
 
 	if (have_ft) {
-		// Wordmark — illuminated to progress.
 		int size = clampi((int)(H * 0.085), 18, 200);
 		FT_Set_Pixel_Sizes(face, 0, size);
 		int tracking = (int)(size * 0.34);
@@ -612,17 +569,12 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 		int wx = (W - wordw) / 2;
 		int baseline = (int)(H * 0.44 + size * 0.35);
 		int ramp = clampi((int)(size * 0.55), 1, 400);
-		// Keep the complete B bright at the legacy 0% progress state. The static
-		// boot logo uses 100%, illuminating the entire wordmark.
-		// Adding half the ramp makes every pixel in B reach the solid-bright end
-		// of the soft reveal rather than leaving its right side half illuminated.
 		int firstw = ft_measure(face, "B", 0);
 		int reveal_start = wx + firstw + ramp / 2;
 		int reveal_end = wx + wordw + ramp / 2;
 		int reveal_x = reveal_start + (int)((double)prog / 100.0 * (reveal_end - reveal_start));
 		ft_draw(fb, &v, &f, face, "BASE OS", wx, baseline, tracking, reveal_x, ramp, dim, bright);
 
-		// Optional status/error message (solid dim, centred below).
 		if (msg && strcmp(msg, "\xE2\x9C\x93") == 0) {
 			draw_check(fb, &v, &f, msgcol);
 		} else if (msg) {
@@ -635,7 +587,6 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 			ft_draw(fb, &v, &f, face, msg, mx, mb, mt, W + 999, 1, msgcol, msgcol);
 		}
 	} else {
-		// Bitmap fallback: wordmark bright + optional message, no illumination.
 		int scale = W < 600 ? 4 : 5;
 		int tw = (int)strlen("BASE OS") * 6 * scale - scale;
 		bmp_text(fb, &v, &f, (W - tw) / 2, (int)(H * 0.42), "BASE OS", scale, make_pixel(&v, 0xEA, 0xF0, 0xF0));
@@ -655,24 +606,9 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 }
 
 // --- panel rotation --------------------------------------------------------
-//
-// The RG28XX carries its 480x640 panel turned a quarter turn and is held in
-// landscape, so an image drawn upright in framebuffer coordinates arrives on the
-// panel lying on its side. Anbernic's own bootlogo shows the convention: the
-// artwork stored in the portrait BMP is the landscape picture turned 90°
-// counter-clockwise, and the panel turns it back.
-//
-// Rather than teach every primitive about orientation, the renderer draws into
-// an off-screen buffer in *logical* coordinates — always the upright, as-held
-// geometry, so the RG28XX composes at 640x480 exactly like the RG35XX family —
-// and turns that buffer onto the framebuffer as the last step. `rot` is the
-// counter-clockwise angle of that turn, matching the vendor convention above.
-// Every other target passes 0 and takes the original path: no buffer, no copy.
 
 static int rotation_swaps_axes(int rot) { return rot == 90 || rot == 270; }
 
-// Only quarter turns are meaningful; anything else means an unrotated panel so
-// that a malformed profile can never leave a device with no splash at all.
 static int normalise_rotation(int rot) {
 	rot %= 360;
 	if (rot < 0)
@@ -680,9 +616,6 @@ static int normalise_rotation(int rot) {
 	return rot == 90 || rot == 180 || rot == 270 ? rot : 0;
 }
 
-// Logical geometry: the physical one with its axes swapped on a quarter turn,
-// and a tightly packed stride of its own — the framebuffer's may carry padding
-// or several buffers' worth of scanout, neither of which applies off-screen.
 static void logical_geometry(const struct fb_var_screeninfo *pv,
                              const struct fb_fix_screeninfo *pf, int rot,
                              struct fb_var_screeninfo *lv,
@@ -699,7 +632,6 @@ static void logical_geometry(const struct fb_var_screeninfo *pv,
 	lf->smem_len = lf->line_length * lv->yres;
 }
 
-// Where a logical pixel lands in the framebuffer under a counter-clockwise rot.
 static void rotate_point(int rot, int lw, int lh, int lx, int ly, int *px, int *py) {
 	switch (rot) {
 		case 90:  *px = ly;              *py = lw - 1 - lx; break;
@@ -709,9 +641,6 @@ static void rotate_point(int rot, int lw, int lh, int lx, int ly, int *px, int *
 	}
 }
 
-// Copy the logical buffer onto the framebuffer (to_fb) or seed it from the
-// framebuffer (!to_fb). Both walk logical pixels through the same mapping, so a
-// copy out after a copy in restores every byte that was not drawn over.
 static void rotate_blit(uint8_t *fb, const struct fb_var_screeninfo *pv,
                         const struct fb_fix_screeninfo *pf, uint8_t *lbuf,
                         const struct fb_var_screeninfo *lv,
@@ -735,8 +664,107 @@ static void rotate_blit(uint8_t *fb, const struct fb_var_screeninfo *pv,
 	}
 }
 
-// Draw through the rotation layer. With rot 0 the framebuffer is touched exactly
-// as it was before rotation existed.
+// --- uncompressed 24/32-bit BMP renderer -----------------------------------
+
+static uint16_t bmp_u16_le(const uint8_t *p) {
+	return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t bmp_u32_le(const uint8_t *p) {
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int present_bmp(uint8_t *fb, struct fb_var_screeninfo *v,
+                       struct fb_fix_screeninfo *f, int rot, const char *path) {
+	FILE *fp = fopen(path, "rb");
+	if (!fp)
+		return 1;
+	uint8_t hdr[54];
+	if (fread(hdr, 1, sizeof(hdr), fp) != sizeof(hdr) || hdr[0] != 'B' || hdr[1] != 'M') {
+		fclose(fp);
+		return 1;
+	}
+	uint32_t data_off = bmp_u32_le(hdr + 10);
+	uint32_t dib_size = bmp_u32_le(hdr + 14);
+	int32_t bw = (int32_t)bmp_u32_le(hdr + 18);
+	int32_t bh_signed = (int32_t)bmp_u32_le(hdr + 22);
+	uint16_t planes = bmp_u16_le(hdr + 26);
+	uint16_t bpp = bmp_u16_le(hdr + 28);
+	uint32_t comp = bmp_u32_le(hdr + 30);
+	if (dib_size < 40 || planes != 1 || comp != 0 || (bpp != 24 && bpp != 32) ||
+	    bw <= 0 || bw > 4096 || bh_signed == 0 || bh_signed < -4096 || bh_signed > 4096 ||
+	    data_off < 54) {
+		fclose(fp);
+		return 1;
+	}
+	int top_down = bh_signed < 0;
+	int32_t bh = top_down ? -bh_signed : bh_signed;
+	if (fseek(fp, (long)data_off, SEEK_SET) != 0) {
+		fclose(fp);
+		return 1;
+	}
+
+	struct fb_var_screeninfo lv = *v;
+	struct fb_fix_screeninfo lf = *f;
+	uint8_t *canvas = fb;
+	if (rot) {
+		logical_geometry(v, f, rot, &lv, &lf);
+		canvas = malloc(lf.smem_len);
+		if (!canvas) {
+			canvas = fb;
+			lv = *v;
+			lf = *f;
+			rot = 0;
+		}
+	}
+
+	if (under_path)
+		unlink(under_path);
+
+	int W = (int)lv.xres, H = (int)lv.yres;
+	uint32_t black = make_pixel(&lv, 0, 0, 0);
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++)
+			put_pixel(canvas, &lv, &lf, x, y, black);
+
+	size_t src_bpp = (size_t)(bpp / 8);
+	size_t row_stride = ((size_t)bw * src_bpp + 3u) & ~3u;
+	uint8_t *row_buf = malloc(row_stride);
+	if (!row_buf) {
+		if (canvas != fb)
+			free(canvas);
+		fclose(fp);
+		return 1;
+	}
+
+	int ox = (W - (int)bw) / 2;
+	int oy = (H - (int)bh) / 2;
+	for (int32_t r = 0; r < bh; r++) {
+		if (fread(row_buf, 1, row_stride, fp) != row_stride)
+			break;
+		int dy = oy + (top_down ? (int)r : (int)(bh - 1 - r));
+		if (dy < 0 || dy >= H)
+			continue;
+		for (int32_t c = 0; c < bw; c++) {
+			int dx = ox + (int)c;
+			if (dx < 0 || dx >= W)
+				continue;
+			const uint8_t *p = row_buf + (size_t)c * src_bpp;
+			put_pixel(canvas, &lv, &lf, dx, dy, make_pixel(&lv, p[2], p[1], p[0]));
+		}
+	}
+
+	free(row_buf);
+	fclose(fp);
+
+	if (canvas != fb) {
+		rotate_blit(fb, v, f, canvas, &lv, &lf, rot, 1);
+		free(canvas);
+	}
+	return 0;
+}
+
 static void present(uint8_t *fb, struct fb_var_screeninfo *v,
                     struct fb_fix_screeninfo *f, int rot, int prog,
                     const char *msg, int pill) {
@@ -748,16 +776,9 @@ static void present(uint8_t *fb, struct fb_var_screeninfo *v,
 		logical_geometry(v, f, rot, &lv, &lf);
 		canvas = malloc(lf.smem_len);
 		if (canvas) {
-			// The pill composites against what is already on screen — its
-			// rounded corners and antialiased edge have to blend with the boot
-			// logo underneath — so the logical buffer starts as the framebuffer
-			// turned back upright. The full-screen logo overwrites every pixel
-			// and needs no seed.
 			if (pill)
 				rotate_blit(fb, v, f, canvas, &lv, &lf, rot, 0);
 		} else {
-			// Never fail to draw: a sideways pill still names the work in
-			// progress, and no pill at all names nothing.
 			canvas = fb;
 			rot = 0;
 		}
@@ -766,29 +787,17 @@ static void present(uint8_t *fb, struct fb_var_screeninfo *v,
 	if (pill) {
 		render_pill(canvas, rot ? &lv : v, rot ? &lf : f, prog, msg);
 	} else {
-		// The full-screen logo covers every pixel, any old pill included.
 		if (under_path)
 			unlink(under_path);
 		render(canvas, rot ? &lv : v, rot ? &lf : f, prog, msg);
 	}
 
 	if (canvas != fb) {
-		// Turning the whole frame back writes every visible pixel, but the copy
-		// in above means the ones outside the pill are written their own values:
-		// "preserves every pixel outside the status surface" still holds by
-		// value, which is what the guarantee is about.
 		rotate_blit(fb, v, f, canvas, &lv, &lf, rot, 1);
 		free(canvas);
 	}
 }
 
-// This renderer takes no options. Reject anything option-shaped rather than
-// letting atoi() quietly turn it into progress 0: that is precisely how a
-// binary predating the pill renderer, handed the `--pill 45 MESSAGE` of the
-// day's wrapper, painted the full-screen logo with "45" as its caption and
-// dropped the real message. A caller built against a different contract must
-// fail loudly and draw nothing, leaving the bootloader logo intact.
-// `-1` is a progress value, not an option, and passes.
 static int reject_options(int argc, char **argv) {
 	for (int i = 1; i < argc; i++)
 		if (argv[i][0] == '-' && argv[i][1] == '-')
@@ -797,27 +806,15 @@ static int reject_options(int argc, char **argv) {
 }
 
 #ifdef FBSPLASH_TEST
-// Offline render harness: draw to an in-memory 640x480 BGRA buffer and write a
-// PPM so the splash can be eyeballed without a real framebuffer or device.
-//
-// W and H are the panel's own dimensions, as the device's framebuffer reports
-// them, and the rotation argument is the panel's — so the PPM is byte-for-byte
-// what a device would scan out. That is what make-bootlogo.sh needs; it also
-// means a rotated target's preview looks sideways in an image viewer and
-// upright on the hardware. Render with rotation 0 to eyeball the design itself.
-//
-// Further <progress> <message> pairs after the rotation draw more pills on top,
-// in order, the way successive fbsplash runs do on a device; the record of what
-// lies under each pill goes to <out>.under, standing in for the one in /run.
-// FBSPLASH_TEST_NO_UNDER=1 draws without that record, as builds before it did.
 #include <arpa/inet.h>
 int main(int argc, char **argv) {
-	if (reject_options(argc, argv)) {
+	int bmp_mode = (argc >= 3 && strcmp(argv[1], "--bmp") == 0 && argv[2][0] != '\0');
+	if (!bmp_mode && reject_options(argc, argv)) {
 		fprintf(stderr, "fbsplash: no options are accepted\n");
 		return 2;
 	}
-	int prog = argc > 1 ? atoi(argv[1]) : 0;
-	const char *msg = (argc > 2 && argv[2][0]) ? argv[2] : NULL;
+	int prog = (!bmp_mode && argc > 1) ? atoi(argv[1]) : 0;
+	const char *msg = (!bmp_mode && argc > 2 && argv[2][0]) ? argv[2] : NULL;
 	int pill = msg != NULL;
 	prog = pill && prog < 0 ? -1 : clampi(prog, 0, 100);
 	const char *out = argc > 3 ? argv[3] : "/out/render.ppm";
@@ -844,10 +841,16 @@ int main(int argc, char **argv) {
 		under_path = under;
 
 	uint8_t *fb = calloc(1, f.smem_len);
-	if (pill)
-		// Give offline previews the default static logo beneath the overlay.
-		present(fb, &v, &f, rot, 100, NULL, 0);
-	present(fb, &v, &f, rot, prog, msg, pill);
+	if (bmp_mode) {
+		if (present_bmp(fb, &v, &f, rot, argv[2]) != 0) {
+			free(fb);
+			return 1;
+		}
+	} else {
+		if (pill)
+			present(fb, &v, &f, rot, 100, NULL, 0);
+		present(fb, &v, &f, rot, prog, msg, pill);
+	}
 	for (int i = 7; i + 1 < argc; i += 2) {
 		int next = atoi(argv[i]);
 		const char *next_msg = argv[i + 1];
@@ -873,11 +876,6 @@ int main(int argc, char **argv) {
 #include <linux/magic.h>
 #include <sys/vfs.h>
 
-// The panel rotation is device identity, so it is read from the file the build
-// already generates for the target and model rather than from a second source of
-// truth or a new argument (the argument list is a contract — see
-// reject_options()). A file that is missing, unreadable or silent about rotation
-// means 0: every unrotated target, and any rootfs built before the key existed.
 static int panel_rotation(void) {
 	static const char key[] = "BASEOS_PANEL_ROTATION_CCW=";
 	FILE *fp = fopen("/etc/baseos-release", "r");
@@ -896,18 +894,16 @@ static int panel_rotation(void) {
 }
 
 int main(int argc, char **argv) {
-	if (reject_options(argc, argv)) {
+	int bmp_mode = (argc == 3 && strcmp(argv[1], "--bmp") == 0 && argv[2][0] != '\0');
+	if (!bmp_mode && reject_options(argc, argv)) {
 		fprintf(stderr, "fbsplash: no options are accepted\n");
 		return 2;
 	}
-	int prog = argc > 1 ? atoi(argv[1]) : 0;
-	const char *msg = (argc > 2 && argv[2][0]) ? argv[2] : NULL;
+	int prog = (!bmp_mode && argc > 1) ? atoi(argv[1]) : 0;
+	const char *msg = (!bmp_mode && argc > 2 && argv[2][0]) ? argv[2] : NULL;
 	int pill = msg != NULL;
 	prog = pill && prog < 0 ? -1 : clampi(prog, 0, 100);
 
-	// The record of what lies under the pill is screen state for this power-on
-	// only. Keep it solely where it cannot reach the card: if /run is not
-	// tmpfs, go without (a wider old pill may then show around a narrower one).
 	struct statfs run;
 	if (statfs("/run", &run) == 0 && run.f_type == TMPFS_MAGIC)
 		under_path = "/run/baseos-splash-under";
@@ -932,11 +928,17 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	present(fb, &v, &f, panel_rotation(), prog, msg, pill);
+	if (bmp_mode) {
+		if (present_bmp(fb, &v, &f, panel_rotation(), argv[2]) != 0) {
+			munmap(fb, map_len);
+			close(fd);
+			return 1;
+		}
+	} else {
+		present(fb, &v, &f, panel_rotation(), prog, msg, pill);
+	}
 	msync(fb, map_len, MS_SYNC);
 
-	// Force the panel to scan out this buffer: on Allwinner disp2 "smooth boot"
-	// kernels the display can stay latched to U-Boot's logo until a pan/unblank.
 	ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
 	v.xoffset = 0;
 	v.yoffset = 0;
