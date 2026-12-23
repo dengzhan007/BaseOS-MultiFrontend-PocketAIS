@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      fluxui_ref:
+        description: 'FluxUI git ref (branch, tag, or commit) to bundle into /opt/fluxui'
+        required: false
+        default: 'main'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,7 +39,7 @@ jobs:
 
       - name: Check Python scripts & device profile
         run: |
-          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py tools/gen_charge_bmp.py
+          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py tools/gen_charge_bmp.py tools/gen_bootlogo.py
           python3 tools/device_profile.py shell pocket-ais
 
       - name: Verify 143-system catalog, eMMC whitelist & runtime launchers
@@ -152,9 +157,106 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-fluxui:
+    name: Build Unified FluxUI Bundle (aarch64)
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout FluxUI repository
+        uses: actions/checkout@v4
+        with:
+          repository: dengzhan007/FluxUI
+          ref: ${{ inputs.fluxui_ref || 'main' }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install aarch64 cross linker and Pillow
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu zip python3-pil
+
+      - name: Cross-compile fluxui for aarch64
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+        run: cargo build --profile device --target aarch64-unknown-linux-gnu -p flux-app
+
+      - name: Cross-compile librkcrypto stub and bezel overlay hook
+        run: |
+          aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wl,-soname,librkcrypto.so \
+            -o target/librkcrypto.so tools/rkcrypto-stub/rkcrypto_stub.c
+          aarch64-linux-gnu-gcc -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-soname,libflux_bezel_hook.so \
+            -o target/libflux_bezel_hook.so tools/bezel-hook/flux_bezel_hook.c -ldl
+
+      - name: Fetch LinkSave CLI, bundled fonts, icons and bezels
+        run: |
+          set -euo pipefail
+          LS_VER="v0.0.9"
+          LS_URL="https://github.com/luguiyi/LinkSave/releases/download/${LS_VER}/linksave-${LS_VER}-linux-aarch64.tar.gz"
+          LS_SHA256="caf750c24ba0cad5a05de0ff2d612c66c8b2ab438edb1ba61f9b85028d5ed536"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL -o "$TMP_DIR/linksave.tar.gz" "$LS_URL"
+          echo "${LS_SHA256}  $TMP_DIR/linksave.tar.gz" | sha256sum -c -
+          tar -xzf "$TMP_DIR/linksave.tar.gz" -C "$TMP_DIR"
+          LS_BIN="$(find "$TMP_DIR" -maxdepth 3 -type f -name 'linksave' | head -n 1)"
+          test -n "$LS_BIN"
+          cp "$LS_BIN" target/linksave-aarch64
+          chmod 0755 target/linksave-aarch64
+
+          mkdir -p target/fonts
+          curl -fsSL -o target/fonts/NotoSansCJKsc-Regular.otf \
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf"
+          curl -fsSL -o target/fonts/NotoSansSymbols2-Regular.ttf \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf"
+          curl -fsSL -o target/fonts/NotoEmoji-Regular.ttf \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf"
+          curl -fsSL -o target/fonts/OFL-Noto.txt \
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE"
+          python3 tools/fetch_bundled_assets.py --out target/bundled_assets
+
+      - name: Package FluxUI bundle for unified rootfs
+        run: |
+          STAGE=dist/fluxui
+          mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/config" "$STAGE/profiles" \
+            "$STAGE/assets/fonts" "$STAGE/assets/platform_icons" "$STAGE/assets/bezels"
+          cp target/aarch64-unknown-linux-gnu/device/fluxui "$STAGE/bin/fluxui"
+          chmod 0755 "$STAGE/bin/fluxui"
+          cp target/linksave-aarch64 "$STAGE/bin/linksave"
+          chmod 0755 "$STAGE/bin/linksave"
+          cp target/librkcrypto.so "$STAGE/lib/librkcrypto.so"
+          chmod 0755 "$STAGE/lib/librkcrypto.so"
+          cp target/libflux_bezel_hook.so "$STAGE/lib/libflux_bezel_hook.so"
+          chmod 0755 "$STAGE/lib/libflux_bezel_hook.so"
+          cp target/fonts/NotoSansCJKsc-Regular.otf "$STAGE/assets/fonts/"
+          cp target/fonts/NotoSansSymbols2-Regular.ttf "$STAGE/assets/fonts/"
+          cp target/fonts/NotoEmoji-Regular.ttf "$STAGE/assets/fonts/"
+          cp target/fonts/OFL-Noto.txt "$STAGE/assets/fonts/"
+          cp target/bundled_assets/platform_icons/* "$STAGE/assets/platform_icons/"
+          cp target/bundled_assets/bezels/* "$STAGE/assets/bezels/"
+          cp config/platforms.toml "$STAGE/config/platforms.toml"
+          cp packaging/baseos/baseos-frontend.conf "$STAGE/baseos-frontend.conf"
+          cp packaging/baseos/profiles/pocket-ais.conf "$STAGE/profiles/pocket-ais.conf"
+          cp packaging/baseos/launch.sh "$STAGE/launch.sh"
+          chmod 0755 "$STAGE/launch.sh"
+          (cd dist && zip -r fluxui-pocket-ais.zip fluxui)
+
+      - name: Upload FluxUI bundle for image composition
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxui-bundle-internal-${{ github.run_id }}
+          path: dist/fluxui-pocket-ais.zip
+          if-no-files-found: error
+          retention-days: 1
+
   build-pocket-ais:
     name: Build Pocket AIS Image & .aisupd
-    needs: [ offline-tests, build-uboot-standard, build-kernel-slim ]
+    needs: [ offline-tests, build-uboot-standard, build-kernel-slim, build-fluxui ]
     # Native ARM64 runner eliminates QEMU emulation overhead for static arm64 tool builds.
     runs-on: ubuntu-24.04-arm
     steps:
@@ -171,6 +273,12 @@ jobs:
         with:
           name: kernel-slim-internal-${{ github.run_id }}
           path: work/pocket-ais/kernel-slim
+
+      - name: Download unified FluxUI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: fluxui-bundle-internal-${{ github.run_id }}
+          path: work/pocket-ais/fluxui-bundle
 
       - name: Cache static aarch64 userspace tools
         uses: actions/cache@v4
@@ -200,8 +308,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip curl file lz4 u-boot-tools \
+            e2fsprogs dosfstools mtools squashfs-tools binutils gcc libc6-dev zip unzip curl file lz4 u-boot-tools \
             python3-pil fonts-inter
+
+      - name: Stage unified FluxUI bundle into work/pocket-ais/fluxui
+        run: |
+          chmod +x tools/fetch-fluxui.sh
+          FLUXUI_BUNDLE_ZIP=work/pocket-ais/fluxui-bundle/fluxui-pocket-ais.zip ./tools/fetch-fluxui.sh pocket-ais
 
       - name: Build Pocket AIS release artifacts
         env:
@@ -232,6 +345,7 @@ jobs:
           path: |
             work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
             work/pocket-ais/uImage.lz4
+            work/pocket-ais/bootlogo/logo.bmp
             boot/extlinux/extlinux.conf
             work/pocket-ais/charge-bmp/battery_*.bmp
             work/pocket-ais/kernel-slim/modules/5.10.226/*.ko
