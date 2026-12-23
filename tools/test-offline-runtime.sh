@@ -137,3 +137,20 @@ BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/n
 # Must NOT trigger on normal boot
 ! BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
 echo "baseos-usb-storage tests OK"
+
+echo "=== 7. Verify unified FluxUI staging & direct-boot wiring ==="
+FETCH_FLUXUI="$HERE/tools/fetch-fluxui.sh"
+chmod +x "$FETCH_FLUXUI"
+MOCK_FLUX="$TMP/mock-fluxui"
+MOCK_WORK="$TMP/mock-work"
+mkdir -p "$MOCK_FLUX/bin" "$MOCK_FLUX/config"
+printf '#!/bin/sh\necho mock-fluxui\n' > "$MOCK_FLUX/launch.sh"
+printf 'ELF' > "$MOCK_FLUX/bin/fluxui"
+printf 'platforms = []\n' > "$MOCK_FLUX/config/platforms.toml"
+BASEOS_WORK_DIR="$MOCK_WORK" FLUXUI_BUNDLE_DIR="$MOCK_FLUX" "$FETCH_FLUXUI" pocket-ais >/dev/null
+test -x "$MOCK_WORK/pocket-ais/fluxui/launch.sh"
+test -x "$MOCK_WORK/pocket-ais/fluxui/bin/fluxui"
+grep -q '/opt/fluxui/launch.sh' "$HERE/overlay/usr/sbin/frontend-session"
+grep -q '/data/fluxui-override/fluxui' "$HERE/overlay/usr/sbin/frontend-session"
+grep -q 'BASEOS_UNIFIED_FLUXUI' "$HERE/build-rootfs.sh"
+echo "unified FluxUI staging & direct-boot wiring OK"
