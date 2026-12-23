@@ -1,5 +1,6 @@
 #!/bin/sh
-# Draw a compact status pill for exceptional boot work, or the charger boot logo.
+# Draw a compact status pill for exceptional boot work, a centered BMP screen
+# (e.g. USB Mass Storage mode), or the charger boot logo.
 #
 # Ordinary boots never invoke fbsplash, leaving the bootloader logo untouched
 # until the frontend draws its first frame.
@@ -14,6 +15,13 @@ if [ "${1:-}" = "--charger-boot" ]; then
 	exec "$SPLASH_BIN" 100
 fi
 
+if [ "${1:-}" = "--bmp" ]; then
+	[ "$#" -eq 2 ] || exit 2
+	[ -r "$2" ] || exit 0
+	[ -x "$SPLASH_BIN" ] || exit 0
+	exec "$SPLASH_BIN" --bmp "$2"
+fi
+
 [ "${1:-}" = "--important" ] || exit 2
 shift
 
@@ -24,5 +32,13 @@ shift
 [ "$#" -ge 2 ] || exit 2
 [ -n "$2" ] || exit 2
 [ -x "$SPLASH_BIN" ] || exit 0
+
+# When entering exclusive USB Mass Storage mode, paint the dedicated FluxUI
+# Editorial Dark USB Storage graphic first so the status pill sits beneath it.
+if [ "$2" = "STARTING USB STORAGE" ]; then
+	usb_bmp=/usr/share/baseos/usb_storage.bmp
+	[ -r /data/usb_storage.bmp ] && usb_bmp=/data/usb_storage.bmp
+	[ -r "$usb_bmp" ] && "$SPLASH_BIN" --bmp "$usb_bmp" 2>/dev/null || :
+fi
 
 exec "$SPLASH_BIN" "$@"
