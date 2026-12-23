@@ -33,4 +33,12 @@ shift
 [ -n "$2" ] || exit 2
 [ -x "$SPLASH_BIN" ] || exit 0
 
+# When entering exclusive USB Mass Storage mode, paint the dedicated FluxUI
+# Editorial Dark USB Storage graphic first so the status pill sits beneath it.
+if [ "$2" = "STARTING USB STORAGE" ]; then
+	usb_bmp=/usr/share/baseos/usb_storage.bmp
+	[ -r /data/usb_storage.bmp ] && usb_bmp=/data/usb_storage.bmp
+	[ -r "$usb_bmp" ] && "$SPLASH_BIN" --bmp "$usb_bmp" 2>/dev/null || :
+fi
+
 exec "$SPLASH_BIN" "$@"
