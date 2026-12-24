@@ -1,4 +1,4 @@
-# Stage 3B + 4A + 4B: Pocket AIS (RK3562) Slimmed & Fast-Boot Linux 5.10.226 Kconfig Fragment
+# Stage 3B + 4A + 4B + 4C: Pocket AIS (RK3562) Slimmed & Fast-Boot Linux 5.10.226 Kconfig Fragment
 # Applied on top of the hardware-verified dArkOS4RK3562 running kernel .config.
 #
 # Goal: Slash uncompressed Image & uImage.lz4 size to cut Stage 3 SD read +
@@ -279,3 +279,15 @@ CONFIG_SND_SOC_DUMMY_CODEC=y
 # CONFIG_HID_NINTENDO is not set
 # CONFIG_INPUT_MOUSE is not set
 # CONFIG_CRYPTO_TEST is not set
+
+# --- 11. Stage 4C: Strip VOP2/DSI2 (RK3562 DTB uses rk3562-vop + mipi-dsi), IPsec/XFRM, RAS, unused ALS ---
+# CONFIG_ROCKCHIP_VOP2 is not set
+# CONFIG_ROCKCHIP_DW_MIPI_DSI2 is not set
+# CONFIG_DRM_ROCKCHIP_LOGO is not set
+# CONFIG_XFRM is not set
+# CONFIG_XFRM_USER is not set
+# CONFIG_NET_KEY is not set
+# CONFIG_RAS is not set
+# CONFIG_SENSORS_ISL29018 is not set
+# CONFIG_SENSORS_TSL2563 is not set
+# CONFIG_TSL2583 is not set
