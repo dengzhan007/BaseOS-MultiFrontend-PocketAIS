@@ -1,0 +1,69 @@
+diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
+index 0cac7f4..638e25c 100644
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -597,10 +597,12 @@ int board_late_init(void)
+ 	rk_minidump_init();
+ #endif
+ 
++#if 0 /* Pocket AIS: skip synchronous U-Boot logo (~648 ms) on normal cold boot; Linux async DRM panel + offline charge_display() remain active */
+ #ifdef CONFIG_DRM_ROCKCHIP
+ 	if ((rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) &&
+ 	     !smp_event1(SEVT_3, STID_16))
+ 		rockchip_show_logo();
++#endif
+ #endif
+ 	baseos_ts_logo = baseos_cntvct_ms();
+ 
+diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
+index fd43a51..08dd85a 100644
+--- a/board/rockchip/evb_rk3562/evb_rk3562.c
++++ b/board/rockchip/evb_rk3562/evb_rk3562.c
+@@ -97,8 +97,20 @@ int rk_board_late_init(void)
+ 		 */
+ 		env_set("kernel_addr_r", "0x04000000");
+ 		env_set("verify", "no");
+-		/* Fast path: jump directly to BaseOS extlinux on TF card p1 (skipping boot_android/boot_fit/bootrkp). */
++		/*
++		 * Fast path: init_kernel_dtb() already loaded /rk3562-ais.dtb into
++		 * ${fdt_addr_r} (with rk3562_charge_dtb_fixup which Linux ignores).
++		 * Load /uImage.lz4 once and jump directly to bootm, skipping 2 extra
++		 * FAT32 mounts (extlinux.conf + duplicate DTB read). Fall back to
++		 * sysboot/distro_bootcmd if fatload fails.
++		 */
++		env_set("bootargs",
++			"root=/dev/mmcblk1p2 rootfstype=ext4 ro rootwait "
++			"quiet loglevel=0 consoleblank=0 "
++			"vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0");
+ 		env_set("bootcmd",
++			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
++			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
+ 			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "
+ 			"run distro_bootcmd");
+ 	}
+diff --git a/common/bootm.c b/common/bootm.c
+index 37011ea..020e5c0 100644
+--- a/common/bootm.c
++++ b/common/bootm.c
+@@ -500,7 +500,7 @@ int bootm_decomp_image(int comp, ulong load, ulong image_start, int type,
+ #ifndef USE_HOSTCC
+ #if defined(CONFIG_ARCH_ROCKCHIP) && !defined(CONFIG_SPL_BUILD)
+ extern u32 baseos_cntvct_ms(void);
+-extern u32 baseos_ts_decomp;
++extern u32 baseos_ts_kern, baseos_ts_fdt, baseos_ts_decomp;
+ #endif
+ static int bootm_load_os(bootm_headers_t *images, unsigned long *load_end,
+ 			 int boot_progress)
+@@ -515,6 +515,12 @@ static int bootm_load_os(bootm_headers_t *images, unsigned long *load_end,
+ 	void *load_buf, *image_buf;
+ 	int err;
+ 
++#if defined(CONFIG_ARCH_ROCKCHIP) && !defined(CONFIG_SPL_BUILD)
++	if (!baseos_ts_kern)
++		baseos_ts_kern = baseos_cntvct_ms();
++	if (!baseos_ts_fdt)
++		baseos_ts_fdt = baseos_ts_kern;
++#endif
+ 	load_buf = map_sysmem(load, 0);
+ 	image_buf = map_sysmem(os.image_start, image_len);
+ 	err = bootm_decomp_image(os.comp, load, os.image_start, os.type,
