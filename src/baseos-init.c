@@ -248,8 +248,7 @@ static bool mount_squashfs_loop(const char *img_path, const char *target)
 					struct loop_info64 li;
 					memset(&li, 0, sizeof(li));
 					li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-					snprintf((char *)li.lo_file_name, sizeof(li.lo_file_name),
-						 "%s", img_path);
+					strncpy((char *)li.lo_file_name, img_path, LO_NAME_SIZE - 1);
 					if (ioctl(loop_fd, LOOP_SET_STATUS64, &li) == 0 &&
 					    mount(loop_dev, target, "squashfs",
 						  MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0) {
@@ -506,12 +505,13 @@ static void spawn_deferred_services(void)
 	const char *const dev_argv[] = { "/etc/init.d/dev", NULL };
 	run_cmd(dev_argv, false, false);
 
-	if (!file_nonempty("/run/usb-storage-device")) {
-		const char *const ums_watch[] = {
-			"/usr/sbin/baseos-usb-storage", "--watch", NULL
-		};
-		run_cmd(ums_watch, false, false);
-	}
+	/*
+	 * Powered-on HOME+USB-C hot-plug polling (`baseos-usb-storage --watch`)
+	 * is retired: users now enter USB Mass Storage from FluxUI's power menu
+	 * (writes /data/usb-storage-next-boot and reboots). Powered-off
+	 * HOME+USB-C (`baseos.usb_storage=1`) and next-boot flag handling in
+	 * main() Step 7 remain active.
+	 */
 
 	const char *const wifi_argv[] = { "/usr/sbin/baseos-wifi-load", NULL };
 	run_cmd(wifi_argv, false, false);
