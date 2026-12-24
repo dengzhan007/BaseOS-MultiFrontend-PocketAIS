@@ -4,12 +4,33 @@
 # extracted read-only from stock eMMC SYSTEM) caches vermagic-aligned modules
 # in /data/wifi-modules/ on the TF card so subsequent boots take ~1.5s without
 # touching eMMC.
+#
+# Respects /data/wifi-disabled on normal boot so user's Wi-Fi OFF state persists
+# across reboots. Pass --driver-only (used by FluxUI on-demand Wi-Fi enable /
+# temporary cloud sync) to load the driver without auto-running baseos-wifi-connect,
+# or --force to load and auto-connect regardless of /data/wifi-disabled.
 
 CACHE=/data/wifi-driver.cache
 MODCACHE=/data/wifi-modules
+DISABLED_FLAG=/data/wifi-disabled
 KVER="$(uname -r 2>/dev/null || echo 5.10.226)"
 MODDIR="/lib/modules/$KVER"
 AIC_FW="/lib/firmware/aic8800"
+
+FORCE=0
+DRIVER_ONLY=0
+for arg in "$@"; do
+	case "$arg" in
+		--force)       FORCE=1 ;;
+		--driver-only) FORCE=1; DRIVER_ONLY=1 ;;
+	esac
+done
+
+# Respect persisted Wi-Fi OFF preference on boot.
+if [ "$FORCE" -eq 0 ] && [ -f "$DISABLED_FLAG" ]; then
+	echo "disabled" > /run/wifi-status 2>/dev/null || :
+	exit 0
+fi
 
 loaded() { [ -d "/sys/module/$1" ]; }
 
@@ -140,8 +161,12 @@ finish_ok() {
 	drv="$1"
 	[ -n "$drv" ] && [ -w /data ] && echo "$drv" > "$CACHE" 2>/dev/null || :
 	echo "$drv" > /run/wifi-driver 2>/dev/null || :
-	if [ -x /usr/sbin/baseos-wifi-connect ]; then
-		/usr/sbin/baseos-wifi-connect >/dev/null 2>&1 &
+	if [ "$DRIVER_ONLY" -eq 0 ] && [ -x /usr/sbin/baseos-wifi-connect ]; then
+		if [ "$FORCE" -eq 1 ]; then
+			/usr/sbin/baseos-wifi-connect wlan0 --force >/dev/null 2>&1 &
+		elif [ ! -f "$DISABLED_FLAG" ]; then
+			/usr/sbin/baseos-wifi-connect >/dev/null 2>&1 &
+		fi
 	fi
 	exit 0
 }
