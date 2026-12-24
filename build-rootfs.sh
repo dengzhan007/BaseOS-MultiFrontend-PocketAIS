@@ -51,6 +51,7 @@ mkdir -p \
   "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
   "$STAGE/data" "$STAGE/root" "$STAGE/storage"
 chmod 1777 "$STAGE/tmp"
+ln -sfn /mnt/sdcard "$STAGE/mnt/SDCARD"
 
 # Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
 cp -a "$HERE/overlay/." "$STAGE/"
