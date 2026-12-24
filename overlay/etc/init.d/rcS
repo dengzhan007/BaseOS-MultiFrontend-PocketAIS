@@ -12,11 +12,15 @@ echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || :
 # Ensure /dev/input mtime is non-zero for SDL2 without udev.
 /bin/touch -c -d @1 /dev/input 2>/dev/null || :
 
-# Mount /usr/lib squashfs (LZ4) if present.
+# Mount /usr/lib squashfs if present and not already mounted, then sequentially
+# warm the boot-sorted front 8 MiB in background to avoid random 4KB page faults.
 usr_lib_image=/usr/share/baseos/usr-lib.sqfs
-if [ -f "$usr_lib_image" ]; then
-	/bin/mount -t squashfs -o loop,ro,nodev,nosuid "$usr_lib_image" /usr/lib 2>/dev/null \
-		|| echo 'baseos: failed to mount usr-lib.sqfs' > /dev/kmsg
+if [ -f "$usr_lib_image" ] && ! /bin/mountpoint -q /usr/lib 2>/dev/null; then
+	if /bin/mount -t squashfs -o loop,ro,nodev,nosuid "$usr_lib_image" /usr/lib 2>/dev/null; then
+		/bin/dd if="$usr_lib_image" of=/dev/null bs=1M count=8 2>/dev/null &
+	else
+		echo 'baseos: failed to mount usr-lib.sqfs' > /dev/kmsg
+	fi
 fi
 
 /bin/mkdir -p /dev/pts /dev/shm
@@ -85,18 +89,42 @@ if [ ! -s /run/usb-storage-device ]; then
 		: > /run/baseos-mark-storage-expanded
 	fi
 
-	# Mount TF card data partition (p4) once before update/config checks so
-	# baseos-update never double-mounts p4 on normal boots.
-	[ -d /mnt/sdcard ] || /bin/mkdir -p /mnt/sdcard
+	# Mount TF card data partition (p4) strictly by detected filesystem type
+	# (avoids failed mount probes on exFAT/FAT32 and warms exFAT allocation table).
+	[ -d /mnt/sdcard ] || /bin/mkdir -p /mnt/sdcard 2>/dev/null || :
 	if ! /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
 		for dev in /dev/mmcblk1p4 /dev/disk/by-label/BASEOS-AIS; do
 			[ -b "$dev" ] || continue
-			/bin/mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" /mnt/sdcard 2>/dev/null && break
-			/bin/mount -t exfat -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
-			/bin/mount -t auto -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
+			_p4_fstype="$(/sbin/blkid "$dev" 2>/dev/null | /bin/sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
+			case "$_p4_fstype" in
+				vfat|fat32)
+					/bin/mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" /mnt/sdcard 2>/dev/null && break
+					;;
+				exfat)
+					if /bin/mount -t exfat -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null; then
+						/bin/dd if="$dev" of=/dev/null bs=1M count=2 2>/dev/null &
+						break
+					fi
+					;;
+				ext4)
+					/bin/mount -t ext4 -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
+					;;
+				*)
+					/bin/mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" /mnt/sdcard 2>/dev/null && break
+					if /bin/mount -t exfat -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null; then
+						/bin/dd if="$dev" of=/dev/null bs=1M count=2 2>/dev/null &
+						break
+					fi
+					/bin/mount -t auto -o rw,noatime "$dev" /mnt/sdcard 2>/dev/null && break
+					;;
+			esac
 		done
 	fi
-	[ "$(readlink /mnt/SDCARD 2>/dev/null)" = /mnt/sdcard ] || /bin/ln -sfn /mnt/sdcard /mnt/SDCARD
+	if ! /bin/mountpoint -q /mnt/sdcard 2>/dev/null; then
+		echo 'baseos: ERROR failed to mount TF card data partition (p4) — check FAT32/exFAT format' > /dev/kmsg 2>/dev/null || :
+		[ -x /usr/bin/baseos-splash ] && /usr/bin/baseos-splash --important 0 "SD CARD ERROR: CHECK FAT32/exFAT" 2>/dev/null || :
+	fi
+	[ "$(readlink /mnt/SDCARD 2>/dev/null)" = /mnt/sdcard ] || /bin/ln -sfn /mnt/sdcard /mnt/SDCARD 2>/dev/null || :
 
 	# Keep /data read-only on normal boots; only remount rw and invoke
 	# baseos-update when a trial is active or an *.aisupd payload is present.
