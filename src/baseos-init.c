@@ -1,0 +1,783 @@
+/* Static C early-init for BaseOS on Pocket AIS (RK3562).
+ * Replaces /etc/init.d/rcS shell script to eliminate ~30+ fork/exec calls
+ * on the critical boot path before the frontend's first frame.
+ *
+ * Also supports `--self-test` for offline CI verification of superblock
+ * filesystem detection, cmdline parsing, and .aisupd scanning.
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/loop.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/swap.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static void kmsg_log(const char *msg)
+{
+	int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	size_t len = strlen(msg);
+	if (len > 0) {
+		ssize_t r1 = write(fd, msg, len);
+		ssize_t r2 = write(fd, "\n", 1);
+		(void)r1;
+		(void)r2;
+	}
+	close(fd);
+}
+
+static int write_sysfs(const char *path, const char *text)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	size_t len = strlen(text);
+	ssize_t n = write(fd, text, len);
+	close(fd);
+	return (n == (ssize_t)len) ? 0 : -1;
+}
+
+static int write_new_file(const char *path, const char *text, mode_t mode)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+	if (fd < 0)
+		return -1;
+	size_t len = strlen(text);
+	ssize_t n = (len > 0) ? write(fd, text, len) : 0;
+	close(fd);
+	return (n == (ssize_t)len) ? 0 : -1;
+}
+
+static ssize_t read_trimmed_file(const char *path, char *buf, size_t cap)
+{
+	if (cap == 0)
+		return -1;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, cap - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = '\0';
+	while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+			 buf[n - 1] == ' ' || buf[n - 1] == '\t')) {
+		buf[--n] = '\0';
+	}
+	return n;
+}
+
+static bool file_nonempty(const char *path)
+{
+	struct stat st;
+	return stat(path, &st) == 0 && st.st_size > 0;
+}
+
+static bool is_mountpoint(const char *path)
+{
+	struct stat st, pst;
+	char parent[256];
+	if (stat(path, &st) != 0)
+		return false;
+	int n = snprintf(parent, sizeof(parent), "%s/..", path);
+	if (n <= 0 || (size_t)n >= sizeof(parent))
+		return false;
+	if (stat(parent, &pst) != 0)
+		return false;
+	return st.st_dev != pst.st_dev || st.st_ino == pst.st_ino;
+}
+
+static bool devtmpfs_mounted(void)
+{
+	char buf[8192];
+	int fd = open("/proc/mounts", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return false;
+	buf[n] = '\0';
+	return strstr(buf, " /dev devtmpfs ") != NULL;
+}
+
+static void ensure_dir(const char *path, mode_t mode)
+{
+	if (mkdir(path, mode) != 0 && errno != EEXIST)
+		(void)0;
+}
+
+static int run_cmd(const char *const argv[], bool redirect_kmsg, bool wait_child)
+{
+	if (!argv || !argv[0] || access(argv[0], X_OK) != 0)
+		return -1;
+	pid_t pid = fork();
+	if (pid < 0)
+		return -1;
+	if (pid == 0) {
+		int in_fd = open("/dev/null", O_RDONLY);
+		if (in_fd >= 0) {
+			dup2(in_fd, STDIN_FILENO);
+			if (in_fd > STDERR_FILENO)
+				close(in_fd);
+		}
+		int out_fd = open(redirect_kmsg ? "/dev/kmsg" : "/dev/null", O_WRONLY);
+		if (out_fd < 0 && redirect_kmsg)
+			out_fd = open("/dev/null", O_WRONLY);
+		if (out_fd >= 0) {
+			dup2(out_fd, STDOUT_FILENO);
+			dup2(out_fd, STDERR_FILENO);
+			if (out_fd > STDERR_FILENO)
+				close(out_fd);
+		}
+		execv(argv[0], (char *const *)argv);
+		_exit(127);
+	}
+	if (!wait_child)
+		return 0;
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR)
+			return -1;
+	}
+	if (WIFEXITED(status))
+		return WEXITSTATUS(status);
+	return -1;
+}
+
+static int run_cmd_capture(const char *const argv[], char *out, size_t cap)
+{
+	if (!argv || !argv[0] || access(argv[0], X_OK) != 0 || cap == 0)
+		return -1;
+	int pipefd[2];
+	if (pipe(pipefd) != 0)
+		return -1;
+	pid_t pid = fork();
+	if (pid < 0) {
+		close(pipefd[0]);
+		close(pipefd[1]);
+		return -1;
+	}
+	if (pid == 0) {
+		close(pipefd[0]);
+		int null_fd = open("/dev/null", O_RDWR);
+		if (null_fd >= 0) {
+			dup2(null_fd, STDIN_FILENO);
+			dup2(null_fd, STDERR_FILENO);
+			if (null_fd > STDERR_FILENO)
+				close(null_fd);
+		}
+		dup2(pipefd[1], STDOUT_FILENO);
+		if (pipefd[1] > STDERR_FILENO)
+			close(pipefd[1]);
+		execv(argv[0], (char *const *)argv);
+		_exit(127);
+	}
+	close(pipefd[1]);
+	size_t total = 0;
+	while (total + 1 < cap) {
+		ssize_t n = read(pipefd[0], out + total, cap - 1 - total);
+		if (n <= 0)
+			break;
+		total += (size_t)n;
+	}
+	close(pipefd[0]);
+	out[total] = '\0';
+	while (total > 0 && (out[total - 1] == '\n' || out[total - 1] == '\r'))
+		out[--total] = '\0';
+	int status = 0;
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR)
+			return -1;
+	}
+	return (WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+}
+
+static void spawn_readahead(const char *path, size_t max_bytes)
+{
+	pid_t pid = fork();
+	if (pid != 0)
+		return;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		_exit(0);
+	static unsigned char buf[262144];
+	size_t remaining = max_bytes;
+	while (remaining > 0) {
+		size_t chunk = remaining < sizeof(buf) ? remaining : sizeof(buf);
+		ssize_t n = read(fd, buf, chunk);
+		if (n <= 0)
+			break;
+		remaining -= (size_t)n;
+	}
+	close(fd);
+	_exit(0);
+}
+
+static bool mount_squashfs_loop(const char *img_path, const char *target)
+{
+	int img_fd = open(img_path, O_RDONLY | O_CLOEXEC);
+	if (img_fd < 0)
+		return false;
+
+	bool ok = false;
+	int ctl_fd = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+	if (ctl_fd >= 0) {
+		int loop_num = ioctl(ctl_fd, LOOP_CTL_GET_FREE);
+		close(ctl_fd);
+		if (loop_num >= 0) {
+			char loop_dev[64];
+			snprintf(loop_dev, sizeof(loop_dev), "/dev/loop%d", loop_num);
+			int loop_fd = open(loop_dev, O_RDONLY | O_CLOEXEC);
+			if (loop_fd >= 0) {
+				if (ioctl(loop_fd, LOOP_SET_FD, img_fd) == 0) {
+					struct loop_info64 li;
+					memset(&li, 0, sizeof(li));
+					li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+					snprintf((char *)li.lo_file_name, sizeof(li.lo_file_name),
+						 "%s", img_path);
+					if (ioctl(loop_fd, LOOP_SET_STATUS64, &li) == 0 &&
+					    mount(loop_dev, target, "squashfs",
+						  MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0) {
+						ok = true;
+					} else {
+						ioctl(loop_fd, LOOP_CLR_FD, 0);
+					}
+				}
+				close(loop_fd);
+			}
+		}
+	}
+	close(img_fd);
+
+	if (ok)
+		return true;
+
+	/* Fallback to BusyBox mount -o loop if loop-control is unavailable. */
+	const char *const argv[] = {
+		"/bin/mount", "-t", "squashfs", "-o", "loop,ro,nodev,nosuid",
+		img_path, target, NULL
+	};
+	return run_cmd(argv, false, true) == 0;
+}
+
+static const char *detect_fs_type_buf(const unsigned char *buf, size_t n)
+{
+	if (n >= 11 && memcmp(buf + 3, "EXFAT   ", 8) == 0)
+		return "exfat";
+	if (n >= 1082 && buf[1080] == 0x53 && buf[1081] == 0xEF)
+		return "ext4";
+	if (n >= 512 && buf[510] == 0x55 && buf[511] == 0xAA) {
+		if (memcmp(buf + 82, "FAT32", 5) == 0 ||
+		    memcmp(buf + 54, "FAT", 3) == 0 ||
+		    buf[0] == 0xEB || buf[0] == 0xE9) {
+			return "vfat";
+		}
+	}
+	return NULL;
+}
+
+static const char *detect_fs_type(const char *dev_path)
+{
+	int fd = open(dev_path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	unsigned char buf[2048];
+	size_t total = 0;
+	while (total < sizeof(buf)) {
+		ssize_t n = read(fd, buf + total, sizeof(buf) - total);
+		if (n <= 0)
+			break;
+		total += (size_t)n;
+	}
+	close(fd);
+	return detect_fs_type_buf(buf, total);
+}
+
+static bool cmdline_has_token(const char *cmdline, const char *token)
+{
+	size_t tlen = strlen(token);
+	const char *p = cmdline;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		const char *start = p;
+		while (*p && *p != ' ' && *p != '\t')
+			p++;
+		if ((size_t)(p - start) == tlen && memcmp(start, token, tlen) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool cmdline_has_prefix(const char *cmdline, const char *prefix)
+{
+	size_t plen = strlen(prefix);
+	const char *p = cmdline;
+	while (*p) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		const char *start = p;
+		while (*p && *p != ' ' && *p != '\t')
+			p++;
+		if ((size_t)(p - start) >= plen && memcmp(start, prefix, plen) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool has_aisupd_file(const char *dir_path)
+{
+	DIR *d = opendir(dir_path);
+	if (!d)
+		return false;
+	bool found = false;
+	struct dirent *de;
+	while ((de = readdir(d)) != NULL) {
+		const char *name = de->d_name;
+		size_t len = strlen(name);
+		if (len <= 7 || strcmp(name + len - 7, ".aisupd") != 0)
+			continue;
+		char full[512];
+		int n = snprintf(full, sizeof(full), "%s/%s", dir_path, name);
+		if (n > 0 && (size_t)n < sizeof(full)) {
+			struct stat st;
+			if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+				found = true;
+				break;
+			}
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static void mount_tf_p4(void)
+{
+	ensure_dir("/mnt/sdcard", 0755);
+	if (!is_mountpoint("/mnt/sdcard")) {
+		static const char *const candidates[] = {
+			"/dev/mmcblk1p4",
+			"/dev/disk/by-label/BASEOS-AIS",
+			NULL
+		};
+		for (int i = 0; candidates[i] != NULL; i++) {
+			const char *dev = candidates[i];
+			struct stat st;
+			if (stat(dev, &st) != 0 || !S_ISBLK(st.st_mode))
+				continue;
+			const char *fs = detect_fs_type(dev);
+			if (fs && strcmp(fs, "vfat") == 0) {
+				if (mount(dev, "/mnt/sdcard", "vfat", MS_NOATIME,
+					  "utf8,shortname=mixed") == 0)
+					break;
+			} else if (fs && strcmp(fs, "exfat") == 0) {
+				if (mount(dev, "/mnt/sdcard", "exfat", MS_NOATIME, NULL) == 0) {
+					spawn_readahead(dev, 2u * 1024u * 1024u);
+					break;
+				}
+			} else if (fs && strcmp(fs, "ext4") == 0) {
+				if (mount(dev, "/mnt/sdcard", "ext4", MS_NOATIME, NULL) == 0)
+					break;
+			}
+			/* Fallback if superblock magic was unrecognized or direct mount failed. */
+			if (mount(dev, "/mnt/sdcard", "vfat", MS_NOATIME,
+				  "utf8,shortname=mixed") == 0)
+				break;
+			if (mount(dev, "/mnt/sdcard", "exfat", MS_NOATIME, NULL) == 0) {
+				spawn_readahead(dev, 2u * 1024u * 1024u);
+				break;
+			}
+			if (mount(dev, "/mnt/sdcard", "ext4", MS_NOATIME, NULL) == 0)
+				break;
+			const char *const m_argv[] = {
+				"/bin/mount", "-t", "auto", "-o", "rw,noatime",
+				dev, "/mnt/sdcard", NULL
+			};
+			if (run_cmd(m_argv, false, true) == 0)
+				break;
+		}
+	}
+
+	if (!is_mountpoint("/mnt/sdcard")) {
+		kmsg_log("baseos: ERROR failed to mount TF card data partition (p4) — check FAT32/exFAT format");
+		const char *const splash_argv[] = {
+			"/usr/bin/baseos-splash", "--important", "0",
+			"SD CARD ERROR: CHECK FAT32/exFAT", NULL
+		};
+		run_cmd(splash_argv, false, true);
+	}
+
+	char linkbuf[128];
+	ssize_t lr = readlink("/mnt/SDCARD", linkbuf, sizeof(linkbuf) - 1);
+	if (lr < 0 || (linkbuf[lr] = '\0', strcmp(linkbuf, "/mnt/sdcard") != 0)) {
+		unlink("/mnt/SDCARD");
+		if (symlink("/mnt/sdcard", "/mnt/SDCARD") != 0)
+			(void)0;
+	}
+}
+
+static void spawn_hw_prep(void)
+{
+	pid_t pid = fork();
+	if (pid != 0)
+		return;
+	const char *const pmic_argv[] = {
+		"/usr/sbin/baseos-rk817-poweroff-prep", "--clear-only", NULL
+	};
+	const char *const audio_argv[] = {
+		"/usr/sbin/baseos-rk817-audio", "apply", NULL
+	};
+	const char *const fan_argv[] = {
+		"/usr/sbin/baseos-fan", "apply", NULL
+	};
+	run_cmd(pmic_argv, false, true);
+	run_cmd(audio_argv, false, true);
+	run_cmd(fan_argv, false, true);
+	_exit(0);
+}
+
+static void spawn_deferred_services(void)
+{
+	pid_t pid = fork();
+	if (pid != 0)
+		return;
+
+	/* Wait for first frame (or 400 ms after frontend exec, max 2 s grace). */
+	int exec_seen = 0;
+	for (int fw = 0; fw < 20; fw++) {
+		if (file_nonempty("/run/boot-first-frame"))
+			break;
+		if (file_nonempty("/run/boot-frontend-exec")) {
+			exec_seen++;
+			if (exec_seen >= 4)
+				break;
+		}
+		struct timespec ts = { .tv_sec = 0, .tv_nsec = 100000000L };
+		nanosleep(&ts, NULL);
+	}
+
+	/* Setup 512 MiB LZ4 ZRAM after first frame so mkswap never competes with boot. */
+	if (access("/sys/block/zram0/comp_algorithm", F_OK) == 0) {
+		write_sysfs("/sys/block/zram0/comp_algorithm", "lz4\n");
+		write_sysfs("/sys/block/zram0/disksize", "536870912\n");
+		const char *const mkswap_argv[] = { "/sbin/mkswap", "/dev/zram0", NULL };
+		if (run_cmd(mkswap_argv, false, true) == 0) {
+			if (swapon("/dev/zram0",
+				   SWAP_FLAG_PREFER | (100 << SWAP_FLAG_PRIO_SHIFT)) != 0) {
+				const char *const swapon_argv[] = {
+					"/sbin/swapon", "-p", "100", "/dev/zram0", NULL
+				};
+				run_cmd(swapon_argv, false, true);
+			}
+		}
+	}
+
+	/* Remount /data rw after first frame and persist storage-expanded size if needed. */
+	mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+	if (access("/run/baseos-mark-storage-expanded", F_OK) == 0) {
+		char sz[64];
+		if (read_trimmed_file("/sys/block/mmcblk1/size", sz, sizeof(sz)) > 0) {
+			ensure_dir("/data/baseos", 0755);
+			char line[72];
+			snprintf(line, sizeof(line), "%s\n", sz);
+			write_new_file("/data/baseos/storage-expanded", line, 0644);
+		}
+		unlink("/run/baseos-mark-storage-expanded");
+	}
+
+	const char *const audio_watch[] = { "/usr/sbin/baseos-rk817-audio", "watch", NULL };
+	run_cmd(audio_watch, false, false);
+
+	const char *const dev_argv[] = { "/etc/init.d/dev", NULL };
+	run_cmd(dev_argv, false, false);
+
+	if (!file_nonempty("/run/usb-storage-device")) {
+		const char *const ums_watch[] = {
+			"/usr/sbin/baseos-usb-storage", "--watch", NULL
+		};
+		run_cmd(ums_watch, false, false);
+	}
+
+	const char *const wifi_argv[] = { "/usr/sbin/baseos-wifi-load", NULL };
+	run_cmd(wifi_argv, false, false);
+
+	/* Probe eMMC bridge and check optional ROMs autostart hook in background. */
+	pid_t ep = fork();
+	if (ep == 0) {
+		const char *const probe_argv[] = {
+			"/usr/sbin/baseos-emmc-bridge", "probe", NULL
+		};
+		if (run_cmd(probe_argv, false, true) == 0 &&
+		    access("/data/baseos/emmc-roms-hook.prompted", F_OK) != 0 &&
+		    access("/usr/sbin/baseos-emmc-roms-hook", X_OK) == 0) {
+			const char *const status_argv[] = {
+				"/usr/sbin/baseos-emmc-roms-hook", "status", NULL
+			};
+			char st_out[64];
+			if (run_cmd_capture(status_argv, st_out, sizeof(st_out)) == 0 &&
+			    strcmp(st_out, "not-installed") == 0) {
+				write_new_file("/run/baseos-emmc-roms-prompt-pending", "", 0644);
+			}
+		}
+		_exit(0);
+	}
+
+	_exit(0);
+}
+
+static int run_self_test(void)
+{
+	unsigned char sb[2048];
+
+	/* 1. exFAT superblock detection */
+	memset(sb, 0, sizeof(sb));
+	memcpy(sb + 3, "EXFAT   ", 8);
+	const char *fs = detect_fs_type_buf(sb, sizeof(sb));
+	if (!fs || strcmp(fs, "exfat") != 0) {
+		fprintf(stderr, "FAIL: exfat detection got %s\n", fs ? fs : "NULL");
+		return 1;
+	}
+
+	/* 2. ext4 superblock detection */
+	memset(sb, 0, sizeof(sb));
+	sb[1080] = 0x53;
+	sb[1081] = 0xEF;
+	fs = detect_fs_type_buf(sb, sizeof(sb));
+	if (!fs || strcmp(fs, "ext4") != 0) {
+		fprintf(stderr, "FAIL: ext4 detection got %s\n", fs ? fs : "NULL");
+		return 1;
+	}
+
+	/* 3. FAT32 superblock detection */
+	memset(sb, 0, sizeof(sb));
+	sb[0] = 0xEB;
+	sb[510] = 0x55;
+	sb[511] = 0xAA;
+	memcpy(sb + 82, "FAT32   ", 8);
+	fs = detect_fs_type_buf(sb, sizeof(sb));
+	if (!fs || strcmp(fs, "vfat") != 0) {
+		fprintf(stderr, "FAIL: vfat detection got %s\n", fs ? fs : "NULL");
+		return 1;
+	}
+
+	/* 4. Unknown superblock */
+	memset(sb, 0, sizeof(sb));
+	if (detect_fs_type_buf(sb, sizeof(sb)) != NULL) {
+		fprintf(stderr, "FAIL: zeroed superblock should return NULL\n");
+		return 1;
+	}
+
+	/* 5. Cmdline token & prefix matching */
+	const char *c1 = "root=/dev/mmcblk1p2 baseos.usb_storage=1 quiet";
+	const char *c2 = "root=/dev/mmcblk1p2 baseos.uboot_gpio=0 quiet";
+	const char *c3 = "root=/dev/mmcblk1p2 quiet";
+	if (!cmdline_has_token(c1, "baseos.usb_storage=1") ||
+	    cmdline_has_token(c3, "baseos.usb_storage=1") ||
+	    !cmdline_has_prefix(c2, "baseos.uboot_gpio=") ||
+	    cmdline_has_prefix(c3, "baseos.uboot_gpio=")) {
+		fprintf(stderr, "FAIL: cmdline parser mismatch\n");
+		return 1;
+	}
+
+	/* 6. .aisupd scanner */
+	char tmpl[] = "/tmp/baseos-init-test-XXXXXX";
+	char *dir = mkdtemp(tmpl);
+	if (!dir) {
+		perror("mkdtemp");
+		return 1;
+	}
+	if (has_aisupd_file(dir)) {
+		fprintf(stderr, "FAIL: empty dir reported .aisupd\n");
+		rmdir(dir);
+		return 1;
+	}
+	char upd[256];
+	snprintf(upd, sizeof(upd), "%s/update.aisupd", dir);
+	write_new_file(upd, "test", 0644);
+	bool found = has_aisupd_file(dir);
+	unlink(upd);
+	rmdir(dir);
+	if (!found) {
+		fprintf(stderr, "FAIL: did not detect update.aisupd\n");
+		return 1;
+	}
+
+	printf("baseos-init self-test OK\n");
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 2 && strcmp(argv[1], "--self-test") == 0)
+		return run_self_test();
+
+	/* 1. Core virtual filesystems. */
+	mount("proc", "/proc", "proc", MS_NODEV | MS_NOEXEC | MS_NOSUID, NULL);
+	mount("sys", "/sys", "sysfs", MS_NODEV | MS_NOEXEC | MS_NOSUID, NULL);
+	if (!devtmpfs_mounted())
+		mount("dev", "/dev", "devtmpfs", 0, NULL);
+
+	kmsg_log("baseos: rk3562 baseos-init start");
+	write_sysfs("/sys/class/graphics/fbcon/cursor_blink", "0\n");
+
+	/* Ensure /dev/input mtime is non-zero for SDL2 without udev. */
+	struct timespec input_ts[2] = {
+		{ .tv_sec = 1, .tv_nsec = 0 },
+		{ .tv_sec = 1, .tv_nsec = 0 }
+	};
+	utimensat(AT_FDCWD, "/dev/input", input_ts, 0);
+
+	/* 2. Mount /usr/lib squashfs if present and not already mounted, then
+	 * sequentially warm the boot-sorted front 8 MiB in background. */
+	const char *usr_lib_image = "/usr/share/baseos/usr-lib.sqfs";
+	struct stat img_st;
+	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
+	    !is_mountpoint("/usr/lib")) {
+		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
+			spawn_readahead(usr_lib_image, 8u * 1024u * 1024u);
+		} else {
+			kmsg_log("baseos: failed to mount usr-lib.sqfs");
+		}
+	}
+
+	/* 3. Pseudo & volatile filesystems. */
+	ensure_dir("/dev/pts", 0755);
+	ensure_dir("/dev/shm", 01777);
+	mount("devpts", "/dev/pts", "devpts", 0, "gid=5,mode=620");
+	mount("debugfs", "/sys/kernel/debug", "debugfs",
+	      MS_NODEV | MS_NOEXEC | MS_NOSUID, NULL);
+	mount("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777,size=512m");
+	mount("tmpfs", "/tmp", "tmpfs", 0, "mode=1777,size=512m");
+	mount("tmpfs", "/run", "tmpfs", 0, "mode=755,size=32m");
+	mount("tmpfs", "/var", "tmpfs", 0, "mode=755,size=64m");
+
+	ensure_dir("/var/lib", 0755);
+	ensure_dir("/var/log", 0755);
+	ensure_dir("/var/tmp", 01777);
+	ensure_dir("/var/lib/alsa", 0755);
+	ensure_dir("/var/empty", 0755);
+	if (symlink("/run", "/var/run") != 0)
+		(void)0;
+
+	/* 4. Minimal static input udev daemon (populates /run/udev/data/ before
+	 * daemonizing, so wait for parent to exit). */
+	const char *const udevd_argv[] = { "/usr/sbin/baseos-udevd", "--daemon", NULL };
+	run_cmd(udevd_argv, false, true);
+
+	/* 5. Persistent /data partition on TF card (/dev/mmcblk1p3), ro before first frame. */
+	ensure_dir("/data", 0755);
+	if (mount("/dev/mmcblk1p3", "/data", "ext4", MS_RDONLY | MS_NOATIME, NULL) != 0)
+		mount("tmpfs", "/data", "tmpfs", 0, NULL);
+
+	/* 6. Start joystick RGB LED daemon in background. */
+	const char *const ledd_argv[] = { "/usr/sbin/baseos-ledd", "--daemon", NULL };
+	run_cmd(ledd_argv, false, false);
+
+	/* 7. Check for USB Mass Storage boot. */
+	bool ums_enter = false;
+	char cmdline[2048];
+	if (read_trimmed_file("/proc/cmdline", cmdline, sizeof(cmdline)) < 0)
+		cmdline[0] = '\0';
+
+	if (access("/data/usb-storage-next-boot", F_OK) == 0) {
+		ums_enter = true;
+	} else if (cmdline_has_token(cmdline, "baseos.usb_storage=1")) {
+		ums_enter = true;
+	} else if (!cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
+		const char *const should_argv[] = {
+			"/usr/sbin/baseos-usb-storage", "--should-enter", NULL
+		};
+		if (run_cmd(should_argv, false, true) == 0)
+			ums_enter = true;
+	}
+
+	if (ums_enter) {
+		mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+		unlink("/data/usb-storage-next-boot");
+		write_new_file("/run/usb-storage-device", "/dev/mmcblk1p4\n", 0644);
+		const char *const ums_start[] = {
+			"/usr/sbin/baseos-usb-storage", "--start", "/dev/mmcblk1p4", NULL
+		};
+		run_cmd(ums_start, true, false);
+	}
+
+	/* 8. Normal boot path: expand-storage, mount TF p4, A/B update, config. */
+	if (!file_nonempty("/run/usb-storage-device")) {
+		bool need_expand = true;
+		char exp_sz[64], cur_sz[64];
+		if (read_trimmed_file("/data/baseos/storage-expanded", exp_sz, sizeof(exp_sz)) > 0 &&
+		    read_trimmed_file("/sys/block/mmcblk1/size", cur_sz, sizeof(cur_sz)) > 0 &&
+		    strcmp(exp_sz, cur_sz) == 0) {
+			need_expand = false;
+		}
+		if (need_expand && access("/usr/sbin/expand-storage", X_OK) == 0) {
+			const char *const exp_argv[] = { "/usr/sbin/expand-storage", NULL };
+			run_cmd(exp_argv, true, true);
+			write_new_file("/run/baseos-mark-storage-expanded", "", 0644);
+		}
+
+		mount_tf_p4();
+
+		if (access("/usr/sbin/baseos-update", X_OK) == 0) {
+			bool has_state = (access("/data/update/state", F_OK) == 0);
+			bool has_upd = has_aisupd_file("/mnt/sdcard");
+			if (has_state || has_upd) {
+				mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+				if (has_state) {
+					const char *const bc_argv[] = {
+						"/usr/sbin/baseos-update", "boot-check", NULL
+					};
+					run_cmd(bc_argv, true, true);
+				}
+				if (has_upd) {
+					const char *const ap_argv[] = {
+						"/usr/sbin/baseos-update", "apply", NULL
+					};
+					run_cmd(ap_argv, true, true);
+				}
+			}
+		}
+
+		if (access("/data/baseos/selftest-seeded", F_OK) != 0 &&
+		    access("/usr/sbin/baseos-seed-selftest", X_OK) == 0) {
+			mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+			const char *const st_argv[] = { "/usr/sbin/baseos-seed-selftest", NULL };
+			run_cmd(st_argv, true, true);
+		}
+
+		const char *cfg_src = is_mountpoint("/mnt/sdcard")
+			? "/mnt/sdcard/baseos.conf"
+			: "/dev/null";
+		const char *const cfg_argv[] = {
+			"/usr/sbin/baseos-config", "--defer-shadow", cfg_src, NULL
+		};
+		run_cmd(cfg_argv, false, true);
+	} else {
+		const char *const cfg_argv[] = {
+			"/usr/sbin/baseos-config", "--defer-shadow", "/dev/null", NULL
+		};
+		run_cmd(cfg_argv, false, true);
+	}
+
+	/* 9. Background hardware prep & deferred post-first-frame services. */
+	spawn_hw_prep();
+	spawn_deferred_services();
+
+	kmsg_log("baseos: rk3562 baseos-init done");
+	return 0;
+}

@@ -51,6 +51,8 @@ jobs:
         run: |
           gcc -Wall -Wextra -O2 -o /tmp/gptgrow tools/gptgrow.c
           gcc -Wall -Wextra -O2 -o /tmp/gptslot tools/gptslot.c
+          gcc -std=c11 -Wall -Wextra -Werror -O2 -o /tmp/baseos-init src/baseos-init.c
+          /tmp/baseos-init --self-test
 
           # Verify hard refusal on /dev/mmcblk0 (internal eMMC)
           ! /tmp/gptgrow /dev/mmcblk0
