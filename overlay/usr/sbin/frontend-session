@@ -65,13 +65,15 @@ if [ -f /data/update/state ] && [ -x /usr/sbin/baseos-update ] && [ -x /usr/sbin
 fi
 
 # 1.236 -> 1.24: two decimals are plenty for a person reading the log.
-seconds() {
-	sec_whole=${1%%.*} sec_part=
-	[ "$sec_whole" = "$1" ] || sec_part=${1#*.}
+fmt_seconds() {
+	sec_whole=${2%%.*} sec_part=
+	[ "$sec_whole" = "$2" ] || sec_part=${2#*.}
 	sec_part=${sec_part}000
 	sec_part=${sec_part%"${sec_part#???}"}
 	sec_cs=$(( (${sec_whole:-0} * 1000 + 1$sec_part - 1000 + 5) / 10 ))
-	printf '%d.%02d' $((sec_cs / 100)) $((sec_cs % 100))
+	sec_frac=$((sec_cs % 100))
+	[ "$sec_frac" -ge 10 ] || sec_frac="0$sec_frac"
+	eval "$1=$((sec_cs / 100)).$sec_frac"
 }
 
 # Which loader started this boot, and a diagnostics block when it is useful:
