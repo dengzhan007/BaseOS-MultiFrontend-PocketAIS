@@ -100,10 +100,10 @@ dd if="$UBOOT_BIN" of="$OUT" bs=512 seek=64 conv=notrunc status=none
 python3 "$HERE/tools/mkgpt.py" "$OUT" \
   "$TOTAL_SECTORS" "$BOOT_SECTORS" "$SLOT_SECTORS" "$USERDATA_SECTORS"
 
-# 3. Populate p1: FAT32 boot partition ("BASEOS_BOOT").
+# 3. Populate p1: FAT32 boot partition ("BASEOS_BOOT", 4 KiB clusters for faster U-Boot fatload).
 BOOT_IMG="$TMP/boot.vfat"
 truncate -s $((BOOT_SECTORS * 512)) "$BOOT_IMG"
-mkfs.vfat -F 32 -n BASEOS_BOOT "$BOOT_IMG" >/dev/null
+mkfs.vfat -F 32 -s 8 -n BASEOS_BOOT "$BOOT_IMG" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 mmd -i "$BOOT_IMG" ::/extlinux
 mcopy -i "$BOOT_IMG" "$UIMAGE_LZ4" ::/uImage.lz4
