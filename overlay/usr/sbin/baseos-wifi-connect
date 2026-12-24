@@ -8,13 +8,20 @@
 #        PSK=MyPassword
 #   2) Standard wpa_supplicant.conf (containing network={...})
 #
-# Usage: baseos-wifi-connect [iface]
+# Usage: baseos-wifi-connect [iface] [--force]
 
 IFACE="${1:-wlan0}"
+FORCE_ARG="${2:-}"
 SD_CONF="/mnt/sdcard/wifi.conf"
 DATA_CONF="/data/wpa_supplicant.conf"
 RUN_CONF="/run/wpa_supplicant.conf"
 STATUS_FILE="/run/wifi-status"
+DISABLED_FLAG="/data/wifi-disabled"
+
+if [ -f "$DISABLED_FLAG" ] && [ "$FORCE_ARG" != "--force" ]; then
+	echo "disabled" > "$STATUS_FILE"
+	exit 0
+fi
 
 [ -d "/sys/class/net/$IFACE" ] || exit 1
 command -v wpa_supplicant >/dev/null 2>&1 || exit 1
