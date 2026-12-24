@@ -132,7 +132,7 @@ fi
 # The card should already be mounted by rcS; retry here covers slow cards
 # and hot re-insertion after an unmount.
 n=0
-while ! mountpoint -q "$SD" 2>/dev/null; do
+while [ ! -e /run/sdcard-mounted ] && ! mountpoint -q "$SD" 2>/dev/null; do
 	if [ "$n" -ge 15 ]; then
 		log "no card mounted after ${n}s"
 		important_splash -1 "INSERT SD CARD"
@@ -748,9 +748,13 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -f "$LAUNCH" ]; then
 		fi
 		[ -z "$boot_uptime" ] || printf '%s\n' "$boot_uptime" > /run/boot-frontend-exec 2>/dev/null || :
 		if [ -n "$boot_total" ]; then
-			log "Startup: $(seconds "$boot_pre") s before Linux, $(seconds "$boot_post") s Linux to menu, $(seconds "$boot_total") s total ($frontend_name$gpu_wait)"
+			fmt_seconds _s_pre "$boot_pre"
+			fmt_seconds _s_post "$boot_post"
+			fmt_seconds _s_tot "$boot_total"
+			log "Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total ($frontend_name$gpu_wait)"
 		elif [ -n "$boot_uptime" ]; then
-			log "Startup: $(seconds "$boot_uptime") s Linux to menu ($frontend_name$gpu_wait)"
+			fmt_seconds _s_up "$boot_uptime"
+			log "Startup: ${_s_up} s Linux to menu ($frontend_name$gpu_wait)"
 		fi
 		start_diagnostics
 	else
