@@ -177,7 +177,7 @@ jobs:
       - name: Install aarch64 cross linker and Pillow
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu zip python3-pil
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross zip python3-pil
 
       - name: Cross-compile fluxui for aarch64
         env:
