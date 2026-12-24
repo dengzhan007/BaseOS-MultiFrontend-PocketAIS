@@ -8,7 +8,7 @@ select_early_boot_log() {
 select_boot_log() {
 	LOG=/tmp/baseos-boot.log
 	if [ ! -s /run/usb-storage-device ] \
-		&& mountpoint -q /mnt/sdcard 2>/dev/null \
+		&& { [ -e /run/sdcard-mounted ] || mountpoint -q /mnt/sdcard 2>/dev/null; } \
 		&& ( : >> /mnt/sdcard/baseos-boot.log ) 2>/dev/null; then
 		LOG=/mnt/sdcard/baseos-boot.log
 	fi

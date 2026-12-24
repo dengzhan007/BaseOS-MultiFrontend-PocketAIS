@@ -1,17 +1,16 @@
-# Stage 3B + 4A: Pocket AIS (RK3562) Slimmed & Fast-Boot Linux 5.10.226 Kconfig Fragment
+# Stage 3B + 4A + 4B: Pocket AIS (RK3562) Slimmed & Fast-Boot Linux 5.10.226 Kconfig Fragment
 # Applied on top of the hardware-verified dArkOS4RK3562 running kernel .config.
 #
-# Goal: Slash uncompressed Image from 38.25 MiB -> ~17 MiB (uImage.lz4 from
-# 16.5 MiB -> ~7.7 MiB) to halve Stage 3 SD read + LZ4 decompression time
-# and reduce Stage 4 driver probe overhead, while preserving 100% of Pocket AIS
-# hardware support:
+# Goal: Slash uncompressed Image & uImage.lz4 size to cut Stage 3 SD read +
+# LZ4 decompression time and Stage 4 driver probe overhead, while preserving
+# 100% of Pocket AIS hardware support:
 #   - MIPI-DSI 1024x768 panel (VOP + DW-MIPI-DSI + INNO DSIDPHY + simple-panel-dsi + PWM backlight)
 #   - Mali-G52 Bifrost GPU (g25p0 UK 11.47 ABI matching libmali-bifrost-g52-g29p1.so)
 #   - RK817 PMIC / battery / charger / codec + RK3562 SAI + PWM fan
 #   - RK3562 gamepad (play_joystick) + ADC keys + UART1 stick-RGB LED MCU + debugfs vcc-led + led-3562
 #   - SDMMC (TF card) + eMMC + USB DWC3 Gadget (ADB FunctionFS + UMS Mass Storage)
 #   - Wi-Fi: AIC8800 SDIO (aic8800_bsp + aic8800_fdrv) + RK915 modules (cfg80211/mac80211)
-#   - Filesystems: ext4, vfat, exfat, squashfs (zlib+lz4), overlayfs, tmpfs, configfs, debugfs
+#   - Filesystems: ext4, vfat, exfat, squashfs (zlib+lz4+lzo+xz), overlayfs, tmpfs, configfs, debugfs
 
 # --- 1. Compiler size optimization ---
 CONFIG_CC_OPTIMIZE_FOR_SIZE=y
@@ -87,6 +86,7 @@ CONFIG_DRM_PANEL_SIMPLE=y
 CONFIG_DRM_FBDEV_EMULATION=y
 # Stage 4A: drop kernel fbcon text console takeover (~25ms + flicker) while keeping /dev/fb0
 # CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
 CONFIG_PHY_ROCKCHIP_INNO_DSIDPHY=y
 CONFIG_PHY_ROCKCHIP_INNO_USB2=y
 CONFIG_PHY_ROCKCHIP_NANENG_COMBO_PHY=y
@@ -109,6 +109,13 @@ CONFIG_PHY_ROCKCHIP_EMMC=y
 # CONFIG_DRM_DP is not set
 # CONFIG_DRM_DP_AUX_CHARDEV is not set
 # CONFIG_DRM_LOAD_EDID_FIRMWARE is not set
+# CONFIG_DRM_NOUVEAU is not set
+# CONFIG_DRM_RADEON is not set
+# CONFIG_DRM_AMDGPU is not set
+# CONFIG_DRM_VIRTIO_GPU is not set
+# CONFIG_DRM_UDL is not set
+# CONFIG_DRM_TINYDRM is not set
+# CONFIG_DRM_PANEL_LVDS is not set
 # CONFIG_PHY_ROCKCHIP_CSI2_DPHY is not set
 # CONFIG_PHY_ROCKCHIP_MIPI_RX is not set
 # CONFIG_PHY_ROCKCHIP_SAMSUNG_DCPHY is not set
@@ -145,6 +152,8 @@ CONFIG_SQUASHFS_LZ4=y
 CONFIG_SQUASHFS_LZO=y
 CONFIG_SQUASHFS_XZ=y
 CONFIG_OVERLAY_FS=y
+# CONFIG_EXT2_FS is not set
+# CONFIG_EXT3_FS is not set
 # CONFIG_BTRFS_FS is not set
 # CONFIG_XFS_FS is not set
 # CONFIG_F2FS_FS is not set
@@ -157,6 +166,16 @@ CONFIG_OVERLAY_FS=y
 # CONFIG_NFSD is not set
 # CONFIG_CIFS is not set
 # CONFIG_EFIVAR_FS is not set
+# CONFIG_REISERFS_FS is not set
+# CONFIG_JFS_FS is not set
+# CONFIG_OCFS2_FS is not set
+# CONFIG_GFS2_FS is not set
+# CONFIG_HFS_FS is not set
+# CONFIG_HFSPLUS_FS is not set
+# CONFIG_CRAMFS is not set
+# CONFIG_ROMFS_FS is not set
+# CONFIG_MINIX_FS is not set
+# CONFIG_9P_FS is not set
 
 # --- 8. Networking: Keep IPv4/IPv6 + cfg80211/mac80211 + AIC8800 SDIO & RK915; drop Ethernet/BT/Netfilter/USB WLAN ---
 CONFIG_AIC_WLAN_SUPPORT=m
@@ -169,6 +188,14 @@ CONFIG_RK915=m
 # CONFIG_PPP is not set
 # CONFIG_CAN is not set
 # CONFIG_NFC is not set
+# CONFIG_BRIDGE is not set
+# CONFIG_VLAN_8021Q is not set
+# CONFIG_WIREGUARD is not set
+# CONFIG_IPV6_SIT is not set
+# CONFIG_NET_SCHED is not set
+# CONFIG_SUNRPC is not set
+# CONFIG_LOCKD is not set
+# CONFIG_CEPH_LIB is not set
 # CONFIG_WLAN_VENDOR_ADMTEK is not set
 # CONFIG_WLAN_VENDOR_ATH is not set
 # CONFIG_WLAN_VENDOR_ATMEL is not set
@@ -187,11 +214,16 @@ CONFIG_RK915=m
 # CONFIG_WLAN_VENDOR_ZYDAS is not set
 # CONFIG_WLAN_VENDOR_QUANTENNA is not set
 
-# --- 9. Audio: Keep RK817 + Rockchip SAI + multicodecs + dummy codec; drop unused I2C/SoC codecs ---
+# --- 9. Audio: Keep RK817 + Rockchip SAI + multicodecs + dummy codec; drop unused I2C/SoC/USB codecs ---
 CONFIG_SND_SOC_RK817=y
 CONFIG_SND_SOC_ROCKCHIP_SAI=y
 CONFIG_SND_SOC_ROCKCHIP_MULTICODECS=y
 CONFIG_SND_SOC_DUMMY_CODEC=y
+# CONFIG_SOUND_OSS_CORE is not set
+# CONFIG_SND_SEQUENCER is not set
+# CONFIG_SND_RAWMIDI is not set
+# CONFIG_SND_DRIVERS is not set
+# CONFIG_SND_USB is not set
 # CONFIG_SND_SOC_ROCKCHIP_HDMI is not set
 # CONFIG_SND_SOC_ROCKCHIP_SPDIF is not set
 # CONFIG_SND_SOC_ROCKCHIP_SPDIFRX is not set
@@ -215,3 +247,35 @@ CONFIG_SND_SOC_DUMMY_CODEC=y
 # CONFIG_SND_SOC_RT5651 is not set
 # CONFIG_SND_SOC_SPDIF is not set
 # CONFIG_SND_SOC_TS3A227E is not set
+
+# --- 10. Stage 4B: Strip unused virtualization, security/audit, hibernation, virtio, HID/USB/block bloat ---
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_KVM is not set
+# CONFIG_AUDIT is not set
+# CONFIG_SECURITY_SELINUX is not set
+# CONFIG_SECURITY_APPARMOR is not set
+# CONFIG_SECURITY_SMACK is not set
+# CONFIG_HIBERNATION is not set
+# CONFIG_KEXEC is not set
+# CONFIG_CRASH_DUMP is not set
+# CONFIG_VIRTIO is not set
+# CONFIG_VIRTIO_MMIO is not set
+# CONFIG_VIRTIO_BLK is not set
+# CONFIG_VIRTIO_NET is not set
+# CONFIG_BLK_DEV_RAM is not set
+# CONFIG_BLK_DEV_NBD is not set
+# CONFIG_BLK_DEV_SR is not set
+# CONFIG_CDROM is not set
+# CONFIG_USB_NET_DRIVERS is not set
+# CONFIG_USB_SERIAL is not set
+# CONFIG_USB_PRINTER is not set
+# CONFIG_USB_WDM is not set
+# CONFIG_USB_TMC is not set
+# CONFIG_HID_MULTITOUCH is not set
+# CONFIG_HID_WACOM is not set
+# CONFIG_HID_APPLE is not set
+# CONFIG_HID_LOGITECH is not set
+# CONFIG_HID_SONY is not set
+# CONFIG_HID_NINTENDO is not set
+# CONFIG_INPUT_MOUSE is not set
+# CONFIG_CRYPTO_TEST is not set

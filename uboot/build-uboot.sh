@@ -63,6 +63,8 @@ git -C "$SRC" apply --check "$HERE/uboot/patches/0009-pocket-ais-fast-lz4-bootm.
 git -C "$SRC" apply "$HERE/uboot/patches/0009-pocket-ais-fast-lz4-bootm.patch"
 git -C "$SRC" apply --check "$HERE/uboot/patches/0010-pocket-ais-fast-cold-boot.patch"
 git -C "$SRC" apply "$HERE/uboot/patches/0010-pocket-ais-fast-cold-boot.patch"
+git -C "$SRC" apply --check "$HERE/uboot/patches/0011-pocket-ais-fast-charge-skip.patch"
+git -C "$SRC" apply "$HERE/uboot/patches/0011-pocket-ais-fast-charge-skip.patch"
 
 if [ "$MODE" = "falcon" ]; then
   git -C "$SRC" apply --check "$HERE/uboot/patches/0002-pocket-ais-spl-falcon-back-key-fallback.patch"

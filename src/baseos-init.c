@@ -3,9 +3,11 @@
  * on the critical boot path before the frontend's first frame.
  *
  * Also supports `--self-test` for offline CI verification of superblock
- * filesystem detection, cmdline parsing, and .aisupd scanning.
+ * filesystem detection, cmdline parsing, .aisupd scanning, and fast
+ * baseos.conf parsing.
  */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -60,6 +62,49 @@ static int write_new_file(const char *path, const char *text, mode_t mode)
 	ssize_t n = (len > 0) ? write(fd, text, len) : 0;
 	close(fd);
 	return (n == (ssize_t)len) ? 0 : -1;
+}
+
+static int copy_file_mode(const char *src, const char *dst, mode_t mode)
+{
+	int in_fd = open(src, O_RDONLY | O_CLOEXEC);
+	if (in_fd < 0)
+		return -1;
+	int out_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+	if (out_fd < 0) {
+		close(in_fd);
+		return -1;
+	}
+	char buf[4096];
+	int rc = 0;
+	for (;;) {
+		ssize_t n = read(in_fd, buf, sizeof(buf));
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			rc = -1;
+			break;
+		}
+		if (n == 0)
+			break;
+		ssize_t off = 0;
+		while (off < n) {
+			ssize_t w = write(out_fd, buf + off, (size_t)(n - off));
+			if (w < 0) {
+				if (errno == EINTR)
+					continue;
+				rc = -1;
+				break;
+			}
+			off += w;
+		}
+		if (rc != 0)
+			break;
+	}
+	close(in_fd);
+	if (fchmod(out_fd, mode) != 0)
+		rc = -1;
+	close(out_fd);
+	return rc;
 }
 
 static ssize_t read_trimmed_file(const char *path, char *buf, size_t cap)
@@ -121,7 +166,7 @@ static void ensure_dir(const char *path, mode_t mode)
 		(void)0;
 }
 
-static int run_cmd(const char *const argv[], bool redirect_kmsg, bool wait_child)
+static pid_t spawn_cmd_async(const char *const argv[], bool redirect_kmsg)
 {
 	if (!argv || !argv[0] || access(argv[0], X_OK) != 0)
 		return -1;
@@ -147,6 +192,14 @@ static int run_cmd(const char *const argv[], bool redirect_kmsg, bool wait_child
 		execv(argv[0], (char *const *)argv);
 		_exit(127);
 	}
+	return pid;
+}
+
+static int run_cmd(const char *const argv[], bool redirect_kmsg, bool wait_child)
+{
+	pid_t pid = spawn_cmd_async(argv, redirect_kmsg);
+	if (pid < 0)
+		return -1;
 	if (!wait_child)
 		return 0;
 	int status = 0;
@@ -365,6 +418,209 @@ static bool has_aisupd_file(const char *dir_path)
 	return found;
 }
 
+/* --- Inline fast baseos-config (--defer-shadow) to avoid shell fork/exec --- */
+
+static bool valid_hostname(const char *s)
+{
+	size_t len = strlen(s);
+	if (len == 0 || len > 63 || s[0] == '-' || s[len - 1] == '-')
+		return false;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (!isalnum(c) && c != '-')
+			return false;
+	}
+	return true;
+}
+
+static bool valid_frontend_id(const char *s)
+{
+	size_t len = strlen(s);
+	if (len == 0 || len > 48 || s[0] == '.' || s[0] == '-' || s[0] == '_')
+		return false;
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (!isalnum(c) && c != '.' && c != '_' && c != '-')
+			return false;
+	}
+	return true;
+}
+
+static bool valid_selector_token(const char *tok, size_t len)
+{
+	static const char *const allowed[] = {
+		"L1", "R1", "L2", "R2", "A", "B", "X", "Y",
+		"SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT",
+		"VOL_UP", "VOL_DOWN", NULL
+	};
+	for (int i = 0; allowed[i] != NULL; i++) {
+		if (strlen(allowed[i]) == len && memcmp(tok, allowed[i], len) == 0)
+			return true;
+	}
+	return false;
+}
+
+static bool valid_selector_key(const char *s)
+{
+	if (!s || *s == '\0')
+		return false;
+	int count = 0;
+	const char *p = s;
+	while (*p) {
+		const char *comma = strchr(p, ',');
+		size_t len = comma ? (size_t)(comma - p) : strlen(p);
+		if (len == 0 || !valid_selector_token(p, len))
+			return false;
+		count++;
+		if (count > 4)
+			return false;
+		if (!comma)
+			break;
+		p = comma + 1;
+		if (*p == '\0')
+			return false;
+	}
+	return count >= 1;
+}
+
+static char *trim_ws_inplace(char *s)
+{
+	while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+		s++;
+	size_t len = strlen(s);
+	while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' ||
+			   s[len - 1] == '\r' || s[len - 1] == '\n')) {
+		s[--len] = '\0';
+	}
+	return s;
+}
+
+static void apply_baseos_config_fast_to(const char *cfg_path,
+					const char *release_path,
+					const char *shadow_default,
+					const char *run_dir,
+					bool call_sethostname)
+{
+	char default_name[64] = "baseos";
+	FILE *rf = release_path ? fopen(release_path, "r") : NULL;
+	if (rf) {
+		char line[256];
+		while (fgets(line, sizeof(line), rf)) {
+			if (strncmp(line, "BASEOS_TARGET=", 14) == 0) {
+				char *val = trim_ws_inplace(line + 14);
+				char lower[64];
+				size_t n = strlen(val);
+				if (n < sizeof(lower)) {
+					for (size_t i = 0; i < n; i++)
+						lower[i] = (char)tolower((unsigned char)val[i]);
+					lower[n] = '\0';
+					if (valid_hostname(lower))
+						snprintf(default_name, sizeof(default_name), "%s", lower);
+				}
+				break;
+			}
+		}
+		fclose(rf);
+	}
+
+	char name[64];
+	snprintf(name, sizeof(name), "%s", default_name);
+	bool mdns = true;
+	bool headphone_pop_fix = false;
+	char frontend_id[64] = "auto";
+	char selector_key[64] = "L1,R1";
+
+	if (cfg_path && strcmp(cfg_path, "/dev/null") != 0) {
+		FILE *cf = fopen(cfg_path, "r");
+		if (cf) {
+			char line[1024];
+			while (fgets(line, sizeof(line), cf)) {
+				char *p = trim_ws_inplace(line);
+				if (*p == '\0' || *p == '#')
+					continue;
+				char *eq = strchr(p, '=');
+				if (!eq)
+					continue;
+				*eq = '\0';
+				char *key = trim_ws_inplace(p);
+				char *val = eq + 1;
+				if (strcmp(key, "ssh_password") != 0) {
+					char *hash = strchr(val, '#');
+					if (hash)
+						*hash = '\0';
+				}
+				val = trim_ws_inplace(val);
+
+				if (strcmp(key, "hostname") == 0) {
+					snprintf(name, sizeof(name), "%s", default_name);
+					if (valid_hostname(val))
+						snprintf(name, sizeof(name), "%s", val);
+				} else if (strcmp(key, "headphone_pop_fix") == 0) {
+					headphone_pop_fix = (strcmp(val, "true") == 0);
+				} else if (strcmp(key, "mdns") == 0) {
+					mdns = (strcmp(val, "false") != 0);
+				} else if (strcmp(key, "frontend_id") == 0) {
+					snprintf(frontend_id, sizeof(frontend_id), "auto");
+					if (strcmp(val, "auto") == 0 || valid_frontend_id(val))
+						snprintf(frontend_id, sizeof(frontend_id), "%s", val);
+				} else if (strcmp(key, "selector_key") == 0) {
+					snprintf(selector_key, sizeof(selector_key), "L1,R1");
+					if (valid_selector_key(val))
+						snprintf(selector_key, sizeof(selector_key), "%s", val);
+				}
+			}
+			fclose(cf);
+		}
+	}
+
+	ensure_dir(run_dir, 0755);
+
+	char shadow_dst[512], shadow_tmp[512];
+	snprintf(shadow_dst, sizeof(shadow_dst), "%s/shadow", run_dir);
+	snprintf(shadow_tmp, sizeof(shadow_tmp), "%s/shadow.tmp", run_dir);
+	if (access(shadow_dst, F_OK) != 0 && shadow_default && access(shadow_default, R_OK) == 0) {
+		if (copy_file_mode(shadow_default, shadow_tmp, 0600) == 0) {
+			if (rename(shadow_tmp, shadow_dst) != 0)
+				unlink(shadow_tmp);
+		} else {
+			unlink(shadow_tmp);
+		}
+	}
+
+	char path[512], content[512];
+	snprintf(path, sizeof(path), "%s/hostname", run_dir);
+	snprintf(content, sizeof(content), "%s\n", name);
+	write_new_file(path, content, 0644);
+
+	snprintf(path, sizeof(path), "%s/hosts", run_dir);
+	snprintf(content, sizeof(content), "127.0.0.1 localhost %s\n::1 localhost\n", name);
+	write_new_file(path, content, 0644);
+
+	snprintf(path, sizeof(path), "%s/baseos.conf", run_dir);
+	snprintf(content, sizeof(content),
+		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\nfrontend_id=%s\nselector_key=%s\n",
+		 name, mdns ? "true" : "false",
+		 headphone_pop_fix ? "true" : "false",
+		 frontend_id, selector_key);
+	write_new_file(path, content, 0644);
+
+	const char *target = "/dev/null";
+	if (cfg_path) {
+		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0)
+			target = "/dev/mmcblk1p4";
+		else
+			target = cfg_path;
+	}
+	snprintf(path, sizeof(path), "%s/baseos-config-target", run_dir);
+	snprintf(content, sizeof(content), "%s\n", target);
+	write_new_file(path, content, 0644);
+
+	if (call_sethostname) {
+		if (sethostname(name, strlen(name)) != 0)
+			(void)0;
+	}
+}
+
 static void mount_tf_p4(void)
 {
 	ensure_dir("/mnt/sdcard", 0755);
@@ -412,7 +668,9 @@ static void mount_tf_p4(void)
 		}
 	}
 
-	if (!is_mountpoint("/mnt/sdcard")) {
+	if (is_mountpoint("/mnt/sdcard")) {
+		write_new_file("/run/sdcard-mounted", "1\n", 0644);
+	} else {
 		kmsg_log("baseos: ERROR failed to mount TF card data partition (p4) — check FAT32/exFAT format");
 		const char *const splash_argv[] = {
 			"/usr/bin/baseos-splash", "--important", "0",
@@ -611,11 +869,59 @@ static int run_self_test(void)
 	write_new_file(upd, "test", 0644);
 	bool found = has_aisupd_file(dir);
 	unlink(upd);
-	rmdir(dir);
 	if (!found) {
 		fprintf(stderr, "FAIL: did not detect update.aisupd\n");
+		rmdir(dir);
 		return 1;
 	}
+
+	/* 7. Inline fast baseos-config (--defer-shadow) parser & writer */
+	char rel_path[256], cfg_path[256], shd_path[256], run_dir[256];
+	snprintf(rel_path, sizeof(rel_path), "%s/release", dir);
+	snprintf(cfg_path, sizeof(cfg_path), "%s/baseos.conf", dir);
+	snprintf(shd_path, sizeof(shd_path), "%s/shadow.default", dir);
+	snprintf(run_dir, sizeof(run_dir), "%s/run", dir);
+	write_new_file(rel_path, "BASEOS_TARGET=Pocket-AIS\n", 0644);
+	write_new_file(shd_path, "root:*:0:0:99999:7:::\n", 0600);
+	write_new_file(cfg_path,
+		       "# comment\n"
+		       "hostname = my-ais # inline comment\n"
+		       "mdns = false\n"
+		       "headphone_pop_fix = true\n"
+		       "frontend_id = fluxui--pocket-ais\n"
+		       "selector_key = L1,R2,START\n",
+		       0644);
+	apply_baseos_config_fast_to(cfg_path, rel_path, shd_path, run_dir, false);
+
+	char out_path[512], out_buf[512];
+	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
+	if (read_trimmed_file(out_path, out_buf, sizeof(out_buf)) <= 0 ||
+	    strcmp(out_buf,
+		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true\n"
+		   "frontend_id=fluxui--pocket-ais\nselector_key=L1,R2,START") != 0) {
+		fprintf(stderr, "FAIL: baseos.conf output mismatch:\n%s\n", out_buf);
+		return 1;
+	}
+	snprintf(out_path, sizeof(out_path), "%s/shadow", run_dir);
+	struct stat sh_st;
+	if (stat(out_path, &sh_st) != 0 || (sh_st.st_mode & 0777) != 0600) {
+		fprintf(stderr, "FAIL: shadow file missing or wrong mode\n");
+		return 1;
+	}
+	unlink(out_path);
+	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
+	unlink(out_path);
+	snprintf(out_path, sizeof(out_path), "%s/hostname", run_dir);
+	unlink(out_path);
+	snprintf(out_path, sizeof(out_path), "%s/hosts", run_dir);
+	unlink(out_path);
+	snprintf(out_path, sizeof(out_path), "%s/baseos-config-target", run_dir);
+	unlink(out_path);
+	rmdir(run_dir);
+	unlink(rel_path);
+	unlink(cfg_path);
+	unlink(shd_path);
+	rmdir(dir);
 
 	printf("baseos-init self-test OK\n");
 	return 0;
@@ -684,10 +990,11 @@ int main(int argc, char **argv)
 	if (symlink("/run", "/var/run") != 0)
 		(void)0;
 
-	/* 4. Minimal static input udev daemon (populates /run/udev/data/ before
-	 * daemonizing, so wait for parent to exit). */
+	/* 4. Start minimal static input udev daemon asynchronously in parallel
+	 * with /data + TF p4 mounts; wait for its parent to exit before returning
+	 * so /run/udev/data/ is guaranteed ready before frontend-session starts. */
 	const char *const udevd_argv[] = { "/usr/sbin/baseos-udevd", "--daemon", NULL };
-	run_cmd(udevd_argv, false, true);
+	pid_t udevd_pid = spawn_cmd_async(udevd_argv, false);
 
 	/* 5. Persistent /data partition on TF card (/dev/mmcblk1p3), ro before first frame. */
 	ensure_dir("/data", 0755);
@@ -726,7 +1033,10 @@ int main(int argc, char **argv)
 		run_cmd(ums_start, true, false);
 	}
 
-	/* 8. Normal boot path: expand-storage, mount TF p4, A/B update, config. */
+	/* 8. Normal boot path: expand-storage, mount TF p4, A/B update, inline config. */
+	const char *shadow_default = (access("/usr/share/baseos/shadow", R_OK) == 0)
+		? "/usr/share/baseos/shadow"
+		: "/etc/shadow";
 	if (!file_nonempty("/run/usb-storage-device")) {
 		bool need_expand = true;
 		char exp_sz[64], cur_sz[64];
@@ -773,15 +1083,18 @@ int main(int argc, char **argv)
 		const char *cfg_src = is_mountpoint("/mnt/sdcard")
 			? "/mnt/sdcard/baseos.conf"
 			: "/dev/null";
-		const char *const cfg_argv[] = {
-			"/usr/sbin/baseos-config", "--defer-shadow", cfg_src, NULL
-		};
-		run_cmd(cfg_argv, false, true);
+		apply_baseos_config_fast_to(cfg_src, "/etc/baseos-release",
+					    shadow_default, "/run", true);
 	} else {
-		const char *const cfg_argv[] = {
-			"/usr/sbin/baseos-config", "--defer-shadow", "/dev/null", NULL
-		};
-		run_cmd(cfg_argv, false, true);
+		apply_baseos_config_fast_to("/dev/null", "/etc/baseos-release",
+					    shadow_default, "/run", true);
+	}
+
+	/* Ensure baseos-udevd initial /run/udev/data/ scan completed before frontend-session. */
+	if (udevd_pid > 0) {
+		int status = 0;
+		while (waitpid(udevd_pid, &status, 0) < 0 && errno == EINTR)
+			;
 	}
 
 	/* 9. Background hardware prep & deferred post-first-frame services. */
