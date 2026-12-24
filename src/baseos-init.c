@@ -626,6 +626,16 @@ int main(int argc, char **argv)
 	if (argc == 2 && strcmp(argv[1], "--self-test") == 0)
 		return run_self_test();
 
+	/* Guard against accidental manual invocation on a live running system:
+	 * BusyBox inittab spawns sysinit with ppid == 1 (or kernel spawns PID 1). */
+	if (getpid() != 1 && getppid() != 1) {
+		fprintf(stderr,
+		        "baseos-init: refusing to run outside early init (pid=%d ppid=%d); "
+		        "use --self-test for offline verification\n",
+		        (int)getpid(), (int)getppid());
+		return 1;
+	}
+
 	/* 1. Core virtual filesystems. */
 	mount("proc", "/proc", "proc", MS_NODEV | MS_NOEXEC | MS_NOSUID, NULL);
 	mount("sys", "/sys", "sysfs", MS_NODEV | MS_NOEXEC | MS_NOSUID, NULL);
