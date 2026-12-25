@@ -34,7 +34,7 @@ index 08dd85a..9c42bea 100644
  #include <dwc3-uboot.h>
  #include <usb.h>
  
-@@ -73,6 +77,48 @@ static void pocket_ais_early_power_led_on(void)
+@@ -73,6 +77,76 @@ static void pocket_ais_early_power_led_on(void)
  	}
  }
  
@@ -60,13 +60,35 @@ index 08dd85a..9c42bea 100644
 +	if (regulator_get_value(vqmmc) < 3000000)
 +		dwmci_rk3562_restore_voltage_3v3(mmc);
 +
++	baseos_sd_uhs_status[0] = '\0';
 +	mmc->uhs_request = 1;
 +	mmc->uhs_disabled = 0;
 +	mmc->uhs_1v8 = 0;
 +	mmc->has_init = 0;
 +	mmc->init_in_progress = 0;
 +	ret = mmc_init(mmc);
++
++	/*
++	 * Warm reboot from Linux can leave the SD card latched at 1.8V even
++	 * when vccio_sd reads 3.3V, causing ACMD41 to reply S18A=0 (no_s18a).
++	 * Power-cycle vcc_sd once and retry UHS enumeration.
++	 */
++	if (!ret && !mmc->uhs_1v8 && !mmc->uhs_disabled &&
++	    strstr(baseos_sd_uhs_status, "no_s18a")) {
++		dwmci_rk3562_restore_voltage_3v3(mmc);
++		baseos_sd_uhs_status[0] = '\0';
++		mmc->uhs_request = 1;
++		mmc->uhs_disabled = 0;
++		mmc->uhs_1v8 = 0;
++		mmc->has_init = 0;
++		mmc->init_in_progress = 0;
++		ret = mmc_init(mmc);
++	}
++
 +	if (ret) {
++		char prev[48];
++
++		snprintf(prev, sizeof(prev), "%s", baseos_sd_uhs_status);
 +		mmc->uhs_request = 0;
 +		mmc->uhs_disabled = 1;
 +		mmc->uhs_1v8 = 0;
@@ -74,8 +96,14 @@ index 08dd85a..9c42bea 100644
 +		mmc->has_init = 0;
 +		mmc->init_in_progress = 0;
 +		mmc_init(mmc);
-+		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
-+			 "hs50,50,0,init_%d", ret);
++		if (prev[0])
++			snprintf(baseos_sd_uhs_status,
++				 sizeof(baseos_sd_uhs_status),
++				 "%s,r%d", prev, ret);
++		else
++			snprintf(baseos_sd_uhs_status,
++				 sizeof(baseos_sd_uhs_status),
++				 "hs50,50,0,init_%d", ret);
 +	}
 +}
 +#endif
@@ -83,7 +111,7 @@ index 08dd85a..9c42bea 100644
  int rk_board_late_init(void)
  {
  	pocket_ais_early_power_led_on();
-@@ -88,6 +134,9 @@ int rk_board_late_init(void)
+@@ -88,6 +162,9 @@ int rk_board_late_init(void)
  			"mmc dev 0; setenv devtype mmc; setenv devnum 0; "
  			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
  	} else {
@@ -150,19 +178,19 @@ index 1a90040..0cda714 100644
  	if (cmd->resp_type & MMC_RSP_PRESENT) {
  		flags |= DWMCI_CMD_RESP_EXP;
  		if (cmd->resp_type & MMC_RSP_136)
-@@ -699,6 +720,117 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
+@@ -699,6 +720,147 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
  	return 0;
  }
  
 +#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
 +static int dwmci_rk3562_update_clk(struct dwmci_host *host, u32 extra_flags)
 +{
-+	int timeout = 10000;
++	ulong start = get_timer(0);
 +
 +	dwmci_writel(host, DWMCI_CMD, DWMCI_CMD_PRV_DAT_WAIT |
 +		     DWMCI_CMD_UPD_CLK | DWMCI_CMD_START | extra_flags);
 +	while (dwmci_readl(host, DWMCI_CMD) & DWMCI_CMD_START) {
-+		if (timeout-- <= 0)
++		if (get_timer(start) > 20)
 +			return -ETIMEDOUT;
 +	}
 +	return 0;
@@ -178,8 +206,11 @@ index 1a90040..0cda714 100644
 +	int err;
 +
 +	err = regulator_get_by_platname("vccio_sd", &vqmmc);
-+	if (err || !vqmmc)
++	if (err || !vqmmc) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_reg");
 +		return -ENODEV;
++	}
 +
 +	memset(&cmd, 0, sizeof(cmd));
 +	cmd.cmdidx = SD_CMD_SWITCH_UHS18V;
@@ -190,28 +221,44 @@ index 1a90040..0cda714 100644
 +#else
 +	err = dwmci_send_cmd(mmc, &cmd, NULL);
 +#endif
-+	if (err)
++	if (err) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_cmd11_%d", err);
 +		return err;
-+	if (cmd.response[0] & 0xfff80000)
++	}
++	if (cmd.response[0] & 0xfff80000) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_r1");
 +		return -EIO;
++	}
 +
 +	/* Card must drive DAT[3:0] low after accepting CMD11 */
 +	start = get_timer(0);
 +	while (!(dwmci_readl(host, DWMCI_STATUS) & DWMCI_BUSY)) {
-+		if (get_timer(start) > 5)
++		if (get_timer(start) > 5) {
++			snprintf(baseos_sd_uhs_status,
++				 sizeof(baseos_sd_uhs_status),
++				 "hs50,50,0,v18_busy");
 +			return -EIO;
++		}
 +	}
 +
 +	/* Stop SD clock while keeping DWMCI_CMD_VOLT_SWITCH set */
 +	dwmci_writel(host, DWMCI_CLKENA, 0);
 +	err = dwmci_rk3562_update_clk(host, DWMCI_CMD_VOLT_SWITCH);
-+	if (err)
++	if (err) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_clkoff");
 +		return err;
++	}
 +
 +	/* Switch RK817 vccio_sd (LDO_REG5) + DW_MMC UHS_REG to 1.8V */
 +	err = regulator_set_value(vqmmc, 1800000);
-+	if (err)
++	if (err) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_setv_%d", err);
 +		return err;
++	}
 +	uhs = dwmci_readl(host, DWMCI_UHS_REG) | DWMCI_UHS_18V;
 +	dwmci_writel(host, DWMCI_UHS_REG, uhs);
 +
@@ -221,15 +268,22 @@ index 1a90040..0cda714 100644
 +	/* Restart SD clock (still with DWMCI_CMD_VOLT_SWITCH) */
 +	dwmci_writel(host, DWMCI_CLKENA, DWMCI_CLKEN_ENABLE);
 +	err = dwmci_rk3562_update_clk(host, DWMCI_CMD_VOLT_SWITCH);
-+	if (err)
++	if (err) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,v18_clkon");
 +		return err;
++	}
 +
 +	/* Card must release DAT[3:0] high within 1 ms (poll up to 20 ms) */
 +	mdelay(1);
 +	start = get_timer(0);
 +	while (dwmci_readl(host, DWMCI_STATUS) & DWMCI_BUSY) {
-+		if (get_timer(start) > 20)
++		if (get_timer(start) > 20) {
++			snprintf(baseos_sd_uhs_status,
++				 sizeof(baseos_sd_uhs_status),
++				 "hs50,50,0,v18_rel");
 +			return -ETIMEDOUT;
++		}
 +	}
 +
 +	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
@@ -251,15 +305,19 @@ index 1a90040..0cda714 100644
 +	if (!regulator_get_by_platname("vccio_sd", &vqmmc) && vqmmc)
 +		regulator_set_value(vqmmc, 3300000);
 +
-+	/* Power-cycle vcc_sd (GPIO0_A5) so a 1.8V-latched card resets to 3.3V */
-+	if (!regulator_get_by_platname("vcc_sd", &vmmc) && vmmc) {
++	/* Power-cycle vcc_sd so a 1.8V-latched card resets cleanly to 3.3V */
++	if ((regulator_get_by_platname("vcc_sd", &vmmc) || !vmmc))
++		regulator_get_by_platname("vcc3v3_sd", &vmmc);
++	if (vmmc) {
 +		regulator_set_enable(vmmc, false);
-+		mdelay(25);
++		mdelay(50);
 +		regulator_set_enable(vmmc, true);
 +		mdelay(25);
 +	}
 +
 +	dwmci_wait_reset(host, DWMCI_RESET_ALL);
++	dwmci_writel(host, DWMCI_PWREN, 1);
++	dwmci_writel(host, DWMCI_CTYPE, DWMCI_CTYPE_1BIT);
 +	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
 +	dwmci_setup_bus(host, mmc->cfg->f_min);
 +}
@@ -309,7 +367,7 @@ index d7b9bcf..94d6ed7 100644
  
  		err = mmc_send_cmd(mmc, &cmd, NULL);
  
-@@ -562,6 +577,28 @@ static int sd_send_op_cond(struct mmc *mmc)
+@@ -562,6 +577,29 @@ static int sd_send_op_cond(struct mmc *mmc)
  	mmc->high_capacity = ((mmc->ocr & OCR_HCS) == OCR_HCS);
  	mmc->rca = 0;
  
@@ -320,9 +378,10 @@ index d7b9bcf..94d6ed7 100644
 +			if (!err) {
 +				mmc->uhs_1v8 = 1;
 +			} else {
-+				snprintf(baseos_sd_uhs_status,
-+					 sizeof(baseos_sd_uhs_status),
-+					 "hs50,50,0,v18_%d", err);
++				if (!baseos_sd_uhs_status[0])
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,v18_%d", err);
 +				mmc->uhs_disabled = 1;
 +				dwmci_rk3562_restore_voltage_3v3(mmc);
 +				return -EAGAIN;
@@ -338,7 +397,7 @@ index d7b9bcf..94d6ed7 100644
  	return 0;
  }
  #endif
-@@ -2086,12 +2123,70 @@ static int mmc_startup(struct mmc *mmc)
+@@ -2086,12 +2124,70 @@ static int mmc_startup(struct mmc *mmc)
  		if (err)
  			return err;
  
@@ -414,7 +473,7 @@ index d7b9bcf..94d6ed7 100644
  	}
  
  	/* Fix the block length for DDR mode */
-@@ -2354,6 +2449,20 @@ int mmc_init(struct mmc *mmc)
+@@ -2354,6 +2450,20 @@ int mmc_init(struct mmc *mmc)
  
  	if (!err)
  		err = mmc_complete_init(mmc);
