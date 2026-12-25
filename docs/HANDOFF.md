@@ -1,110 +1,146 @@
-# HANDOFF · Pocket AIS 实机验收交接（PR #41：冲刺 2 秒内冷启方案 A+B+C）
+# Pocket AIS 实机验收交接单（FluxUI PR #90：启动升频 + UI Shader 磁盘缓存 + 声明式子打点）
 
-- **Active Owner**: `Gemini-Web`（PR #41 方案 A+B+C 已在 Run #208 实机验收完毕并开 PR 交回；发现 U-Boot `0011` 两个 RK817 寄存器 Bug 导致 2.2 FAIL，且拔线冷启中位数未达 `< 2.00 s`；**未合并 PR**）
-- **基线版本**：
-  - `BaseOS-MultiFrontend-PocketAIS` `main` @ `d6bff922`（已合入 #41 方案 A+B+C）：
-    - **方案 A（Userspace）**：`baseos-init.c` 纯 C 内联 `baseos-config --defer-shadow`、并行拉起 `baseos-udevd --daemon` 与 `/data` + `/mnt/sdcard` 挂载并写 `/run/sdcard-mounted` 标记；`boot-log.sh` 与 `frontend-session` 消除冗余 `mountpoint` 和 `$(seconds)` 子进程 fork
-    - **方案 B（U-Boot + FAT32）**：`0011-pocket-ais-fast-charge-skip.patch` 在拔线冷启（`PMIC_SYS_STS 0xF0 bit1==0`）或电源键主动开机（`RK817_ON_SOURCE 0xAE bit7==1 && bit6==0`）时跳过 `fg_rk817` 探测与 `fuel_gauge_update_get_soc()`（预计省 ~65–70 ms），保留关机插线离线充电完整路径；`build-image.sh` 将 `/boot` 改为 4 KiB 簇（`mkfs.vfat -F 32 -s 8`）
-    - **方案 C（Kernel Stage 4B 瘦身）**：`pocket-ais-slim.fragment` 裁剪 `LOGO`、`KVM/VIRTUALIZATION`、`AUDIT`、LSM、`HIBERNATION/KEXEC`、`VIRTIO`、`BLK_DEV_RAM/NBD/SR`、`SND_USB/OSS/SEQ`、`EXT2/3` 及未使用外设，`Image` 降至 `17,027,584 B`（`16.24 MiB`），`uImage.lz4` 降至 `7,733,529 B`（`7.38 MiB`，较原厂 `36.48 MiB` 缩减 55.48%）
-  - `FluxUI` `main` @ `7bfe8ac8`（#84 已在 Run #201 实机 PASS）
-- **目标 CI 产物（`main` @ `d6bff922`）**：
-  - `Build Pocket AIS (RK3562)` **Run #206**（`51614442963`）：
-    - `baseos-pocket-ais-update-206`（`.aisupd` A/B 升级包，含新 `baseos-init` / 脚本 / Stage 4B 内核与 Wi-Fi `.ko`）
-    - `baseos-pocket-ais-uboot-boot-206`（含新 `rk3562-uboot-16m.bin`、`uImage.lz4`、`*.ko`）
-    - `baseos-pocket-ais-image-206`（全量 TF 卡镜像，额外包含 4 KiB FAT32 `/boot`）
-  - 独立验证参考：`U-Boot & SPL` **Run #89**（`51614442935`）、`Slim Kernel` **Run #15**（`51614443119`）
-- **Safety Boundary**：**严禁向内置 eMMC `/dev/mmcblk0` 执行任何写操作（所有 `dd` / 刷写仅限 TF 卡 `/dev/mmcblk1`）；禁止直推 `main`；未经用户明确确认禁止合并 PR。**
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 FluxUI PR #90 实机部署与全项验收并回填结果，交回审阅）
+- **基线版本**:
+  - BaseOS: `dengzhan007/BaseOS-MultiFrontend-PocketAIS` `main` @ `ecdec2659696df62b2ec75b2b6eb9b284925ce62`（PR #59，已通过实机验收）
+  - FluxUI: `dengzhan007/FluxUI` `main` @ `e9a8a6394b699adb1d3aef21a8d621e4b77aba5b`（[PR #90](https://github.com/dengzhan007/FluxUI/pull/90) 已合并）
+- **目标 CI 产物**:
+  - `fluxui-pocket-ais`（`main` CI Run #539：[https://github.com/dengzhan007/FluxUI/actions/runs/51747885941](https://github.com/dengzhan007/FluxUI/actions/runs/51747885941)；若仍在构建中，可直接使用同源码且已全绿的 PR #90 Run #538 产物：[https://github.com/dengzhan007/FluxUI/actions/runs/51746626667](https://github.com/dengzhan007/FluxUI/actions/runs/51746626667)）
+- **Safety Boundary**:
+  - **严禁写入内置 eMMC (`/dev/mmcblk0`)**，所有部署与日志操作仅限 TF 卡 (`/dev/mmcblk1`)。
+  - 本次验证直接使用 CI 产物，**无需本地重新编译**。
 
-## 1. 部署方式（本次需同时更新 `.aisupd` 与 U-Boot）
+---
 
-> 本次改动同时涉及 U-Boot（`0011` 补丁）、内核（Stage 4B）和用户态（`baseos-init`）。仅升级 `.aisupd` 不会更新 TF 卡前 16 MiB 的 U-Boot 扇区，因此请按以下二选一部署：
+## 1. 部署方式
 
-- **方式 A（推荐，保数据无损验证 A + B(U-Boot) + C）**：
-  1. 下载 Run #206 的 `baseos-pocket-ais-update-206`（`.aisupd`），推送并执行 A/B 升级与确认。
-  2. 下载 Run #206 的 `baseos-pocket-ais-uboot-boot-206` 中的 `rk3562-uboot-16m.bin`，确认目标设备为 TF 卡 **`/dev/mmcblk1`**（**绝不能是 `/dev/mmcblk0`**）后按既有流程刷写前 16 MiB U-Boot 区域并 `sync`。
-  3. 备注：方式 A 保留原 `/boot` FAT32 簇大小；若想同时测 4 KiB 簇加速，可选方式 B。
-- **方式 B（全量镜像，完整验证 A + B(U-Boot + 4 KiB FAT32) + C）**：
-  - 使用 Run #206 的 `baseos-pocket-ais-image-206` 全量写入测试 TF 卡。
-- **部署后版本确认**：
-  ```sh
-  adb shell 'cat /etc/baseos-release; cat /proc/cmdline; uname -a'
-  ```
-  确认 `BASEOS_BUILD=d6bff922f357b48a355d48604e3010f1df668837` 且 `uImage.lz4` 尺寸为 `7,733,529` 字节。
+1. 保持 TF 卡上已验收的 BaseOS PR #59 (`ecdec265`) 系统不变。
+2. 下载上述 CI 中的 `fluxui-pocket-ais` 产物包，将旧版 `/opt/fluxui/bin/fluxui` 备份至 `/mnt/sdcard/_bak_frontends_verify/fluxui-pr89.bak` 后原子替换新版 `fluxui`，执行 `sync` 后重启。
+3. 本次 PR #90 改动范围：
+   - **启动期全速升频 (`PerfContext::Boot`)**：在 `main.rs` UI 启动最前端立即切入 `PerfContext::Boot`（`PerfProfile::Max`：CPU 2016 MHz / GPU 900 MHz / DMC 798 MHz），全程覆盖目录加载、`SdlVideo::open`、`state`、`first_render` 与启动交接，直到 `ui/mod.rs` 执行 `drop(boot_handoff);` 后再回落 `PerfContext::Menu`（`PowerSave`）。
+   - **UI 着色器持久化 `glProgramBinary` 磁盘缓存**：`sdl2/gles2.rs` 基于 `GL_VENDOR | GL_RENDERER | GL_VERSION | VERTEX_SHADER_SRC | UI_FRAGMENT_SHADER_SRC` 生成 FNV-1a 64-bit 键，在 GLES 3.0 核心或 `OES_get_program_binary` 可用时读写磁盘缓存（`.tmp` + `rename` 原子落盘，失配/损坏无感回退编译），并在 `boot_timing_detail` 输出 `ui_shader={}ms(hit|miss)`。
+   - **声明式 `rest_ms` 细项拆分与 `cover_ms` 接入**：`ui/boot_fx.rs` & `ui/render.rs` 在保留 `rest_ms` 汇总值与 `FluxUI boot_timing:` 行格式 100% 不变的前提下，为 `mode=decl` 新增 `decl=(img=.. icon=.. text=.. keys=.. rect=.. pill=.. ov=..)` 子打点，并将 `cover_ms`/`cover_count` 接入声明式 `MediaStage` 与 `Grid`/`Carousel` 封面加载。
+
+---
 
 ## 2. 核心验收清单
 
-### 2.1 2 秒内纯净冷启实测（必测 · 核心目标）
-- [x] **拔线纯净冷启 5 次**：彻底关机 → 拔掉 USB-C 线 → 按电源键冷启至 FluxUI 主界面，连续测 5 次（每次开机后插线通过 `adb` 抓取 `/tmp/baseos-boot.log` 与 `/proc/cmdline`）。
-- [x] **关键指标核对**：
-  - 记录 5 次总冷启耗时（`before Linux` + `Linux to menu` = `total`）及**中位数**（目标 **`< 2.00 s`**，对比上轮基线 `2.09 s`）。
-  - 记录 `baseos.uboot_ts` 9 段时间戳，重点核对：
-    - `bli → chg`（第 3→4 项）：预期由 `83 ms` 降至 `~10–15 ms`（验证 `0011` `fast_skip` 生效）
-    - `chg → kern`（第 4→6 项）：验证 `7.38 MiB` `uImage.lz4` 的加载耗时
-    - `fdt → decomp`（第 7→8 项）：验证 LZ4 解压耗时
-    - U-Boot Proper 总耗时（第 9 项，上轮 `589 ms`）
-    - `Linux to menu`（上轮 `0.92 s`，验证方案 A C-init 并行挂载 + 去子进程收益）
+### A. 启动耗时与子打点实测（3× Warm Reboot + 3× Cold Boot 拔线冷启）
 
-### 2.2 关机插线离线充电验证（必测 · U-Boot `0011` 回归红线）
-- [x] **关机态直接插 USB-C 充电（不按电源键）**：实测**FAIL**——插入 USB-C 后误触发 `fast_skip` 直接开机进入 FluxUI，未进入充电动画（已实机读取 RK817 寄存器定位根因）。
-- [ ] **充电动画中长按电源键开机**：因未进入充电动画无法测试（BLOCKED）。
-- [ ] **插线关机态按电源键开机**：因关机插线直接开机无法测试（BLOCKED；仅记录到重启动/插线冷启两笔 `baseos.uboot_ts`）。
+每次启动进入主界面后，从 `/tmp/fluxui.log` 提取 **完整原文** 的 `FluxUI boot_timing:` 与 `FluxUI boot_timing_detail:` 两行日志（并顺带记录 `/mnt/sdcard/baseos-boot.log` 中的 `Startup` / `CMD19` 确认无回归）：
 
-### 2.3 Stage 4B 瘦身内核硬件功能回归（必测）
-- [x] **显示与 GPU**：MIPI-DSI 1024×768 显示、背光调节、Mali-G52 渲染与帧率正常。
-- [x] **输入与外设**：十字键/摇杆/肩键/功能键、RK817 音频输出与音量调节、RGB 摇杆灯（`baseos-ledd`）正常。
-- [x] **存储与网络**：`/data` 与 `/mnt/sdcard` 自动挂载正常（确认 `/run/sdcard-mounted` 存在）、Wi-Fi 连接正常（`aic8800` / `rk915` 模块加载正常）、USB ADB 与 UMS 存储模式切换正常。
-- [x] **游戏运行与存档**：启动任意游戏并正常退出，确认音频、画面、自动存档无异常。
+1. **启动期升频与首帧后回落验证**：
+   - 核对 `boot_timing_detail` 中的 `cpu_pre` / `cpu_post` 是否在启动期拉升至 `performance@2016MHz`（对比 PR #89 全程 `schedutil@1008MHz`）。
+   - 进入主界面静置 ~5 秒后，通过 `adb shell` 读取 CPU / GPU / DMC 当前 governor 与频率，确认 `drop(boot_handoff)` 后已正确回落至 `PerfContext::Menu`（省电档），无待机锁高频回归。
+2. **UI Shader 缓存命中与降幅验证**：
+   - **Warm #1（首启）**：预期 `ui_shader=...ms(miss)`，同时生成磁盘缓存文件；请记录实际落盘路径与文件大小（如 `$XDG_CACHE_HOME/fluxui/shaders/*.bin` 或 `$HOME/.cache/fluxui/shaders/*.bin` 或 `/tmp/fluxui-shaders/*.bin`；注意确认是否落在持久目录，断电冷启后仍能命中！）。
+   - **Warm #2 / #3 & Cold #1 / #2 / #3**：预期 `ui_shader=...ms(hit)`，重点对比 PR #89 的 `ui_shader=451–1060ms`（中位数 `932.5 ms`）与 `sdl` 中位数 `2191.5 ms`。
+   - **关键排查点**：如果 Cold #1 出现 `(miss)` 而非 `(hit)`，说明缓存目录落在了易失的 `/tmp`（因环境变量 `XDG_CACHE_HOME`/`HOME` 未指向持久分区），请在回填区明确记录 `env | grep -E 'HOME|XDG'` 与实际缓存路径，便于下轮直接修正。
+3. **声明式 `rest_ms` 瓶颈定位**：
+   - 记录 `decl=(img=.. icon=.. text=.. keys=.. rect=.. pill=.. ov=..)` 与 `cover=..ms/..`，定位 PR #89 中 `cover-gallery` 下 `rest=876–1351ms` 的真正耗时大头。
+4. **端到端体验**：
+   - 对比 PR #89 的 `uptime_ui`（`5070–6700 ms`）、`dlopen`（`826–909 ms`）、`first_render`（`949–1428 ms`）和 `total`。
 
-### 2.4 应急双启动回归（可选）
-- [ ] 开机按住 `Back` 键进入 eMMC 原厂系统正常；开机按住 `HOME` 键进入应急 UMS 正常。
+### B. 缓存容错与基础功能回归
 
-## 3. 上轮实机验收基线（BaseOS #40 / Run #201，已全项 PASS）
-- 6 次纯净启动耗时：`2.11 s` / `2.09 s` / `2.14 s` / `2.07 s` / `2.09 s` / `2.09 s`（中位数 **`2.09 s`**，`1.17 s` before Linux + `0.92 s` Linux to menu）
-- `baseos.uboot_ts=0,51,84,167,167,535,535,582,589`（U-Boot Proper **`589 ms`**，其中 `bli→chg = 83 ms`、`chg→kern = 368 ms`、`fdt→decomp = 47 ms`）
-- `FluxUI` #84（主界面/游戏内电源菜单无 `START` 闪现、直接退出不闪回主界面）及软休眠均已 PASS。
+1. **画面与色彩正常**：`miss` 首启和 `hit` 命中启动后，主界面渲染、色彩/亮度/色调（`u_bcsh` / `u_color_tint`）均无黑屏、花屏或偏色。
+2. **缓存损坏回退测试（可选，建议做 1 次）**：将缓存 `.bin` 文件截断或写入垃圾字节后重启 FluxUI，确认能无感回退 `ui_shader=...ms(miss)` 并自动覆写合法缓存，无崩溃。
+3. **手柄输入与进退游戏回归**：主界面 `evdev` 操作正常，启动并退出任意直连 libretro 游戏正常，`/tmp/fluxui.log` 无 GLES/EGL/shader 报错。
 
-## 4. 实机验收回填区（由 `Antigravity` 填写）
+---
 
-- **部署方式 & 测试包 / Commit**：
-  - 方式 A（保数据无损升级）：同时更新 `.aisupd` A/B 升级包 + TF 卡 `/dev/mmcblk1p1/uImage.lz4` + TF 卡 `/dev/mmcblk1` 扇区 `64..32767`（`rk3562-uboot-16m.bin`）；原 U-Boot 与 `uImage.lz4` 已备份至 `/mnt/sdcard/backup-uboot-pr41/`（`uboot-before-pr41.bin`、`uImage.lz4.before-pr41`）。
-  - 说明：原 Run #206（`51614442963`）因 PR #42 合入 `main` 被取消，本次使用接替的最新 `main` 构建 **`Build Pocket AIS (RK3562)` Run #208**（`51614801608`，`main` @ `0e9acd61944c643c3b42f510a33bd9853645c348`）。
-  - Run #208 产物校验与回读一致：
-    - `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114,780,160 B`，SHA256 `9d4ccb97875d88ed0f4def4e2847d4d6e7911f707d1c82059c9df696b750e73c`）
-    - `rk3562-uboot-16m.bin`（`16,744,448 B`，SHA256 `3e39f8e32e8fc276fd474c6fce1ac853a0888a9f5da2334619a2edc234a71ecf`，写入 `/dev/mmcblk1` 回读一致）
-    - `uImage.lz4`（`7,733,530 B`，SHA256 `23b39d02b2054aad1d919ef4cb25f07ae95294543967f1eb28a9b34b4f3ab556`，写入 `/dev/mmcblk1p1` 回读一致）
-  - 槽位与版本：`slot B` → **`slot A`**（`active LBA 294912, inactive LBA 819200, 524288 sectors`），`trial: none (committed)`，`BASEOS_BUILD=0e9acd61944c643c3b42f510a33bd9853645c348`，内核 `Linux pocket-ais 5.10.226 #1 SMP Thu Dec 24 15:29:42 UTC 2026 aarch64 Linux`。
-  - 确认零写入 `/dev/mmcblk0`：[x] 是
-- **2.1 2 秒内纯净冷启实测（5 次拔线冷启）**：[ ] PASS（中位数 < 2.00 s） / [x] 未达标（请附明细）
-  - 5 次拔线纯净冷启明细（来自 `/mnt/sdcard/baseos-boot.log`，`before Linux` + `Linux to menu` = `total`）：
-    1. `1.27 s` + `1.57 s` = **`2.84 s`**（第 1 次 `Linux to menu` 离群毛刺，类似上轮曾出现的 `1.55 s`）
-    2. `1.24 s` + `0.90 s` = **`2.14 s`**
-    3. `1.24 s` + `0.92 s` = **`2.16 s`**
-    4. `1.18 s` + `0.90 s` = **`2.08 s`**
-    5. `1.17 s` + `0.87 s` = **`2.05 s`**
-  - 中位数：5 次拔线冷启总耗时中位数 **`2.14 s`**（`before Linux` 中位数 `1.24 s` + `Linux to menu` 中位数 `0.90 s`；剔除第 1 次毛刺后 4 次中位数 **`2.11 s`**；未突破 `< 2.00 s`）。
-  - 对比插线启动样本（同轮 Run #208，供上游对照分析）：
-    - 升级确认重启（#0，USB 插线，`f0=0xc0, f5=0x80`）：`1.10 s` + `0.95 s` = **`2.04 s`**，`baseos.uboot_ts=0,51,83,107,107,460,460,505,513`（U-Boot Proper **`513 ms`**，较上轮 `589 ms` 省 **`76 ms`**；`bli→chg = 24 ms`、`chg→kern = 353 ms`、`fdt→decomp = 45 ms`）
-    - 关机插 USB-C 误直启（#6，`f0=0xc0, f5=0x40`）：`1.11 s` + `0.90 s` = **`2.00 s`**，`baseos.uboot_ts=0,51,84,107,107,470,470,515,522`（U-Boot Proper **`522 ms`**，较上轮省 **`67 ms`**；`bli→chg = 23 ms`、`chg→kern = 363 ms`、`fdt→decomp = 45 ms`）
-  - `uboot_abs_bi` / `uboot_kdtb_ts`：`baseos.uboot_abs_bi=436`、`baseos.uboot_kdtb_ts=39,12`（两次插线样本完全一致）。
-  - **关键观察**：`0011` + Stage 4B + 方案 A 均产生了明确收益（`bli→chg` 从 `83 ms` 降至 **`23–24 ms`**、`Linux to menu` 中位数从 `0.92 s` 降至 **`0.90 s`**、最佳 **`0.87 s`**，插线启动已贴近 **`2.00 s`**）；但**拔线冷启**下 `before Linux` 为 `1.17–1.27 s`，比插线启动（`1.10–1.11 s`）多出 ~70–160 ms（疑似无外接供电时 PMIC/DDR/SD 卡冷上电建立耗时差异，或 `baseos-boot.log` 首拍锚点波动）。另：本次方式 A 未刷 4 KiB FAT32 `/boot`。
-- **2.2 关机插线离线充电回归**：[ ] PASS / [x] FAIL
-  - 关机插线充电动画：**FAIL**——彻底关机后不按电源键直接插入 USB-C，**直接开机进入 FluxUI 主界面**，未进入关机充电动画；`/proc/cmdline` 实录 `uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:49159,display:-19`（`49159 = 0xC007`）。
-  - 充电中长按电源键开机：**BLOCKED**（未进入充电动画，无法测试）。
-  - 插线按电源键冷启：**BLOCKED**（关机插线即直接开机，无法独立测试）；参考升级重启（`f0=0xc0, f5=0x80`）`baseos.uboot_ts=0,51,83,107,107,460,460,505,513` 与插线冷启（`f0=0xc0, f5=0x40`）`baseos.uboot_ts=0,51,84,107,107,470,470,515,522`。
-- **2.3 Stage 4B 内核硬件回归（显示/GPU/音频/手柄/LED/Wi-Fi/ADB/UMS/游戏）**：[x] PASS / [ ] FAIL（备注：用户实机确认「其他正常」；自动化核验全部通过——`ARM / Mali-G52` OpenGL ES 3.2、`/dev/dri/card0`+`/dev/fb0`+背光 `204/255`、`rockchip-rk817` 声卡、`evdev=3`、`/run/baseos-led.sock`、`/run/sdcard-mounted`、`aic8800_bsp`+`aic8800_fdrv` `Not tainted`、`wlan0` `192.168.10.110/24`、电池 `100% Full 4253 mV` `usb/online=1`。）
-- **2.4 应急双启动（可选）**：[ ] PASS / [x] SKIP / [ ] FAIL
-- **发现的问题 / 日志摘要**：
-  1. **【阻断缺陷 · U-Boot `0011` 两个 RK817 寄存器 Bug】** 实机通过 `/sys/kernel/debug/regmap/0-0020/registers` 读取验证：
-     - 电源键重启插线态：`f0: c0`、`f5: 80`、`ae: 07`
-     - 关机插 USB-C 直启态：`f0: c0`、`f5: 40`、`ae: 07`
-     - **Bug 1**：RK817 `PMIC_SYS_STS (0xF0)` 的 `PLUG_IN_STS` 是 **bit6 (`0x40`)**，不是 bit1（`0x02` 为保留位恒为 `0`），导致 `!(sys_sts & 0x02)` 恒为真，离线充电被永久跳过。
-     - **Bug 2**：RK817 的 `ON_SOURCE` 寄存器地址是 **`0xF5`**（`bit7=ON_PWRON`, `bit6=ON_PLUG_IN`），`0xAE` 实际是 `TS_ADC_K`。
-     - **建议修复（`uboot/patches/0011-pocket-ais-fast-charge-skip.patch`）**：
-       ```c
-       int sys_sts = pmic_reg_read(priv->pmic, 0xf0);
-       int on_src = pmic_reg_read(priv->pmic, 0xf5);
-       bool unplugged = (sys_sts >= 0) && !(sys_sts & 0x40);
-       bool pwron_boot = (on_src >= 0) && (on_src & 0x80) && !(on_src & 0x40);
-       ```
-       修复后：`f0=0xc0, f5=0x40`（关机插线）会正常进入充电动画；拔线冷启与插线按电源键冷启（`f5=0x80`）仍保留 `fast_skip` 加速（`bli→chg ~23 ms`）。
-  2. **冷启耗时摘要**：`/tmp/fluxui.log` 无崩溃或错误（仅离网初期 SNTP 跳过，随后 `wlan0` 正常连上）。当前设备保留在 Run #208 `slot A`（`0e9acd61`），回滚备份完好位于 `/mnt/sdcard/backup-uboot-pr41/`。
+## 3. 上轮实机验收基线（FluxUI PR #89 / BaseOS PR #61，已全项 PASS）
+
+- **参考 PR**：[BaseOS-MultiFrontend-PocketAIS PR #61](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/61)
+- **BaseOS PR #59 (`ecdec265`)**：CMD19 `3–7 ms`；Cold `Startup` `1.85–1.86 s`；Warm #2/#3 `Startup` `1.91–1.98 s`。
+- **FluxUI PR #89 (`24fe1140`)（6 轮：3× Warm + 3× Cold）**：
+  - `uptime_ui`：`5070–6700 ms`（Cold `5610–5720 ms`）
+  - `sdl`：`1661–2288 ms`（中位数 **`2191.5 ms`**，Cold 中位数 `2251 ms`）
+  - `sdl_open` 子项：`dlopen=826–909ms`（中位数 `862 ms`）、`ui_shader=451–1060ms`（中位数 **`932.5 ms`**，Cold `955–1060 ms`）、`sdl_init=123–136ms`、`win_ctx=95–120ms`、`evdev=65–101ms`、`handoff_present=51–74ms`、`ui_tex=3–5ms`、`gles_dlopen=2ms`、`gles=3`
+  - `first_render`：`949–1428 ms`（`theme=cover-gallery mode=decl`：`bg=48–53ms`、`topbar=1ms`、`list=12–15ms`、`stage=0–1ms`、`cover=0ms/0`、**`rest=876–1351ms`**）
+  - `cpu_pre` / `cpu_post`：6 轮全部停留在 `schedutil@1008MHz`（GPU `300MHz`、DMC `324MHz`）
+
+---
+
+## 4. 实机验收回填区（由 Antigravity 填写）
+
+### 4.1 启动打点汇总表
+
+- **部署信息**：
+  - CI 产物：`fluxui-pocket-ais`（FluxUI `main` Run #539 / `51747885941`，commit `e9a8a6394b699adb1d3aef21a8d621e4b77aba5b`，`10,460,848` bytes）
+  - 新版 SHA256：`/opt/fluxui/bin/fluxui` = `f67da41ec10b8f6f1d7128705f523b962fe2196a3d9975420711fbc04445f81c`
+  - 旧版备份：`/mnt/sdcard/_bak_frontends_verify/fluxui-pr89.bak`（SHA256 `0cedcba66520afe0e308c58024c0d96dd8288ff564769832084131198ecfcd6a`）
+  - 安全边界确认：`/dev/root` 为 `/dev/mmcblk1p2`（TF 卡），原子替换（`fluxui.new` → `chmod 755` → `sha256sum` → `mv` → `sync`），**零写入 `/dev/mmcblk0`（内置 eMMC）**。
+- **Shader 缓存路径与持久性**：
+  - 实际落盘路径：`/mnt/sdcard/.fluxui/shader-cache/ui_shader_v1.bin`（`3708` bytes，SHA256 `66de38d7b1d7d48d2e300e900844fa57fd306e97b142c8b9fdc95cf8f91e3b6c`）
+  - 环境变量：ADB shell `HOME=/root`，FluxUI 进程 `HOME=/`（未设 `XDG_CACHE_HOME`）；因 PR #90 优先检测 `/mnt/sdcard` 并直接落盘至 TF 卡持久目录，**断电冷启 3/3 全部 `hit`**。
+- **首帧后 5s 稳态频点**：
+  - 全部 6 轮（+ 缓存损坏回退轮）在首帧静置 ~5 秒后均为：`cpu_gov=schedutil cpu_freq=1008000`、`gpu_gov=simple_ondemand gpu_freq=300000000`、`dmc_gov=dmc_ondemand dmc_freq=324000000`，确认 `drop(boot_handoff)` 后正确回落 `PerfContext::Menu`（`PowerSave`），无待机锁高频回归。
+
+| 轮次 | 模式 | `Startup` (s) | CMD19 (ms) | `uptime_start` (ms) | `uptime_ui` (ms) | `sdl` (ms) | `ui_shader` (ms / hit\|miss) | `first_render` (ms) | `cpu_pre` / `cpu_post` | 备注 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| Warm #1 | Warm | 2.80 | 4 | 2050 | 5170 | 1458 | 366 (miss) | 50 | `performance@2016MHz` / `performance@2016MHz` | 首启生成 `ui_shader_v1.bin` (3708B)；`handoff_present=43ms` |
+| Warm #2 | Warm | 2.38 | 4 | 1630 | 4190 | 1329 | 4 (hit) | 53 | `performance@2016MHz` / `performance@2016MHz` | `handoff_present=294ms`；`sdl_open=1030ms` |
+| Warm #3 | Warm | 1.92 | 3 | 1160 | **3720** | 1332 | 4 (hit) | 50 | `performance@2016MHz` / `performance@2016MHz` | `handoff_present=296ms`；`sdl_open=1034ms` |
+| Cold #1 | Cold | 1.86 | 5 | 1190 | **3740** | 1341 | 4 (hit) | 51 | `performance@2016MHz` / `performance@2016MHz` | `handoff_present=300ms`；上电→主界面约 `4.71 s` |
+| Cold #2 | Cold | 1.88 | 5 | 1210 | **3740** | 1328 | 4 (hit) | 51 | `performance@2016MHz` / `performance@2016MHz` | `handoff_present=286ms`；上电→主界面约 `4.72 s` |
+| Cold #3 | Cold | 1.89 | 5 | 1230 | **3760** | 1318 | 4 (hit) | 52 | `performance@2016MHz` / `performance@2016MHz` | `handoff_present=290ms`；上电→主界面约 `4.73 s` |
+| Corrupt Recovery | Warm | 1.99 | — | 1240 | 3850 | 1414 | 349 (miss) | 51 | `performance@2016MHz` / `performance@2016MHz` | 写入 25B 垃圾数据后重启自动回退并覆写合法 3708B（SHA256 一致）；`handoff_present=33ms` |
+
+**与 PR #89 基线核心对比：**
+- `uptime_ui`：PR #89 `5070–6700 ms`（Cold `5610–5720 ms`）→ PR #90 **`3720–4190 ms`（hit 稳定轮；Cold `3740–3760 ms`，降幅 ~1.9 s / -33%！）**
+- `sdl`：PR #89 中位数 `2191.5 ms` → PR #90 hit 稳定轮 **`1318–1341 ms`（降幅 ~860 ms）**
+- `first_render`（`cover-gallery` `mode=decl`）：PR #89 `949–1428 ms`（`rest=876–1351ms`）→ PR #90 **`50–53 ms`（`rest=4–5ms`、`bg=28–31ms`、`list=7ms`、`decl=(img=0ms icon=3–4ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms)`、`cover=0ms/0`）**——说明 PR #89 的 `rest=876–1351ms` 瓶颈几乎全部是 `1008MHz` 降频所致，启动升频后直接降到 50 ms！
+- `dlopen`：PR #89 `826–909 ms`（中位数 `862 ms`）→ PR #90 `735–766 ms`（降幅 ~100 ms）
+- BaseOS `Startup` 与 `CMD19` 无回归（Cold `1.86–1.89 s`、`CMD19=5 ms`；Warm #3 `1.92 s`、`CMD19=3 ms`；Warm #1 为替换二进制首启 `2.80 s`，与 PR #89 Warm #1 `2.82 s` 一致）。
+
+### 4.2 原始打点日志（`FluxUI boot_timing` & `FluxUI boot_timing_detail`）
+
+```text
+# Warm #1 (baseos.uboot_sd_uhs=sdr104,198,4 | Startup: 1.06 s before Linux, 1.74 s Linux to menu, 2.80 s total)
+FluxUI boot_timing: uptime_start=2050ms uptime_ui=5170ms total=3125ms (pre_ui=583ms fb0=70ms sdl=1458ms canvas=268ms state=327ms assets=0ms audio=13ms sys_web=5ms first_render=50ms crossfade=346ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1413ms (dlopen=762ms sdl_init=106ms win_ctx=81ms gles_dlopen=0ms ui_shader=366ms(miss) ui_tex=2ms evdev=93ms gles=3) handoff_present=43ms first_render=50ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Warm #2 (baseos.uboot_sd_uhs=sdr104,198,4 | Startup: 1.06 s before Linux, 1.33 s Linux to menu, 2.38 s total)
+FluxUI boot_timing: uptime_start=1630ms uptime_ui=4190ms total=2568ms (pre_ui=131ms fb0=69ms sdl=1329ms canvas=269ms state=342ms assets=0ms audio=13ms sys_web=5ms first_render=53ms crossfade=353ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1030ms (dlopen=753ms sdl_init=100ms win_ctx=80ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=87ms gles=3) handoff_present=294ms first_render=52ms (theme=cover-gallery mode=decl bg=31ms topbar=1ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Warm #3 (baseos.uboot_sd_uhs=sdr104,198,3 | Startup: 1.06 s before Linux, 0.86 s Linux to menu, 1.92 s total)
+FluxUI boot_timing: uptime_start=1160ms uptime_ui=3720ms total=2558ms (pre_ui=128ms fb0=83ms sdl=1332ms canvas=270ms state=326ms assets=0ms audio=13ms sys_web=5ms first_render=50ms crossfade=347ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1034ms (dlopen=756ms sdl_init=103ms win_ctx=81ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=85ms gles=3) handoff_present=296ms first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Cold #1 (baseos.uboot_sd_uhs=sdr104,198,5 | Startup: 0.97 s before Linux, 0.89 s Linux to menu, 1.86 s total)
+FluxUI boot_timing: uptime_start=1190ms uptime_ui=3740ms total=2555ms (pre_ui=123ms fb0=69ms sdl=1341ms canvas=269ms state=331ms assets=0ms audio=13ms sys_web=5ms first_render=51ms crossfade=349ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1038ms (dlopen=766ms sdl_init=100ms win_ctx=82ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=81ms gles=3) handoff_present=300ms first_render=51ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Cold #2 (baseos.uboot_sd_uhs=sdr104,198,5 | Startup: 0.98 s before Linux, 0.90 s Linux to menu, 1.88 s total)
+FluxUI boot_timing: uptime_start=1210ms uptime_ui=3740ms total=2537ms (pre_ui=116ms fb0=70ms sdl=1328ms canvas=269ms state=328ms assets=0ms audio=13ms sys_web=5ms first_render=51ms crossfade=352ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1040ms (dlopen=752ms sdl_init=103ms win_ctx=81ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=94ms gles=3) handoff_present=286ms first_render=50ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Cold #3 (baseos.uboot_sd_uhs=sdr104,198,5 | Startup: 0.97 s before Linux, 0.93 s Linux to menu, 1.89 s total)
+FluxUI boot_timing: uptime_start=1230ms uptime_ui=3760ms total=2531ms (pre_ui=122ms fb0=68ms sdl=1318ms canvas=269ms state=331ms assets=0ms audio=13ms sys_web=5ms first_render=52ms crossfade=348ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1026ms (dlopen=763ms sdl_init=99ms win_ctx=80ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=75ms gles=3) handoff_present=290ms first_render=51ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+
+# Corrupt Cache Recovery (25B garbage -> auto-fallback miss -> rewrote valid 3708B SHA256 66de38d7...)
+FluxUI boot_timing: uptime_start=1240ms uptime_ui=3850ms total=2614ms (pre_ui=110ms fb0=69ms sdl=1414ms canvas=269ms state=330ms assets=0ms audio=13ms sys_web=5ms first_render=51ms crossfade=349ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1376ms (dlopen=735ms sdl_init=103ms win_ctx=81ms gles_dlopen=0ms ui_shader=349ms(miss) ui_tex=2ms evdev=103ms gles=3) handoff_present=33ms first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+```
+
+### 4.3 功能回归与结论
+
+- [x] 启动期升频生效且进入主界面后正确回落 `PerfContext::Menu`
+- [x] `ui_shader` 缓存命中正常（`Warm #1` miss → 后续 5 轮含 3× Cold 全部 hit），画面与色彩无异常
+- [x] 缓存损坏自动回退验证（25B 垃圾数据 → `miss` 回退并原子覆写合法 3708B，SHA256 与原缓存完全一致）
+- [x] `decl=(img=.. icon=.. text=.. keys=.. rect=.. pill=.. ov=..)` 与 `cover=..ms/..` 已完整记录
+- [x] 手柄输入与进退游戏回归正常，`/tmp/fluxui.log` 无 GLES/EGL/shader 报错
+- **验收结论**：**`PASS`**（附 2 项高价值实机新发现供下轮优化）
+
+#### 实机新发现（供 Gemini-Web 排期）
+1. **Mali-G52 `glProgramBinary` 延迟加载现象（净省 ~95–109 ms 而非 362 ms）**：
+   - `miss` 轮：`ui_shader=349–366ms(miss)` + `handoff_present=33–43ms` = **`382–409 ms`**。
+   - `hit` 轮：`ui_shader=4ms(hit)` + `handoff_present=286–300ms` = **`290–304 ms`**。
+   - 表明 Mali-G52 GLES3 驱动把约 `250 ms` 的二进制着色器校验/管线准备延迟到了首次绘制（`handoff_present`）。后续冷启剩余最大头为 `dlopen=752–766ms`、`state=326–342ms`、`canvas=269ms`、`crossfade=347–353ms` 及上述 `handoff_present=286–300ms`。
+2. **GBA 游戏内掉帧到 57 FPS（与 PR #90 无关，系 `default_platform_perf("gba") = PowerSave` + GPU 帧混合叠加所致）**：
+   - 回归实测《逆转裁判3》（`mGBA`）在 `user.toml` 默认 `perf_profile="auto"`、`platform_filters.gba="lcd3x"`、`platform_frame_blends.gba="mix"`、`reflective_bezel=true`、`rewind_enabled=true`（48MB）下动态画面掉帧至 57 FPS 且拖影明显。
+   - 游戏中实时采样显示三项频点**全部顶死在 `PowerSave` 上限**：`cpu_freq=1008000/1008000`（`schedutil`）、`gpu_freq=400000000/400000000`（`simple_ondemand`）、`dmc_freq=528000000/528000000`（`dmc_ondemand`），SoC 温度 `50.1°C`（无过热降频）。
+   - 用户临时复测 `gba = "balanced"` 后仍反馈：**只要开启 GPU 帧混合就会在同一个位置掉帧**（已将 `user.toml` 恢复为原 `user.toml.bak`）。建议上游专项排查 `GhostPass`（GPU 帧混合 `mix`）在 Mali-G52 上的多 Pass 开销/同步瓶颈，并评估是否在启用 `lcd3x` + `mix` + `reflective_bezel` 时提升 `gba` 默认性能档或优化 `GhostPass`。
