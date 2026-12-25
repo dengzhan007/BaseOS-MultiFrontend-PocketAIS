@@ -100,7 +100,10 @@ try_aic8800_sdio() {
 	ksig="$(uname -rv 2>/dev/null || echo "$KVER")"
 	# 1. Bundled modules in rootfs (built for the running kernel — always preferred).
 	if [ -f "$MODDIR/aic8800_bsp.ko" ] && [ -f "$MODDIR/aic8800_fdrv.ko" ]; then
-		insmod_aic_sdio_pair "$MODDIR/aic8800_bsp.ko" "$MODDIR/aic8800_fdrv.ko" && return 0
+		if insmod_aic_sdio_pair "$MODDIR/aic8800_bsp.ko" "$MODDIR/aic8800_fdrv.ko"; then
+			[ -d "$MODCACHE" ] && rm -rf "$MODCACHE" 2>/dev/null || :
+			return 0
+		fi
 	fi
 	# 2. Cached patched modules on TF card /data (only if kernel signature matches).
 	if [ -f "$MODCACHE/aic8800_bsp.ko" ] && [ -f "$MODCACHE/aic8800_fdrv.ko" ]; then
