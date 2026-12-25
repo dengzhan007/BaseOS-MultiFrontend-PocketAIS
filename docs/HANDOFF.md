@@ -61,7 +61,7 @@
     - 旧版（PR #90）备份：`/mnt/sdcard/_bak_frontends_verify/fluxui-pr90.bak`（SHA256 `f67da41ec10b8f6f1d7128705f523b962fe2196a3d9975420711fbc04445f81c`）
     - 核实 `/` 挂载自 `179:98`（`/dev/mmcblk1p2` TF 卡 rootfs），`/mnt/sdcard` 为 `/dev/mmcblk1p4`，`/data` 为 `/dev/mmcblk1p3`；`/dev/mmcblk0p3` 仅 `ro` 挂载于 `/run/emmc-boot`，零写入 `/dev/mmcblk0`。
     - 测试期间临时使用的 `/data/fluxui-override/fluxui`（注入 `FLUXUI_BENCH_FPS=1 FLUXUI_TEST_HOOK=1`）已删除，原始 `user.toml`、`play_stats.toml` 及 `N 逆转裁判3[简] CGP小组.{resume.state,srm}` 已完整还原并 `sync && reboot` 回到洁净运行态。
-- **2.1 Track A — GBA 帧混合与多 Pass 实测**：[x] PASS（核心 `lcd3x + mix + reflective_bezel` 目标达成；`PowerSave` 开头动画与 `FourPass` 动画峰值仍有轻度掉帧，肉眼画质项待用户复核）
+- **2.1 Track A — GBA 帧混合与多 Pass 实测**：[x] PASS（核心 `lcd3x + mix + reflective_bezel` 目标达成，画质经用户目视确认无问题；`PowerSave` 开头动画与 `FourPass` 动画峰值仍有轻度掉帧）
   - **测试方式**：使用 `FLUXUI_BENCH_FPS=1` + `FLUXUI_TEST_HOOK=1`（`POST /api/debug/input` 启动 *N 逆转裁判3[简] CGP小组.gba* / `mGBA`），同时对比**读档续玩**与用户提示的**无存档从头播放开头动画**（`auto_load_state = false`、`auto_save_state = false`、`bios_boot_anim = true`，采样 25 秒）。
   - **`balanced` 档位（`lcd3x + mix + reflective_bezel`，CPU 600–1416 / GPU 300–600 / DMC 324–798 MHz）**：
     - 读档稳态：`eff = 59.6–59.7 FPS`（首窗含 lazy shader 编译为 `45.4 FPS`），`core = 10.56–10.77 ms`、`blit = 0.32–0.34 ms`、`submit = 0.16–0.18 ms`；CPU `1008–1416 MHz`、GPU `60–70% @ 600 MHz`、DMC `19–39% @ 528–798 MHz`。
@@ -74,7 +74,7 @@
     - `four_pass + mix`：**开头动画峰值连续 4 窗（~4s）掉至 `55.8 / 56.5 / 56.8 / 56.7 FPS`**（`core` 仅 `10.17–10.39 ms`、`blit = 0.24–0.31 ms`、`submit = 0.14–0.17 ms`，表明系 `FourPass` + `GhostPass` + `GlowPass` 叠加在 GPU 端超出 `16.74 ms` 预算），动画过后恢复 **`59.4–59.7 FPS`**（稳态 GPU `39% @ 600 MHz`、DMC `17% @ 528 MHz`）。
     - `sharp_bilinear + mix`：`eff = 58.9–59.9 FPS`（仅 1 窗 `58.9`，稳态 `59.6–59.7 FPS`），`core = 9.88–11.18 ms`、`blit = 0.22–0.33 ms`、`submit = 0.14–0.18 ms`；稳态 GPU `58% @ 600 MHz`、DMC `42% @ 798 MHz`。
     - **Lazy Shader 编译时间（无报错/无 `disabled` 降级）**：`GhostPass = 22–31 ms`、`GlowPass = 65–119 ms`、`GameShader = 247–356 ms`、`OverlayShader = 36–63 ms`、`FourPass = 141 ms`。
-    - **待用户目视复核**：ADB 无硬件截屏通道捕获 GLES3 游戏帧，故 `prev_tex` `GL_NEAREST` 清晰度、降采样 `GlowPass` 光晕噪点与边框对齐请用户在真机屏幕目视确认。
+    - **用户真机目视复核**：[x] PASS — 用户确认画质无问题。
 - **2.2 Track B — 3 次冷启动实测明细**：[x] 部分达标（并行化与 GPU crossfade 全部命中目标；但发现 `dlopen` 与并行读字体/扫卡争抢 TF 卡 I/O 导致 +325 ms 抵消，净省 ~500 ms 而非 ~850 ms）
   - *说明*：远程无法物理断电按键冷启，以下为 3 次完整 `adb shell 'sync && reboot'` + 1 次还原后洁净重启（#4）+ 热页缓存对照。
   - **关键指标汇总表**：
@@ -87,11 +87,11 @@
     | **Reboot #4 (还原后)** | 1630ms | 3660ms | **2037ms** | 130ms | 81ms | 1568ms (1266+299) | **1072ms** | **0ms** | **0ms** | **2ms** | 50ms | **184ms** | **2ms(hit)** | 1.30s |
     | 热缓存对照 (×3) | — | — | **510–537ms** | 26–52ms | 63–66ms | 161–178ms (109–131+34–51) | **23ms** | 13–39ms | 0ms | 0ms | 46–52ms | **184–188ms** | **0ms(hit)** | — |
   - **静置 5–10s 后三频回落**：全部正常回落至 CPU `schedutil @ 1008000 kHz`、GPU `simple_ondemand @ 300000000 Hz`、DMC `dmc_ondemand @ 324000000 Hz`。
-  - **肉眼观感（GPU crossfade 流畅度、有无黑帧/闪屏）**：`crossfade=184ms`（热/冷一致，相比 CPU 基线 `347–353ms` 稳定提速 ~165ms，约等于 `upload` + 10 帧 vsync），待用户物理断电冷启时肉眼确认丝滑度与无黑帧。
-- **2.3 基础功能回归**：[x] 部分验证（自动化通过；物理手柄体感/暂停菜单待用户抽检）
+  - **肉眼观感（GPU crossfade 流畅度、有无黑帧/闪屏）**：`crossfade=184ms`（热/冷一致，相比 CPU 基线 `347–353ms` 稳定提速 ~165ms，约等于 `upload` + 10 帧 vsync）；[x] **用户真机确认无黑帧**。
+- **2.3 基础功能回归**：[x] PASS（自动化 + 用户手持确认通过）
   - 每次启动均正确打开 `evdev=3`（`rk805 pwrkey` / `adc-keys` / `rk3562-joystick` 节点均就绪）。
   - 通过 `GET /api/debug/screenshot` 抓帧目视检查 `cover-gallery` 主界面首帧（430 KB PNG）：字体、图标、封面卡片、底栏按键提示渲染完整清晰，无缺图/错位/黑块。
-  - 通过 `POST /api/debug/input` 触发 GBA 游戏启动全程正常、无崩溃；物理按键实时响应、暂停菜单与 HUD 退回主界面请用户在手持端顺手抽检。
+  - 通过 `POST /api/debug/input` 触发 GBA 游戏启动全程正常、无崩溃；[x] 用户手持确认按键响应正常。
 - **发现的问题 / 日志摘要**：
   1. **【重要根因发现 · 供 PR #92 优化】并行启动导致 `dlopen` 从 `755 ms` 涨至 `1072–1095 ms`（+325 ms）**：
      - 4 次冷/重启下 `dlopen` 稳定为 `1072–1095 ms`，而热页缓存下仅 **`23 ms`**；`canvas=0ms`、`state=2ms`、`evdev=0ms`、`crossfade=184ms` 全部达标。
