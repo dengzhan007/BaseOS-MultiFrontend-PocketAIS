@@ -280,8 +280,8 @@ CONFIG_SND_SOC_DUMMY_CODEC=y
 # CONFIG_INPUT_MOUSE is not set
 # CONFIG_CRYPTO_TEST is not set
 
-# --- 11. Stage 4C: Strip VOP2/DSI2 (RK3562 DTB uses rk3562-vop + mipi-dsi), IPsec/XFRM, RAS, unused ALS ---
-# CONFIG_ROCKCHIP_VOP2 is not set
+# --- 11. Stage 4C: Strip DSI2, IPsec/XFRM, RAS, unused ALS (keep VOP2: rk3562 ff400000.vop binds rockchip-vop2) ---
+CONFIG_ROCKCHIP_VOP2=y
 # CONFIG_ROCKCHIP_DW_MIPI_DSI2 is not set
 # CONFIG_DRM_ROCKCHIP_LOGO is not set
 # CONFIG_XFRM is not set
