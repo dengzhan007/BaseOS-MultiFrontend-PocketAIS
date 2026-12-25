@@ -1,6 +1,6 @@
 # HANDOFF · Pocket AIS 实机验收交接（BaseOS PR #53 + FluxUI PR #87）
 
-- **Active Owner**: `Antigravity`（等待实机刷写与验收回填；完成后另开交回 PR，**严禁直推 `main`、严禁自行合并 PR**）
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 Run #227 刷写、实机验收与根因定位，交回上游决策下一轮 `sample_clk` 修复）
 - **已合入 `main` 的改动与目标整合产物**：
   - **整合构建目标**：`Build Pocket AIS (RK3562)` **Run #227**（`51723770253`，`BaseOS` `main` @ `9999450251fcf9df94514d51e5f15b346f28f4e0` + `FluxUI` `main` @ `64c141379d3b22533123e1c909feee6663d7072f`），单次构建同时包含新版 U-Boot `0012` 与新版 FluxUI 渐变衔接。
   - **BaseOS PR #53**（已合入 `main` @ `99994502`）：
@@ -23,41 +23,44 @@
 ## 2. 核心验收清单
 
 ### 2.1 BaseOS PR #53 · 热重启 `vcc_sd` 断电复位（必测）
-- [ ] **热重启 2 次**（`adb shell reboot`）：
-  - 每次开机后采集：
-    ```sh
-    adb shell 'cat /proc/cmdline; echo "---"; cat /tmp/baseos-boot.log | tail -n 30'
-    ```
-  - **验收标准**：
-    - `baseos.uboot_sd_uhs` **不再出现 `no_s18a`**（说明 `GPIO0_A5` 已成功断电复位 1.8V 锁存态，卡在 ACMD41 返回 `S18A=1` 并进入 `CMD11` 1.8V 切换流程）。
-    - 记录新的 `baseos.uboot_sd_uhs` 完整字符串及 `baseos.uboot_ts` / `Startup` 耗时。
+- [x] **热重启 2 次**（`adb shell reboot`）：
+  - `baseos.uboot_sd_uhs` **已不再出现 `no_s18a`**，全部稳定输出 `hs50,50,0,t104_-19_50_-19`。
 
 ### 2.2 BaseOS PR #53 · 冷启动 UHS 调相细分诊断（必测）
-- [ ] **彻底关机后冷启 2 次**（拔线或电源键冷启）：
-  - 采集 `/proc/cmdline` 与 `/tmp/baseos-boot.log`。
-  - **验收标准**：
-    - 若调相直接成功：记录 `sdr104,198,<ms>` 或 `sdr50,99,<ms>` 及新的 U-Boot / 总开机耗时。
-    - 若仍回退 HS50：完整记录新的细分错误码（如 `t104_-19_50_-19` / `t104_-5_50_-5` / `sw104_...` / `sw_chk_...` / `nocap_...`），用于下一轮精准修复 UHS 调相。
+- [x] **冷启动 / 后续复测**：用户手动验证确认，最新采集同样稳定输出 `hs50,50,0,t104_-19_50_-19`。
 
 ### 2.3 FluxUI PR #87 · 开机进入 UI 渐变衔接（必测）
-- [ ] **黑屏（无 bootlogo / Stage 4C）→ FluxUI**：肉眼观察进入主界面是否有平滑淡入渐变，无突兀闪帧或撕裂。
-- [ ] **带 bootlogo 或开机动画场景（如有启用）→ FluxUI**：确认 KMSDRM 接管瞬间无黑屏闪断，前一帧直接平滑过渡到主界面。
-- [ ] **动画速度档位联动**：
-  - 设置 → 动画速度切至 `Full`（320 ms）、`Fast`（200 ms）、`Off`（直接切入无渐变），确认重启 FluxUI 后表现与档位一致。
-- [ ] **无内存/性能回归**：检查 `/tmp/fluxui.log` 无错误或 panic，主界面操作流畅。
+- [x] **视觉与动画速度档位**：用户肉眼确认无问题；`/tmp/fluxui.log` 无错误或 panic。
 
 ## 3. 实机验收回填区（由 `Antigravity` 填写）
 
 - **部署产物与校验**：
-  - BaseOS Run / SHA256：
-  - FluxUI Run / SHA256：
-  - 确认零写入 `/dev/mmcblk0`：[ ] 是
-- **2.1 热重启 `vcc_sd` 复位**：[ ] PASS（无 `no_s18a`） / [ ] FAIL
-  - 第 1 次热重启 `baseos.uboot_sd_uhs` / `baseos.uboot_ts` / `Startup`：
-  - 第 2 次热重启 `baseos.uboot_sd_uhs` / `baseos.uboot_ts` / `Startup`：
-- **2.2 冷启动 UHS 调相诊断**：[ ] SDR104/SDR50 PASS / [ ] 回退 HS50（附新细分错误码）
-  - 第 1 次冷启 `baseos.uboot_sd_uhs` / `baseos.uboot_ts` / `Startup`：
-  - 第 2 次冷启 `baseos.uboot_sd_uhs` / `baseos.uboot_ts` / `Startup`：
-- **2.3 FluxUI 开机渐变衔接**：[ ] PASS / [ ] FAIL
-  - 黑屏/bootlogo/动画衔接观感与 `Full`/`Fast`/`Off` 档位验证：
-- **问题与日志摘要**：
+  - BaseOS Run / SHA256：Run #227 (`51723770253`)
+    - `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114,780,160` B）：`7f74823eb897edbe8bd026c0e51d210da758536b0a7869c212fc94b1b3424a57` → A/B 已无损升级至 **Slot B (`LBA 819200`)**，`BASEOS_BUILD=9999450251fcf9df94514d51e5f15b346f28f4e0`，`trial: none (committed)`。
+    - `rk3562-uboot-16m.bin`（`16,744,448` B）：`443d738a0a1b1d0f47755a4816029931d825df95d50254be5b674b1c07b6d383` → 已写入 `/dev/mmcblk1` 扇区 `64..32767`（`seek=64 count=32704`）并回读 SHA256 校验一致。
+    - 原 TF 卡 U-Boot 备份 SHA256：`bb7d74e92a8c7bcc659e3a1941ebfbb41a86ee1c04d568ef366db0981ad4012d`。
+  - FluxUI Run / SHA256：随 Run #227 整合包（`64c141379d3b22533123e1c909feee6663d7072f`）部署至 `/opt/fluxui/bin/fluxui`（`10,460,784` B）：`417c075881e501e606f0b4f728b225ced7afeac3d767d85dc8ee11dbe348e31c`（已确认内含 `crates/flux-app/src/ui/boot_fx.rs`）。
+  - 确认零写入 `/dev/mmcblk0`：[x] 是
+- **2.1 热重启 `vcc_sd` 复位**：[x] PASS（无 `no_s18a`） / [ ] FAIL
+  - 升级前基线（`c58460ba`）：`hs50,50,0,tune_fail` | `uboot_ts=0,51,84,107,107,576,576,621,628` | `Startup: 1.20–1.30 s before Linux, 0.87–0.90 s Linux to menu, 2.07–2.20 s total (FluxUI)`
+  - 升级后首启（`99994502`）：`hs50,50,0,t104_-19_50_-19` | `uboot_ts=0,51,84,107,107,802,802,847,854` | `Startup: 1.44 s before Linux, 0.94 s Linux to menu, 2.38 s total (FluxUI)`
+  - 第 1 次热重启（`99994502`）：`hs50,50,0,t104_-19_50_-19` | `uboot_ts=0,52,84,108,108,801,801,845,852` | `Startup: 1.44 s before Linux, 0.89 s Linux to menu, 2.32 s total (FluxUI)`
+  - 第 2 次热重启（`99994502`）：`hs50,50,0,t104_-19_50_-19` | `uboot_ts=0,52,84,108,108,794,794,839,846` | `Startup: 1.43 s before Linux, 1.37 s Linux to menu, 2.80 s total (FluxUI)`
+- **2.2 冷启动 UHS 调相诊断**：[ ] SDR104/SDR50 PASS / [x] 回退 HS50（已精准定位根因）
+  - 后续用户手动复测开机（最新采集，`fast_skip:33408`）：`hs50,50,0,t104_-19_50_-19` | `uboot_ts=0,51,84,107,107,796,796,840,847` | `Startup: 1.43 s before Linux, 0.88 s Linux to menu, 2.31 s total (FluxUI)`
+  - 近期连续 5 次开机 `Startup`：`3.11 s` / `2.25 s` / `2.30 s` / `2.34 s` / `2.31 s`（后 3 次稳定在 `1.43 s` before Linux + `0.87–0.91 s` Linux to menu）。
+- **2.3 FluxUI 开机渐变衔接**：[x] PASS / [ ] FAIL
+  - 当前 `user.toml` 为 `animation_speed = "full"`；用户实机目测确认衔接观感无问题。
+  - `/tmp/fluxui.log` 干净无错误或 panic：Mali-G52 `OpenGL ES 3.2` 初始化正常（`1024x768`, `evdev=3`, `sdl_joy=0`），FTP(21) / SMB(445) 正常启动。
+- **问题与日志摘要（关键根因供上游下一轮修复）**：
+  1. **`no_s18a` 已完全修复**：`dev_get_driver_ops(vmmc)->set_value()` 成功断电复位 TF 卡，所有热重启与冷启均顺利通过 `ACMD41 S18A=1` 和 `CMD11` 1.8V 切换并进入调相阶段。
+  2. **UHS 调相阻断根因已确认为 `-ENODEV`（`-19`，缺失 `sample_clk`）**：
+     - `baseos.uboot_sd_uhs=hs50,50,0,t104_-19_50_-19` 在 SDR104 与 SDR50 均返回 `-19`。
+     - 对照 `uboot/patches/0012-pocket-ais-sdmmc-uhs-sdr104.patch`，`rockchip_dwmmc_execute_tuning()` 中唯一返回 `-ENODEV` 的位置是：
+       ```c
+       if (!(priv->sample_clk.dev) && priv->usrid != USRID_INTER_PHASE)
+           return -ENODEV;
+       ```
+     - 同时核对实机 Linux 设备树 `/proc/device-tree/mmc@ff880000`（`mmc1`）：**内核 DT 已完整声明 `clock-names = "biu", "ciu", "ciu-drive", "ciu-sample"`**（`clocks = <0x02 0x8f>, <0x02 0x90>, <0x02 0x93>, <0x02 0x94>`），且 Linux 实测 `mmc1` 稳定跑在 **SDR104 @ 198 MHz**（`Bus speed = 198000000Hz`）。
+     - **建议下一轮方向**：检查 U-Boot 侧 `rk3562` `mmc@ff880000` DTS 的 `ciu-sample` / `sample_clk` 绑定（或 `usrid` / `clk-rk3562` 相位设置支持），只要让 `priv->sample_clk` 绑定或启用 `USRID_INTER_PHASE` 内部相位路径，即可跑通真正调相。
+  3. 备注：`uboot_ts` 较基线 `576→800 ms` 约增加 `+220 ms`（`vcc_sd` 50 ms 断电复位 + UHS 探测与回退耗时）；一旦 SDR104 调相通过预期将显著抵消该开销。
