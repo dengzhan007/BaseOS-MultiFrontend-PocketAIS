@@ -1,0 +1,544 @@
+diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
+index 638e25c..1e0fe3f 100644
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -1639,6 +1639,16 @@ char *board_fdt_chosen_bootargs(void *fdt)
+ 			 baseos_ts_kdtb_live);
+ 		env_update("bootargs", ts_arg);
+ 	}
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	{
++		extern char baseos_sd_uhs_status[64];
++		char uhs_arg[96];
++
++		snprintf(uhs_arg, sizeof(uhs_arg), "baseos.uboot_sd_uhs=%s",
++			 baseos_sd_uhs_status);
++		env_update("bootargs", uhs_arg);
++	}
++#endif
+ 	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */
+ 	bootargs_add_android(verbose);
+ 
+diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
+index 08dd85a..9c42bea 100644
+--- a/board/rockchip/evb_rk3562/evb_rk3562.c
++++ b/board/rockchip/evb_rk3562/evb_rk3562.c
+@@ -9,6 +9,10 @@
+ #include <dm/uclass.h>
+ #include <asm/gpio.h>
+ #include <asm/io.h>
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++#include <mmc.h>
++#include <power/regulator.h>
++#endif
+ #include <dwc3-uboot.h>
+ #include <usb.h>
+ 
+@@ -73,6 +77,48 @@ static void pocket_ais_early_power_led_on(void)
+ 	}
+ }
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++static void pocket_ais_upgrade_sd_uhs(void)
++{
++	struct udevice *vqmmc = NULL;
++	struct mmc *mmc;
++	int ret;
++
++	if (regulator_get_by_platname("vccio_sd", &vqmmc) || !vqmmc) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,no_reg");
++		return;
++	}
++	mmc = find_mmc_device(1);
++	if (!mmc) {
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,no_mmc1");
++		return;
++	}
++	/* Ensure clean 3.3V starting state before re-enumerating with S18R */
++	if (regulator_get_value(vqmmc) < 3000000)
++		dwmci_rk3562_restore_voltage_3v3(mmc);
++
++	mmc->uhs_request = 1;
++	mmc->uhs_disabled = 0;
++	mmc->uhs_1v8 = 0;
++	mmc->has_init = 0;
++	mmc->init_in_progress = 0;
++	ret = mmc_init(mmc);
++	if (ret) {
++		mmc->uhs_request = 0;
++		mmc->uhs_disabled = 1;
++		mmc->uhs_1v8 = 0;
++		dwmci_rk3562_restore_voltage_3v3(mmc);
++		mmc->has_init = 0;
++		mmc->init_in_progress = 0;
++		mmc_init(mmc);
++		snprintf(baseos_sd_uhs_status, sizeof(baseos_sd_uhs_status),
++			 "hs50,50,0,init_%d", ret);
++	}
++}
++#endif
++
+ int rk_board_late_init(void)
+ {
+ 	pocket_ais_early_power_led_on();
+@@ -88,6 +134,9 @@ int rk_board_late_init(void)
+ 			"mmc dev 0; setenv devtype mmc; setenv devnum 0; "
+ 			"boot_android mmc 0; boot_fit; bootrkp; run distro_bootcmd");
+ 	} else {
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++		pocket_ais_upgrade_sd_uhs();
++#endif
+ 		env_set("boot_targets", "mmc1 mmc0");
+ 		/*
+ 		 * Place kernel_addr_r at 0x04000000 (64 MiB, 2 MiB aligned):
+diff --git a/drivers/clk/rockchip/clk_rk3562.c b/drivers/clk/rockchip/clk_rk3562.c
+index e3a0f94..c2cb7b9 100644
+--- a/drivers/clk/rockchip/clk_rk3562.c
++++ b/drivers/clk/rockchip/clk_rk3562.c
+@@ -1650,9 +1650,10 @@ int rk3562_mmc_set_phase(struct clk *clk, u32 degrees)
+ 	u32 raw_value, delay;
+ 	ulong rate;
+ 
+-	rate = rk3562_clk_get_rate(clk);
+-	if (rate < 0)
+-		return rate;
++	/* Card clock is half the CRU rate due to DW_MMC internal /2 divider */
++	rate = rk3562_clk_get_rate(clk) / 2;
++	if (!rate)
++		return -EINVAL;
+ 
+ 	nineties = degrees / 90;
+ 	remainder = (degrees % 90);
+diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
+index 1a90040..0cda714 100644
+--- a/drivers/mmc/dw_mmc.c
++++ b/drivers/mmc/dw_mmc.c
+@@ -14,6 +14,9 @@
+ #include <memalign.h>
+ #include <mmc.h>
+ #include <dwmmc.h>
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++#include <power/regulator.h>
++#endif
+ #include <dm/pinctrl.h>
+ #include <dm.h>
+ #ifdef CONFIG_DM_GPIO
+@@ -420,6 +423,24 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
+ 	else
+ 		flags |= DWMCI_CMD_PRV_DAT_WAIT;
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (cmd->cmdidx == SD_CMD_SWITCH_UHS18V) {
++		u32 clkena = dwmci_readl(host, DWMCI_CLKENA);
++		int upd_to = 10000;
++
++		/* Disable auto clock-stop (LOW_PWR) before CMD11 voltage switch */
++		clkena &= ~DWMCI_CLKEN_LOW_PWR;
++		dwmci_writel(host, DWMCI_CLKENA, clkena);
++		dwmci_writel(host, DWMCI_CMD, DWMCI_CMD_PRV_DAT_WAIT |
++			     DWMCI_CMD_UPD_CLK | DWMCI_CMD_START);
++		while (dwmci_readl(host, DWMCI_CMD) & DWMCI_CMD_START) {
++			if (upd_to-- <= 0)
++				break;
++		}
++		flags |= DWMCI_CMD_VOLT_SWITCH;
++	}
++#endif
++
+ 	if (cmd->resp_type & MMC_RSP_PRESENT) {
+ 		flags |= DWMCI_CMD_RESP_EXP;
+ 		if (cmd->resp_type & MMC_RSP_136)
+@@ -699,6 +720,117 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
+ 	return 0;
+ }
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++static int dwmci_rk3562_update_clk(struct dwmci_host *host, u32 extra_flags)
++{
++	int timeout = 10000;
++
++	dwmci_writel(host, DWMCI_CMD, DWMCI_CMD_PRV_DAT_WAIT |
++		     DWMCI_CMD_UPD_CLK | DWMCI_CMD_START | extra_flags);
++	while (dwmci_readl(host, DWMCI_CMD) & DWMCI_CMD_START) {
++		if (timeout-- <= 0)
++			return -ETIMEDOUT;
++	}
++	return 0;
++}
++
++int dwmci_rk3562_switch_voltage_1v8(struct mmc *mmc)
++{
++	struct dwmci_host *host = mmc->priv;
++	struct udevice *vqmmc = NULL;
++	struct mmc_cmd cmd;
++	u32 uhs;
++	ulong start;
++	int err;
++
++	err = regulator_get_by_platname("vccio_sd", &vqmmc);
++	if (err || !vqmmc)
++		return -ENODEV;
++
++	memset(&cmd, 0, sizeof(cmd));
++	cmd.cmdidx = SD_CMD_SWITCH_UHS18V;
++	cmd.cmdarg = 0;
++	cmd.resp_type = MMC_RSP_R1;
++#ifdef CONFIG_DM_MMC
++	err = dwmci_send_cmd(mmc->dev, &cmd, NULL);
++#else
++	err = dwmci_send_cmd(mmc, &cmd, NULL);
++#endif
++	if (err)
++		return err;
++	if (cmd.response[0] & 0xfff80000)
++		return -EIO;
++
++	/* Card must drive DAT[3:0] low after accepting CMD11 */
++	start = get_timer(0);
++	while (!(dwmci_readl(host, DWMCI_STATUS) & DWMCI_BUSY)) {
++		if (get_timer(start) > 5)
++			return -EIO;
++	}
++
++	/* Stop SD clock while keeping DWMCI_CMD_VOLT_SWITCH set */
++	dwmci_writel(host, DWMCI_CLKENA, 0);
++	err = dwmci_rk3562_update_clk(host, DWMCI_CMD_VOLT_SWITCH);
++	if (err)
++		return err;
++
++	/* Switch RK817 vccio_sd (LDO_REG5) + DW_MMC UHS_REG to 1.8V */
++	err = regulator_set_value(vqmmc, 1800000);
++	if (err)
++		return err;
++	uhs = dwmci_readl(host, DWMCI_UHS_REG) | DWMCI_UHS_18V;
++	dwmci_writel(host, DWMCI_UHS_REG, uhs);
++
++	/* SD 3.0 spec: >= 5 ms clock-off / voltage settle period */
++	mdelay(10);
++
++	/* Restart SD clock (still with DWMCI_CMD_VOLT_SWITCH) */
++	dwmci_writel(host, DWMCI_CLKENA, DWMCI_CLKEN_ENABLE);
++	err = dwmci_rk3562_update_clk(host, DWMCI_CMD_VOLT_SWITCH);
++	if (err)
++		return err;
++
++	/* Card must release DAT[3:0] high within 1 ms (poll up to 20 ms) */
++	mdelay(1);
++	start = get_timer(0);
++	while (dwmci_readl(host, DWMCI_STATUS) & DWMCI_BUSY) {
++		if (get_timer(start) > 20)
++			return -ETIMEDOUT;
++	}
++
++	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
++	return 0;
++}
++
++void dwmci_rk3562_restore_voltage_3v3(struct mmc *mmc)
++{
++	struct dwmci_host *host = mmc->priv;
++	struct udevice *vqmmc = NULL, *vmmc = NULL;
++	u32 uhs;
++
++	dwmci_writel(host, DWMCI_CLKENA, 0);
++	dwmci_rk3562_update_clk(host, 0);
++
++	uhs = dwmci_readl(host, DWMCI_UHS_REG) & ~DWMCI_UHS_18V;
++	dwmci_writel(host, DWMCI_UHS_REG, uhs);
++
++	if (!regulator_get_by_platname("vccio_sd", &vqmmc) && vqmmc)
++		regulator_set_value(vqmmc, 3300000);
++
++	/* Power-cycle vcc_sd (GPIO0_A5) so a 1.8V-latched card resets to 3.3V */
++	if (!regulator_get_by_platname("vcc_sd", &vmmc) && vmmc) {
++		regulator_set_enable(vmmc, false);
++		mdelay(25);
++		regulator_set_enable(vmmc, true);
++		mdelay(25);
++	}
++
++	dwmci_wait_reset(host, DWMCI_RESET_ALL);
++	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
++	dwmci_setup_bus(host, mmc->cfg->f_min);
++}
++#endif
++
+ #ifdef CONFIG_DM_MMC
+ static bool dwmci_card_busy(struct udevice *dev)
+ {
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+index d7b9bcf..94d6ed7 100644
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -497,11 +497,21 @@ static int mmc_go_idle(struct mmc *mmc)
+ }
+ 
+ #ifndef CONFIG_MMC_USE_PRE_CONFIG
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++extern u32 baseos_cntvct_ms(void);
++char baseos_sd_uhs_status[64] = "none";
++#endif
++
+ static int sd_send_op_cond(struct mmc *mmc)
+ {
+ 	int timeout = 1000;
+ 	int err;
+ 	struct mmc_cmd cmd;
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	bool try_uhs = mmc->uhs_request && !mmc->uhs_disabled;
++
++	mmc->uhs_1v8 = 0;
++#endif
+ 
+ 	while (1) {
+ 		cmd.cmdidx = MMC_CMD_APP_CMD;
+@@ -526,8 +536,13 @@ static int sd_send_op_cond(struct mmc *mmc)
+ 		cmd.cmdarg = mmc_host_is_spi(mmc) ? 0 :
+ 			(mmc->cfg->voltages & 0xff8000);
+ 
+-		if (mmc->version == SD_VERSION_2)
++		if (mmc->version == SD_VERSION_2) {
+ 			cmd.cmdarg |= OCR_HCS;
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++			if (try_uhs)
++				cmd.cmdarg |= OCR_XPC | OCR_S18R;
++#endif
++		}
+ 
+ 		err = mmc_send_cmd(mmc, &cmd, NULL);
+ 
+@@ -562,6 +577,28 @@ static int sd_send_op_cond(struct mmc *mmc)
+ 	mmc->high_capacity = ((mmc->ocr & OCR_HCS) == OCR_HCS);
+ 	mmc->rca = 0;
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (try_uhs && mmc->version == SD_VERSION_2) {
++		if (mmc->ocr & OCR_S18R) {
++			err = dwmci_rk3562_switch_voltage_1v8(mmc);
++			if (!err) {
++				mmc->uhs_1v8 = 1;
++			} else {
++				snprintf(baseos_sd_uhs_status,
++					 sizeof(baseos_sd_uhs_status),
++					 "hs50,50,0,v18_%d", err);
++				mmc->uhs_disabled = 1;
++				dwmci_rk3562_restore_voltage_3v3(mmc);
++				return -EAGAIN;
++			}
++		} else {
++			snprintf(baseos_sd_uhs_status,
++				 sizeof(baseos_sd_uhs_status),
++				 "hs50,50,0,no_s18a");
++		}
++	}
++#endif
++
+ 	return 0;
+ }
+ #endif
+@@ -2086,12 +2123,70 @@ static int mmc_startup(struct mmc *mmc)
+ 		if (err)
+ 			return err;
+ 
+-		if (mmc->card_caps & MMC_MODE_HS)
+-			tran_speed = MMC_HIGH_52_MAX_DTR;
+-		else
+-			tran_speed = MMC_HIGH_26_MAX_DTR;
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++		if (mmc->uhs_1v8 && (mmc->card_caps & MMC_MODE_4BIT)) {
++			ALLOC_CACHE_ALIGN_BUFFER(uint, sw_stat, 16);
++			u32 t0 = baseos_cntvct_ms();
++			u32 caps = 0;
++			bool uhs_ok = false;
++
++			err = sd_switch(mmc, SD_SWITCH_CHECK, 0, 0xf,
++					(u8 *)sw_stat);
++			if (!err)
++				caps = __be32_to_cpu(sw_stat[3]);
++
++			if (!err && (caps & SD_UHS_SDR104_SUPPORTED)) {
++				err = sd_switch(mmc, SD_SWITCH_SWITCH, 0, 3,
++						(u8 *)sw_stat);
++				if (!err &&
++				    ((__be32_to_cpu(sw_stat[4]) >> 24) & 0xf) == 3) {
++					mmc_set_timing(mmc, MMC_TIMING_UHS_SDR104);
++					mmc_set_clock(mmc, 200000000);
++					if (mmc_execute_tuning(mmc) == 0) {
++						snprintf(baseos_sd_uhs_status,
++							 sizeof(baseos_sd_uhs_status),
++							 "sdr104,198,%u",
++							 baseos_cntvct_ms() - t0);
++						uhs_ok = true;
++					}
++				}
++			}
++
++			if (!uhs_ok && (caps & SD_UHS_SDR50_SUPPORTED)) {
++				mmc_set_timing(mmc, MMC_TIMING_SD_HS);
++				mmc_set_clock(mmc, MMC_HIGH_52_MAX_DTR);
++				err = sd_switch(mmc, SD_SWITCH_SWITCH, 0, 2,
++						(u8 *)sw_stat);
++				if (!err &&
++				    ((__be32_to_cpu(sw_stat[4]) >> 24) & 0xf) == 2) {
++					mmc_set_timing(mmc, MMC_TIMING_UHS_SDR50);
++					mmc_set_clock(mmc, 100000000);
++					if (mmc_execute_tuning(mmc) == 0) {
++						snprintf(baseos_sd_uhs_status,
++							 sizeof(baseos_sd_uhs_status),
++							 "sdr50,99,%u",
++							 baseos_cntvct_ms() - t0);
++						uhs_ok = true;
++					}
++				}
++			}
++
++			if (!uhs_ok) {
++				snprintf(baseos_sd_uhs_status,
++					 sizeof(baseos_sd_uhs_status),
++					 "hs50,50,0,tune_fail");
++				return -EAGAIN;
++			}
++		} else
++#endif
++		{
++			if (mmc->card_caps & MMC_MODE_HS)
++				tran_speed = MMC_HIGH_52_MAX_DTR;
++			else
++				tran_speed = MMC_HIGH_26_MAX_DTR;
+ 
+-		mmc_set_clock(mmc, tran_speed);
++			mmc_set_clock(mmc, tran_speed);
++		}
+ 	}
+ 
+ 	/* Fix the block length for DDR mode */
+@@ -2354,6 +2449,20 @@ int mmc_init(struct mmc *mmc)
+ 
+ 	if (!err)
+ 		err = mmc_complete_init(mmc);
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (err == -EAGAIN && mmc->uhs_request) {
++		if (mmc->uhs_1v8) {
++			mmc->uhs_1v8 = 0;
++			dwmci_rk3562_restore_voltage_3v3(mmc);
++		}
++		mmc->uhs_disabled = 1;
++		mmc->has_init = 0;
++		mmc->init_in_progress = 0;
++		err = mmc_start_init(mmc);
++		if (!err)
++			err = mmc_complete_init(mmc);
++	}
++#endif
+ 	if (err)
+ 		printf("%s: %d, time %lu\n", __func__, err, get_timer(start));
+ 
+diff --git a/drivers/mmc/rockchip_dw_mmc.c b/drivers/mmc/rockchip_dw_mmc.c
+index 276cf60..4da86d6 100644
+--- a/drivers/mmc/rockchip_dw_mmc.c
++++ b/drivers/mmc/rockchip_dw_mmc.c
+@@ -94,8 +94,16 @@ static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
+ 	{
+ 		uint target = freq;
+ 
+-		if (host->mmc && IS_SD(host->mmc) && target > 50000000)
+-			target = 50000000;
++		if (host->mmc && IS_SD(host->mmc)) {
++			uint max_sd = 50000000;
++
++			if (host->mmc->timing == MMC_TIMING_UHS_SDR104)
++				max_sd = 200000000;
++			else if (host->mmc->timing == MMC_TIMING_UHS_SDR50)
++				max_sd = 100000000;
++			if (target > max_sd)
++				target = max_sd;
++		}
+ 		ret = clk_set_rate(&priv->clk, target * 2);
+ 	}
+ #else
+@@ -319,6 +327,10 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
+ 	}
+ 
+ 	if (range_count == 0) {
++		if (priv->usrid == USRID_INTER_PHASE)
++			rockchip_mmc_set_phase(host, true, mmc->default_phase);
++		else if (priv->sample_clk.dev)
++			clk_set_phase(&priv->sample_clk, mmc->default_phase);
+ 		dev_warn(host->dev, "All phases bad!");
+ 		return -EIO;
+ 	}
+@@ -454,6 +466,10 @@ internal_phase:
+ 		if (ret)
+ 			return ret;
+ 	}
++#endif
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (priv->minmax[1] < 200000000)
++		priv->minmax[1] = 200000000;
+ #endif
+ 	dwmci_setup_cfg(&plat->cfg, host, priv->minmax[1], priv->minmax[0]);
+ 	if (dev_read_bool(dev, "mmc-hs200-1_8v"))
+diff --git a/include/dwmmc.h b/include/dwmmc.h
+index 13a691c..babdd1b 100644
+--- a/include/dwmmc.h
++++ b/include/dwmmc.h
+@@ -93,6 +93,7 @@
+ #define DWMCI_CMD_PRV_DAT_WAIT	(1 << 13)
+ #define SDMMC_CMD_INIT		(1 << 15)
+ #define DWMCI_CMD_UPD_CLK	(1 << 21)
++#define DWMCI_CMD_VOLT_SWITCH	(1 << 28)
+ #define DWMCI_CMD_USE_HOLD_REG	(1 << 29)
+ #define DWMCI_CMD_START		(1 << 31)
+ 
+@@ -132,6 +133,7 @@
+ #define DWMCI_BMOD_IDMAC_EN	(1 << 7)
+ 
+ /* UHS register */
++#define DWMCI_UHS_18V	(1 << 0)
+ #define DWMCI_DDR_MODE	(1 << 16)
+ 
+ /* quirks */
+diff --git a/include/mmc.h b/include/mmc.h
+index f88f99d..c8ffabf 100644
+--- a/include/mmc.h
++++ b/include/mmc.h
+@@ -117,9 +117,13 @@
+ /* SCR definitions in different words */
+ #define SD_HIGHSPEED_BUSY	0x00020000
+ #define SD_HIGHSPEED_SUPPORTED	0x00020000
++#define SD_UHS_SDR50_SUPPORTED	0x00040000
++#define SD_UHS_SDR104_SUPPORTED	0x00080000
+ 
+ #define OCR_BUSY		0x80000000
+ #define OCR_HCS			0x40000000
++#define OCR_XPC			0x10000000
++#define OCR_S18R		0x01000000
+ #define OCR_VOLTAGE_MASK	0x007FFF80
+ #define OCR_ACCESS_MODE		0x60000000
+ 
+@@ -601,6 +605,11 @@ struct mmc {
+ #endif
+ 	char op_cond_pending;	/* 1 if we are waiting on an op_cond command */
+ 	char init_in_progress;	/* 1 if we have done mmc_start_init() */
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	char uhs_request;	/* 1 to attempt 1.8V UHS-I SDR104/SDR50 */
++	char uhs_1v8;		/* 1 if card switched to 1.8V signaling */
++	char uhs_disabled;	/* 1 to force 3.3V HS fallback on retry */
++#endif
+ 	char preinit;		/* start init as early as possible */
+ #if CONFIG_IS_ENABLED(DM_MMC)
+ 	struct udevice *dev;	/* Device for this MMC controller */
+@@ -691,6 +700,11 @@ void mmc_destroy(struct mmc *mmc);
+ int mmc_unbind(struct udevice *dev);
+ int mmc_initialize(bd_t *bis);
+ int mmc_init(struct mmc *mmc);
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++extern char baseos_sd_uhs_status[64];
++int dwmci_rk3562_switch_voltage_1v8(struct mmc *mmc);
++void dwmci_rk3562_restore_voltage_3v3(struct mmc *mmc);
++#endif
+ int mmc_read(struct mmc *mmc, u64 src, uchar *dst, int size);
+ void mmc_set_clock(struct mmc *mmc, uint clock);
+ struct mmc *find_mmc_device(int dev_num);
