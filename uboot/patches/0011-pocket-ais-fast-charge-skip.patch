@@ -1,22 +1,24 @@
 --- a/drivers/power/charge_animation.c
 +++ b/drivers/power/charge_animation.c
-@@ -1172,6 +1172,27 @@
+@@ -1172,6 +1172,29 @@
  		return ret;
  	}
  
 +#ifdef CONFIG_ARCH_ROCKCHIP
 +	/*
-+	 * Pocket AIS fast cold-boot: read RK817 PMIC_SYS_STS (0xF0, bit1=PLUG_IN_STS)
-+	 * and RK817_ON_SOURCE (0xAE, bit7=PWRON, bit6=PLUG_IN) directly via PMIC I2C.
-+	 * On unplugged cold boot or explicit power-button boot, skip fg_rk817 probe
-+	 * and fuel_gauge_update_get_soc() (~70 ms) by returning -ENODEV so
-+	 * charge_display() exits immediately. Offline USB-C plug-in charging
-+	 * (PLUG_IN_STS=1, PLUG_IN=1, PWRON=0) continues through the normal path.
++	 * Pocket AIS fast cold-boot: read RK817 PMIC_SYS_STS (0xF0, bit6=PLUG_IN_STS)
++	 * and RK817_ON_SOURCE (0xF5, bit7=ON_PWRON, bit6=ON_PLUG_IN) directly via PMIC I2C.
++	 * Verified on Pocket AIS RK817 regmap (0-0020):
++	 *   - Power-button boot (plugged): f0=0xc0, f5=0x80 -> fast_skip
++	 *   - Unplugged cold boot:         f0 bit6=0        -> fast_skip
++	 *   - Offline USB-C plug-in:       f0=0xc0, f5=0x40 -> continue to charge animation
++	 * Skipping fg_rk817 probe and fuel_gauge_update_get_soc() saves ~60 ms on
++	 * cold boot while preserving offline USB-C charging animation.
 +	 */
 +	{
 +		int sys_sts = pmic_reg_read(priv->pmic, 0xf0);
-+		int on_src = pmic_reg_read(priv->pmic, 0xae);
-+		bool unplugged = (sys_sts >= 0) && !(sys_sts & 0x02);
++		int on_src = pmic_reg_read(priv->pmic, 0xf5);
++		bool unplugged = (sys_sts >= 0) && !(sys_sts & 0x40);
 +		bool pwron_boot = (on_src >= 0) && (on_src & 0x80) && !(on_src & 0x40);
 +
 +		if (unplugged || pwron_boot) {
