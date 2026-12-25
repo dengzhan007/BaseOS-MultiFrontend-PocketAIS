@@ -35,7 +35,7 @@
 - [x] **内存核验**：开机进入主界面后采样 `/proc/$(pidof fluxui)/status`（`VmRSS`、`RssAnon`、`RssFile`）、`smaps` 及 `/proc/$(pidof fluxui)/maps | grep fonts`，确认 3 个字体文件以 `r--p` 只读 `mmap` 映射，且 `RssAnon` 较 PR #91 直降 **`19.1 MB`**（无 18.8 MB 字体堆拷贝）。
 - [x] **渲染与交互回归**：
   - 抓帧确认主界面（`cover-gallery`）中文游戏名、底栏按键符号、系统设置菜单文字渲染清晰，无缺字/方框/错位/崩溃。
-  - 确认开机 `evdev=3`（`/dev/input/event{0,1,3,4}` 已打开）；通过 `/api/debug/input` 回归菜单与 GBA 游戏启动正常；**物理手柄手感与实机游戏退出返回主界面待用户手持补充确认**。
+  - 确认开机 `evdev=3`（`/dev/input/event{0,1,3,4}` 已打开）；用户手持确认物理按键响应正常、3 次游戏进出返回主界面无异常（`resume.state` 与 SRAM 正常保存）。
 
 ## 3. 上轮实机验收基线（FluxUI PR #91 / BaseOS PR #63，Run #541）
 - **冷/重启正常样本（Reboot #2 / #3 / #4）**：
@@ -66,7 +66,7 @@
   - 单位均为 `ms`；`baseos-boot.log` 同期记录：Reboot #1 `1.74 s Linux to menu / 2.80 s total`、Cold Boot #2 `0.88 s / 1.84 s`、Reboot #3 `0.92 s / 1.97 s`。
   - **I/O 错峰子项达标**：`dlopen` 从 `1072–1095 ms` 降至 **`739–757 ms`**（收回 **`~325–356 ms`**）；`sdl_init + win_ctx + hp` 由 `~486 ms` 略增至 `~564–575 ms`（`+83 ms`，并发隐藏 `Canvas::new()` / `AppState::new()` 的预期成本），净 `sdl` 从 `1568–1583 ms` 降至 **`1317–1345 ms`**（净省 **`~245–265 ms`**）；`canvas=0ms / state=2ms / evdev=0ms` 仍完整隐藏；热页缓存 `total=474–495 ms`（较 PR #91 的 `510–537 ms` 快 `36–63 ms`）。
   - **静置 5–10s 后三频回落**：[x] 正常（启动期 `cpu_pre/cpu_post=performance@2016MHz`；静置采样：Reboot #1 `uptime=7.28s` CPU `schedutil@1008MHz` / DMC `324MHz` / GPU `300MHz`；Reboot #3 `uptime=10.13s` CPU `schedutil@816MHz` / DMC `324MHz` / GPU `300MHz`；`uptime=23.53s` 仍稳在 DMC `324MHz` / GPU `300MHz` / CPU `schedutil@1008MHz`；软休眠时可降至 `powersave@408MHz`）。
-- **2.2 字体 `mmap` 内存与渲染回归**：[x] PASS（物理按键手感与游戏退出待用户手持补充确认）
+- **2.2 字体 `mmap` 内存与渲染回归**：[x] PASS
   - `VmRSS` / `RssAnon` / `RssFile` 与 `maps` 字体映射确认：
 
 | 指标 | PR #91 基线（PID 231） | PR #92 Reboot #1（PID 234） | PR #92 Cold Boot #2（PID 235） | PR #92 Reboot #3（PID 233） | PR #92 热缓存 #1（PID 1779） |
@@ -91,7 +91,7 @@
       - 主界面 `cover-gallery`（`429 KB`）：顶栏中文导航、电量/时间、游戏名（`N 逆转裁判3[简] CGP小组`、`宝可梦水银FC~致150年后的你 Version1.33-fix`）、参数符号（`240×160 · 3:2`）、底栏按键提示（`A 启动 B 返回 X 搜索 Y 平台 SEL 收藏 ST 核心/云 BACK 菜单`）清晰无缺字/方框/错位。
       - 系统设置菜单（`270 KB`）：分类标题、副标题、项数、底栏 `[A] / [B / BACK]`、`Web 管理: 未联网` 渲染完整清晰。
     - `evdev=3`：日志确认 `FluxUI GLES3 ready: 1024x768 (canvas 1024x768), evdev=3, sdl_joy=0`（`/dev/input/event{0,1,3,4}` 已打开）。
-    - 游戏启动回归：通过 `POST /api/debug/input` 触发 `a` 启动 GBA《逆转裁判3》成功（`274ms` 加载，`prewarm=18ms`，`auto-loaded resume.state 430144 bytes in 9ms`，`GhostPass/GlowPass/GameShader/OverlayShader` 正常编译，DMC/GPU 分别升频至 `528MHz`/`400MHz`）。**注**：物理手柄按键手感与游戏退出返回主界面待用户手持确认。
+    - 游戏进出回归（用户手持实测确认无异常）：GBA《逆转裁判3》连续 3 次启动/退出返回主界面正常（冷加载 `274ms`、热加载 `110–120ms`，`prewarm=3–7ms`，退出均正常写出 `auto-saved resume.state` `430144–528448 bytes` 与 SRAM `32768–131072 bytes`；运行期间 `GhostPass/GlowPass/GameShader/OverlayShader` 正常编译，DMC/GPU 升频至 `528MHz`/`400MHz`）。
 - **发现的问题 / 关键日志片段**：
   1. **【核心回退定位 · 供 PR #93 修复】冷启字体只读 `mmap` 触发随机缺页风暴（`majflt=479`，`topbar=1414–1787 ms`）**：
      - 现象：冷启 `first_render` 从 PR #91 的 `50–54 ms` 飙升至 **`1514–1887 ms`**（`topbar` 独占 `1414–1787 ms`，`list` 由 `7 ms` 涨至 `34–35 ms`，`rest` 由 `4–5 ms` 涨至 `24–26 ms`，`decl.text` 由 `0–1 ms` 涨至 `13 ms`，`decl.keys` 由 `0 ms` 涨至 `8–9 ms`）。
@@ -99,17 +99,18 @@
      - 根因：PR #91 用 `fs::read` 顺序预读 18.8 MB 字体（Linux VFS 自动大块 read-ahead）；PR #92 改为 `mmap(PROT_READ, MAP_PRIVATE)` 后无顺序预取，`topbar` 首帧字形查找在 `NotoSansCJKsc-Regular.otf` 的 CFF/cmap/hmtx 表间随机跳转，触发 ~479 次同步 SD 卡（`mmc1`）major page fault，吞掉了 I/O 错峰省下的 `~250 ms` 并额外拖慢 **`~1.5 s`**。
      - **优化建议（有望直接跌破 `3.0 s`）**：保留 PR #92 的 `dlopen` 后错峰调度（实测已稳定省 `~250 ms`）与 `mmap` 低 `RssAnon` 优势，同时在 `dlopen` 完成后的后台 `Canvas::new()` 线程中增加顺序预读/提示（如 `madvise(MADV_WILLNEED)` / `readahead(fd, ...)` 或仅预热所需表区域/字形页）——理论上 `uptime_ui` 可从 `4440 ms` 降至 **`1220 + 1763 ≈ 2983 ms`**，正式突破 3 秒大关并保持 `RssAnon` `-19.1 MB`（`MADV_WILLNEED` 仅填充可回收干净页缓存 `RssFile`）。
   2. **【偶发硬件事件记录】Reboot #2 软重启卡死**：在 Reboot #1 后执行 `adb shell 'sync && reboot'` 时，设备出现黑屏、摇杆灯不亮、电源灯常亮红色，超过 90s 未重新上线，经用户长按电源键关机重启恢复（恢复后即为表内 Cold Boot #2，后续 Reboot #3 正常 18s 上线；`dmesg` 无异常）。
-  3. **【关键日志片段 · PR #92 Reboot #3（最典型冷启样本）】**：
+  3. **【游戏帧率补充反馈】均衡模式下《逆转裁判3》开头动画仍掉帧**：用户手持确认按键与游戏进出均无异常，但在**均衡模式**下《逆转裁判3》开头动画仍会出现掉帧（与 PR #91 记录的 `four_pass + mix + reflective_bezel` GPU 管线压力现象一致，供后续独立优化评估）。
+  4. **【关键日志片段 · PR #92 Reboot #3（最典型冷启样本）】**：
      ```text
      FluxUI boot_timing: uptime_start=1220ms uptime_ui=4440ms total=3231ms (pre_ui=120ms fb0=67ms sdl=1317ms canvas=0ms state=2ms assets=0ms audio=13ms sys_web=7ms first_render=1518ms crossfade=183ms first_present=0ms)
      FluxUI boot_timing_detail: sdl_open=990ms (dlopen=739ms sdl_init=141ms win_ctx=97ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=326ms first_render=1517ms (theme=cover-gallery mode=decl bg=28ms topbar=1418ms list=35ms stage=1ms cover=0ms/0 rest=24ms decl=(img=0ms icon=2ms text=13ms keys=8ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
      ```
-  4. **【关键日志片段 · PR #92 Cold Boot #2】**：
+  5. **【关键日志片段 · PR #92 Cold Boot #2】**：
      ```text
      FluxUI boot_timing: uptime_start=1190ms uptime_ui=4780ms total=3601ms (pre_ui=105ms fb0=67ms sdl=1333ms canvas=0ms state=2ms assets=0ms audio=13ms sys_web=7ms first_render=1887ms crossfade=184ms first_present=0ms)
      FluxUI boot_timing_detail: sdl_open=1001ms (dlopen=750ms sdl_init=146ms win_ctx=92ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=331ms first_render=1886ms (theme=cover-gallery mode=decl bg=29ms topbar=1787ms list=34ms stage=1ms cover=0ms/0 rest=25ms decl=(img=0ms icon=2ms text=13ms keys=9ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
      ```
-  5. **【关键日志片段 · PR #92 热页缓存对照 #1】**：
+  6. **【关键日志片段 · PR #92 热页缓存对照 #1】**：
      ```text
      FluxUI boot_timing: uptime_start=110460ms uptime_ui=110940ms total=474ms (pre_ui=13ms fb0=64ms sdl=147ms canvas=0ms state=0ms assets=0ms audio=13ms sys_web=2ms first_render=48ms crossfade=184ms first_present=0ms)
      FluxUI boot_timing_detail: sdl_open=113ms (dlopen=23ms sdl_init=81ms win_ctx=6ms gles_dlopen=0ms ui_shader=0ms(hit) ui_tex=0ms evdev=0ms gles=3) handoff_present=34ms first_render=47ms (theme=cover-gallery mode=decl bg=29ms topbar=1ms list=8ms stage=0ms cover=0ms/0 rest=2ms decl=(img=0ms icon=1ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
