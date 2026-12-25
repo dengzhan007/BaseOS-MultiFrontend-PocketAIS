@@ -1,108 +1,112 @@
-# HANDOFF · Pocket AIS 实机验收交接（FluxUI PR #95：两段式错峰——推迟 `Canvas` 字体预读至 `handoff_present` 窗口）
+# HANDOFF · Pocket AIS 实机验收交接（FluxUI PR #96：首屏高频字形按需预热 `~4.5 MB` + `crossfade` 后后台补读剩余字体）
 
-- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 Run #549 部署与实机冷启动/内存/渲染/GBA 验收并回填本文件；**未确认前禁止合并 PR**）
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 Run #552 部署与实机冷启动/内存/渲染/GBA 验收并回填本文件；**未确认前禁止合并 PR**）
 - **目标版本**：
-  - `FluxUI` `main` @ `15ee06635be77dc312b1aeb51a0458518d9daa5b`（已合入 [FluxUI PR #95](https://github.com/dengzhan007/FluxUI/pull/95)）
-  - **目标 CI 产物**：`FluxUI` CI **Run #549**（`51786821902`，`https://github.com/dengzhan007/FluxUI/actions/runs/51786821902`）中的 `Build Pocket AIS (aarch64)` 产物
+  - `FluxUI` `main` @ `ba398eec52644b4790c9ead286631225c1187f1a`（已合入 [FluxUI PR #96](https://github.com/dengzhan007/FluxUI/pull/96)）
+  - **目标 CI 产物**：`FluxUI` CI **Run #552**（`51790748463`，`https://github.com/dengzhan007/FluxUI/actions/runs/51790748463`）中的 `Build Pocket AIS (aarch64)` 产物（`fluxui-pocket-ais.zip`）
 - **核心改动摘要**：
-  - 基于 PR #94 实机定位（`dlopen` 结束后立即并发 `19.2 MB` 顺序字体预读，与主线程 `win_ctx`、`ui_shader`、`state` 争抢 TF 卡队列导致 `win_ctx` 涨 `+110 ms`、`ui_shader` 涨 `+10–20 ms`、`state` 涨 `+4–30 ms`），`crates/flux-app/src/ui/mod.rs` 的 `run_ui` 改为两段式错峰调度：
-    1. `boot_handoff.is_some()` 时，`dlopen` 结束后仅先启动 `AppState::new()`，与 `sdl_init + win_ctx + ui_shader`（`~255 ms`）并行且无 `19.2 MB` 字体 I/O 争抢；
-    2. `SdlVideo::open_with_post_dlopen_hook` 返回、主线程即将进入无磁盘 I/O 的 KMSDRM `handoff_present`（`~335–355 ms`）窗口前，再启动 `Canvas::new()` 顺序预读（`~340 ms`），实现 1:1 错峰重叠，同时保留 `mmap` 的 `-19.1 MB` `RssAnon`（`Private_Dirty = 0 kB`）与 `topbar = 1 ms`。
+  - 基于 PR #95 实机定位（`handoff_present` 本身含 `~290–300 ms` 的 `libmali`/KMSDRM 首次绘制惰性缺页，`19.2 MB` 整包字体顺序预读导致 `handoff_present` 从 `335–355 ms` 涨至 `522–545 ms`；而 `smaps` 显示冷启动首帧实际仅命中 **`4.65 MB`** 字体页），PR #96 改为两阶段按需预热：
+    1. `crates/flux-app/src/canvas.rs`：移除 `load_font_mmap_unix` 启动期全量 `19.2 MB` 顺序 `file.read`；在 `Canvas::new()` 末尾新增 `prewarm_boot_glyphs()`，仅对首屏 UI 常用字符（可打印 ASCII + 顶部/分类/底栏/统计中文与符号约 140 字）做一次 `h_advance` + `outline_glyph` 预热（仅触达 `~4.5 MB`，为 TF 卡省出 `~14.7 MB` 启动期带宽）；
+    2. `crates/flux-app/src/ui/mod.rs`：新增 `canvas.spawn_background_font_preread()`，在 `crossfade` 结束并输出 `boot_timing`（`drop(boot_handoff)`）之后，再起独立后台线程以 `POSIX_FADV_SEQUENTIAL` + `64 KiB` 栈缓冲顺序补读完整 3 个字体文件，既不阻塞冷启动，也保证后续浏览任意中文游戏列表零卡顿；同时保留 `mmap` 的 `RssAnon ~18.4 MB` 与 `Private_Dirty = 0 kB`。
 - **Safety Boundary**：
-  - **严禁向内置 eMMC `/dev/mmcblk0` 执行任何写操作**（仅允许通过 `adb` 部署到 TF 卡 `/dev/mmcblk1` 对应分区/目录，部署前先备份旧版 PR #94 `fluxui` 二进制）。
+  - **严禁向内置 eMMC `/dev/mmcblk0` 执行任何写操作**（仅允许通过 `adb` 部署到 TF 卡 `/dev/mmcblk1` 对应分区/目录，部署前先备份旧版 PR #95 `fluxui` 二进制）。
   - **禁止直推 `main`；未经用户明确确认禁止合并任何 PR。**
 
 ## 1. 部署方式
 
-1. 下载 `FluxUI` CI **Run #549**（`51786821902`）的 `Build Pocket AIS (aarch64)` 产物包（含新 `fluxui` aarch64 二进制）。
-2. 通过 `adb` 备份设备上现有 PR #94 `fluxui` 二进制（例如 `/mnt/sdcard/_bak_frontends_verify/fluxui-pr94.bak`），原子替换 `/opt/fluxui/bin/fluxui` 并 `chmod +x` + `sync`。
+1. 下载 `FluxUI` CI **Run #552**（`51790748463`）的 `Build Pocket AIS (aarch64)` 产物包（含新 `fluxui` aarch64 二进制）。
+2. 通过 `adb` 备份设备上现有 PR #95 `fluxui` 二进制（例如 `/mnt/sdcard/_bak_frontends_verify/fluxui-pr95.bak`），原子替换 `/opt/fluxui/bin/fluxui` 并 `chmod +x` + `sync`。
 3. 保留已有 shader 缓存 `/mnt/sdcard/.fluxui/shader-cache/ui_shader_v1.bin`（应继续 `hit`）。
 
 ## 2. 核心验收清单
 
 ### 2.1 冷启动耗时 & `< 3.0 s` 冲刺验证（必测 · 核心目标）
-- [x] **完整冷/重启 3 次**（外加 1 次热页缓存对照）：抓取 `/tmp/fluxui.log` 与 `/mnt/sdcard/baseos-boot.log` 中的 `boot_timing`、`boot_timing_detail` 及 `/proc/$(pidof fluxui)/stat` 中的 `majflt`。
-- [x] **关键指标对比（对比 PR #94 基线）**：
-  - `dlopen`：保持 **`~750–775 ms`**
-  - `win_ctx`：PR #94 `199–205 ms` → 目标回落至 **`~90–105 ms`**（收回 `~100–110 ms`！）
-  - `ui_shader`：PR #94 `7–25 ms` → 目标回落至 **`~3–7 ms`**（`hit`）
-  - `state` join：PR #94 `4–30 ms` → 目标回落至 **`~0–3 ms`**
-  - `canvas` join：确认 `handoff_present`（`~340 ms`）基本吃满预读（目标 **`~0–25 ms`**）
-  - `first_render`（`topbar`）：保持 **`~51–53 ms`（`topbar = 1 ms`）**，`majflt` 保持 **`~430`**
-  - FluxUI `total`：PR #94 `1955–1973 ms` → 目标压至 **`~1780–1860 ms`**
-  - `uptime_ui`：PR #94 `3120–3160 ms` → 目标冲刺 **`< 3.0 s`（`~2940–3020 ms`）**
-  - `crossfade`：`~184–187 ms` 无黑帧；静置 5–10s 后 CPU/GPU/DMC 三频正常回落。
+- [x] **完整冷/重启 3 次**（外加 2 次 `drop_caches=3` 与 1 次热页缓存对照）：抓取 `/tmp/fluxui.log` 与 `/mnt/sdcard/baseos-boot.log` 中的 `boot_timing`、`boot_timing_detail` 及 `/proc/$(pidof fluxui)/stat` 中的 `majflt`。
+- [x] **关键指标对比（对比 PR #95 基线）**：
+  - `sdl_open`：保持 **`~974–999 ms`**（`win_ctx ~91–99 ms`、`sdl_init ~120–127 ms`、`ui_shader ~4–7 ms (hit)`、`state ~2 ms`）
+  - `handoff_present`：PR #95 `522–545 ms` → 预期显著回落至 **`~330–400 ms`**（收回 `~140–200 ms`！）
+  - `canvas` join：确认仍保持 **`0 ms`**（或 `< 20 ms`）
+  - `first_render`（重点观察 `topbar`、`list`、`stage`、`text`）：确认主界面游戏标题中的非常用汉字是否引发额外缺页，以及整体是否仍保持在 **`~50–80 ms`**
+  - FluxUI `total`：PR #95 `1946–1964 ms` → 目标压至 **`~1750–1830 ms`**
+  - `uptime_ui`：PR #95 `3180 ms` → 目标冲刺 **`< 3.0 s`（`~2920–3000 ms`）**
+  - `crossfade`：`~184 ms` 无黑帧；静置 5–10s 后（后台字体补读结束后）CPU/GPU/DMC 三频正常回落至空闲态。
 
-### 2.2 字体 `mmap` 内存与基础回归（必测）
+### 2.2 字体 `mmap` 内存、后台补读与基础回归（必测）
 - [x] **内存核验**：采样 `/proc/$(pidof fluxui)/status` 与 `smaps`，确认 `RssAnon` 仍保持 **`~18.4 MB`** 且 3 个字体映射 `Private_Dirty = 0 kB`。
-- [x] **基础回归**：确认 `evdev=3`、主界面中文/符号清晰无缺字/错位；GBA 启动/退出自动存档正常。
+- [x] **基础回归**：确认 `evdev=3`、主界面中文/符号清晰无缺字/错位；进退一次 GBA 游戏确认自动读档/存档与 DVFS 切换正常，结束后还原存档与配置文件。
 
-## 3. 上轮实机验收基线（PR #94 Run #547）
-- **PR #94（Run #547）**：`uptime_ui = 3120–3160 ms`（#2/#3），`total = 1955–1973 ms`，`dlopen = 754–772 ms`，`sdl_init = 161–171 ms`，`win_ctx = 199–205 ms`，`ui_shader = 7–25 ms (hit)`，`hp = 335–355 ms`，`canvas = 0 ms`，`state = 4–30 ms`，`first_render = 51–53 ms (topbar = 1 ms)`，`majflt = 430–431`，`RssAnon = 18,360–18,376 kB`。
+## 3. 上轮实机验收基线（PR #95 Run #549）
+- **PR #95（Run #549）**：`uptime_ui = 3180 ms`（#2/#3），`total = 1946–1964 ms`，`sdl_open = 974–999 ms`（`dlopen = 741–767 ms`、`sdl_init = 120–127 ms`、`win_ctx = 91–99 ms`、`ui_shader = 4–7 ms (hit)`），`hp = 522–545 ms`（热缓存 `52 ms` / `drop_caches=3` `525 ms`），`canvas = 0 ms`，`state = 2 ms`，`first_render = 51 ms (topbar = 1 ms)`，`majflt = 431`，`RssAnon = 18,352–18,372 kB`。
 
 ## 4. 实机验收回填区（由 `Antigravity` 填写）
 
 - **部署产物与校验**：
-  - CI Run / 二进制 SHA256：`FluxUI` CI Run #549（`51786821902`，commit `15ee06635be77dc312b1aeb51a0458518d9daa5b`），`/opt/fluxui/bin/fluxui`（`10,526,448` bytes，SHA256: `e44cf95378fa4805d8c6123b50807bffafb689113cf4a24e53fcc2791e6e9b48`）；保留 `/mnt/sdcard/.fluxui/shader-cache/ui_shader_v1.bin`（`3,708` bytes，冷/热均 `hit`）。
-  - 备份路径与确认零写入 `/dev/mmcblk0`：[x] 是（旧版 PR #94 已备份至 `/mnt/sdcard/_bak_frontends_verify/fluxui-pr94.bak`，`10,526,448` bytes，SHA256: `85a7310025017b6eb88a2f0b7cfbb0ceb121ed63b022ae57efb35c52cceeb457`；`/` 为 `/dev/mmcblk1p2`、`/mnt/sdcard` 为 `/dev/mmcblk1p4`，`/run/emmc-boot`（`/dev/mmcblk0p3`）全程 `ro` 挂载，零写入 `/dev/mmcblk0`）。
-- **2.1 冷启动 3 次实测明细**：[x] 部分达标（`sdl_open` 阶段目标全部超额达成：`win_ctx=91–99ms`、`ui_shader=4–7ms(hit)`、`state=2ms`、`sdl_init=120–127ms`、`canvas=0ms`、`first_render=51ms (topbar=1ms)`、`majflt=431`；但 `handoff_present` 从 `335–355ms` 上涨至 **`522–545ms`**，几乎 1:1 抵消收益，`total` 仍为 `1946–1964ms`、`uptime_ui=3180ms`，未破 `< 3.0s`，详见下方根因定位）
-  - 汇总表（单位均为 `ms`，除 `majflt`）：
+  - CI Run / 二进制 SHA256：`FluxUI` CI Run #552（`51790748463`，commit `ba398eec52644b4790c9ead286631225c1187f1a`），`/opt/fluxui/bin/fluxui`（`10,526,448` bytes，SHA256: `26c8c3a9a6a800f87b5e7489b92d302d09921d44a74c130a4f7721236fc70279`）；保留 `/mnt/sdcard/.fluxui/shader-cache/ui_shader_v1.bin`（`3,708` bytes，所有冷/热测试均 `hit`）。
+  - 备份路径与确认零写入 `/dev/mmcblk0`：[x] 是（旧版 PR #95 已备份至 `/mnt/sdcard/_bak_frontends_verify/fluxui-pr95.bak`，`10,526,448` bytes，SHA256: `e44cf95378fa4805d8c6123b50807bffafb689113cf4a24e53fcc2791e6e9b48`；实机确认 `/` 为 TF 卡 `/dev/mmcblk1p2`、`/data` 为 `/dev/mmcblk1p3`、`/mnt/sdcard` 为 `/dev/mmcblk1p4`，`/dev/mmcblk0` 仅 `mmcblk0p3` 以 `ro` 挂载于 `/run/emmc-boot`，零写入。）
+- **2.1 冷启动 3 次实测明细**：[ ] PASS / [x] 部分达标 / [ ] FAIL
+  - 结论速览：`handoff_present` **显著回落**（冷启 `522–545 ms` → **`378–398 ms`**，收回 **`124–167 ms`**；`drop_caches=3` `525 ms` → **`394–411 ms`**，**`total = 1860–1873 ms`**），`topbar` 保持 `0–1 ms`，`canvas = 0 ms`，`state = 2 ms`；**但真冷启动 3/3 次均在 `first_render -> list` 发生 `1383–1406 ms` 回退**（`total = 3213–3642 ms`、`uptime_ui = 4410–5690 ms`、`majflt = 482` vs PR #95 的 `431`），`< 3.0 s` 暂未达成。
+  - 汇总表（单位 `ms`，除 `majflt`）：
 
-| 样本 | `uptime_start` | `uptime_ui` | `total` | `pre_ui` | `fb0` | `sdl` | `sdl_open` | `dlopen` | `sdl_init` | `win_ctx` | `ui_shader` | `hp` | `evdev` | `canvas` | `state` | `first_render` (`topbar`) | `crossfade` | `majflt` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| PR #94 冷启 #1（PID 230） | `1880` | `3830` | `1955` | `114` | `67` | `1496` | `1161` | `754` | `171` | `202` | `25 (hit)` | `335` | `0` | `0` | `21` | `51 (1)` | `184` | `430` |
-| PR #94 冷启 #2（PID 236） | `1210` | `3160` | `1965` | `107` | `66` | `1528` | `1181` | `772` | `171` | `205` | `25 (hit)` | `347` | `0` | `0` | `4` | `53 (1)` | `184` | `431` |
-| PR #94 冷启 #3（PID 233） | `1160` | `3120` | `1973` | `119` | `68` | `1497` | `1142` | `763` | `161` | `199` | `7 (hit)` | `355` | `0` | `0` | `30` | `51 (1)` | `187` | `430` |
-| PR #94 `drop_caches=3`（PID 1790） | `98390` | `100350` | `1963` | `85` | `64` | `1508` | `1169` | `797` | `138` | `212` | `15 (hit)` | `339` | `0` | `0` | `47` | `52 (1)` | `186` | `452` |
-| **PR #95 冷启 #1（PID 231）*** | `2080` | `4500` | `2433` | `587` | `66` | `1521` | **`999`** | `767` | **`120`** | **`99`** | **`5 (hit)`** | **`522`** | `0` | `0` | **`2`** | **`51 (1)`** | `184` | **`431`** |
-| **PR #95 冷启 #2（PID 232）** | `1220` | `3180` | `1964` | `117` | `67` | `1521` | **`975`** | `748` | **`121`** | **`94`** | **`4 (hit)`** | **`545`** | `0` | `0` | **`2`** | **`51 (1)`** | `184` | **`431`** |
-| **PR #95 冷启 #3（PID 230）** | `1240` | `3180` | **`1946`** | `116` | `67` | `1504` | **`974`** | `741` | **`127`** | **`91`** | **`7 (hit)`** | **`529`** | `0` | `0` | **`2`** | **`51 (1)`** | `184` | **`431`** |
-| PR #95 `drop_caches=3`（PID 1062） | `34450` | `36430` | `1987` | `102` | `63` | `1542` | **`1016`** | `807` | **`100`** | **`94`** | **`7 (hit)`** | **`525`** | `0` | `0` | `23` | `51 (1)` | `184` | `453` |
-| PR #95 热页缓存（PID 835） | `27860` | `28410` | `549` | `55` | `64` | `181` | `128` | `23` | `63` | `7` | `0 (hit)` | **`52`** | `32` | `0` | `0` | `48 (1)` | `183` | `0` |
+    | 样本 | `uptime_start` | `uptime_ui` | `total` | `pre_ui` | `fb0` | `sdl` | `sdl_open` | `dlopen` | `sdl_init` | `win_ctx` | `ui_shader` | `hp` | `canvas` | `state` | `first_render` (`topbar`/`list`/`stage`/`text`) | `crossfade` | `majflt` |
+    | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: |
+    | PR #95 基线（#2/#3） | ~1240 | 3180 | 1946–1964 | 116 | 67 | 1504–1521 | 974–999 | 741–767 | 120–127 | 91–99 | 4–7 (hit) | 522–545 | 0 | 2 | 51 (`1`/`7`/`0`/`0`) | 184 | 431 |
+    | PR #96 冷启 #1（PID 229） | 2050 | 5690 | 3642 | 596 | 66 | 1347 | 968 | 742 | 123 | 93 | 3 (hit) | **378** | 0 | 2 | **1426** (`0`/`1383`/`0`/`0`) | 183 | 482 |
+    | PR #96 冷启 #2（PID 235） | 1220 | 4430 | 3213 | 117 | 66 | 1387 | 989 | 762 | 122 | 94 | 3 (hit) | **398** | 0 | 2 | **1432** (`0`/`1389`/`0`/`0`) | 186 | 482 |
+    | PR #96 冷启 #3（PID 232） | 1200 | 4410 | 3219 | 108 | 79 | 1372 | 985 | 762 | 123 | 89 | 4 (hit) | **387** | 0 | 2 | **1451** (`1`/`1406`/`0`/`0`) | 184 | 482 |
+    | PR #96 `drop_caches=3` #1（PID 1253） | 52880 | 54730 | **1860** | 93 | 64 | 1423 | 1029 | 810 | 109 | 99 | 4 (hit) | **394** | 0 | 2 | 72 (`1`/`28`/`0`/`0`) | 184 | 504 |
+    | PR #96 `drop_caches=3` #2（PID 1733） | 80650 | 82520 | **1873** | 106 | 63 | 1424 | 1013 | 803 | 102 | 96 | 3 (hit) | **411** | 0 | 2 | 72 (`0`/`28`/`0`/`0`) | 185 | 504 |
+    | PR #96 热页缓存（PID 879） | 32760 | 33260 | **501** | 42 | 64 | 147 | 112 | 23 | 62 | 6 | 0 (hit) | **34** | 0 | 0 | 47 (`0`/`7`/`0`/`0`) | 183 | 0 |
 
-  > *注：PR #95 冷启 #1 为替换二进制后的首次启动，因 ext4/fs 日志回放导致 `pre_ui=587ms`；冷启 #2/#3 恢复常态 `pre_ui=117/116ms`。`baseos-boot.log` 菜单耗时：冷启 #1 `1.77 s`（总 `2.84 s`），冷启 #2 `0.91 s`（总 `1.97 s`），冷启 #3 `0.93 s`（总 `1.99 s`）。*
-  - 静置 5–10s 后三频回落：[x] 正常（启动瞬间 `cpu_pre/cpu_post=performance@2016MHz`；静置采样 CPU `schedutil@1008 MHz`、DMC `dmc_ondemand@324 MHz`（偶见瞬时 `528 MHz`）、GPU `simple_ondemand@300 MHz`）。
-- **2.2 字体 `mmap` 内存与基础回归**：[x] PASS
+    > 注：`baseos-boot.log` 记录 3 次冷启 `Startup:` 为：#1 `1.06 s + 1.75 s = 2.81 s`、#2 `1.06 s + 0.91 s = 1.96 s`、#3 `1.06 s + 0.90 s = 1.96 s`（该行计时点在 FluxUI 启动交接前）。#1 为替换二进制后的首次启动，故 `pre_ui = 596 ms` 偏高，#2/#3 已恢复 `108–117 ms`。`evdev` 探测耗时冷启及 `drop_caches=3` 均为 `0 ms`（热页缓存重启为 `17 ms`）。
+  - 静置 5–10s 后三频回落：[x] 正常 / [ ] 异常
+    - `uptime ~12–24 s`（后台补读后）：CPU `schedutil @ 408–816 MHz`、DMC `dmc_ondemand @ 324 MHz`、GPU `simple_ondemand @ 300 MHz`；继续静置进入空闲态后进一步回落至三频 `powersave`（CPU `408 MHz` / DMC `324 MHz` / GPU `300 MHz`）。
+- **2.2 字体 `mmap` 内存与基础回归**：[x] PASS / [ ] FAIL
   - `VmRSS` / `RssAnon` / `RssFile` 与字体 `Private_Dirty`：
-    - 冷启 #1（PID 231）：`VmRSS=77,336 kB`、`RssAnon=18,352 kB`、`RssFile=58,984 kB`
-    - 冷启 #2（PID 232）：`VmRSS=77,352 kB`、`RssAnon=18,368 kB`、`RssFile=58,984 kB`
-    - 冷启 #3（PID 230）：`VmRSS=77,400 kB`、`RssAnon=18,372 kB`、`RssFile=59,028 kB`
-    - `drop_caches=3`（PID 1062）：`VmRSS=77,356 kB`、`RssAnon=18,368 kB`、`RssFile=58,988 kB`
-    - 热页缓存（PID 835）：`VmRSS=77,580 kB`、`RssAnon=18,392 kB`、`RssFile=59,188 kB`
-    - 3 个字体 `smaps` 映射（冷启 #1/#2/#3、`drop_caches=3` 完全一致）：
-      - `NotoSansCJKsc-Regular.otf`（`Size=16056 kB`）：`Rss=4380 kB`, `Private_Clean=4380 kB`, **`Private_Dirty=0 kB`**
-      - `NotoEmoji-Regular.ttf`（`Size=1940 kB`）：`Rss=152–196 kB`, `Private_Clean=152–196 kB`, **`Private_Dirty=0 kB`**
-      - `NotoSansSymbols2-Regular.ttf`（`Size=1208 kB`）：`Rss=124 kB`, `Private_Clean=124 kB`, **`Private_Dirty=0 kB`**
+    - 冷启 #1–#3：`VmSize = 1,144,828 kB`、`VmRSS = 77,176–77,220 kB`、**`RssAnon = 18,384–18,392 kB`**、`RssFile = 58,784–58,836 kB`、`RssShmem = 0 kB`、`Threads = 16`。
+    - `drop_caches=3` #1：`VmRSS = 77,176 kB`、`RssAnon = 18,384 kB`、`RssFile = 58,792 kB`。
+    - 热页缓存：`VmRSS = 77,560 kB`、`RssAnon = 18,380 kB`、`RssFile = 59,180 kB`。
+    - 3 个字体映射（冷启 #2/#3 稳定值，均 **`Private_Dirty = 0 kB`**）：
+      - `NotoSansCJKsc-Regular.otf`（`Size=16056 kB`）：`Rss=4168 kB`, `Private_Clean=4168 kB`, **`Private_Dirty=0 kB`**（热页缓存 `4472 kB`）
+      - `NotoEmoji-Regular.ttf`（`Size=1940 kB`）：`Rss=152–196 kB`, **`Private_Dirty=0 kB`**（热页缓存 `200 kB`）
+      - `NotoSansSymbols2-Regular.ttf`（`Size=1208 kB`）：`Rss=116–124 kB`, **`Private_Dirty=0 kB`**（热页缓存 `128 kB`）
+    - 注：后台补读使用 `POSIX_FADV_SEQUENTIAL` + `file.read()` 将文件载入内核 page cache（未触发本进程 PTE 映射），因此 `smaps` 的字体 `Rss` 仅反映本进程已触达的 `~4.4–4.5 MB` 页，`RssAnon` 未增加。
   - 渲染与 `evdev=3` / GBA 交互确认：
     - `evdev=3` 就绪：`FluxUI GLES3 ready: 1024x768 (canvas 1024x768), evdev=3, sdl_joy=0`。
-    - 主界面 `cover-gallery` 抓帧目视复核（临时开启 `FLUXUI_TEST_HOOK=1` 获取 `GET /api/debug/screenshot`，`428,824 B` PNG，结束后已还原常态重启）：顶栏（`Flux 全部 最近 收藏 掌机 卡带 光盘 街机 移植`、`67% 12:53`）、标题与游戏名（`Game Boy Advance`、`1 / 5 · GBA`、`N 逆转裁判3[简] CGP小组`、`宝可梦水银FC~致150年后的你 Version1.33-fix`）、参数与统计符号（`GBA · 240×160 · 3:2 · ARM7TDMI · 60Hz`、`核心: mgba · 游玩: 7m (22 次)`、`游玩时长 7m`、`游玩次数 22 次`、`运行核心 mgba`）、底栏按键提示（`A 启动 B 返回 X 搜索 Y 平台 SEL 收藏 ST 核心/云 BACK 菜单`）均清晰锐利，零缺字/方框/错位。
-    - GBA 进退验证（*N 逆转裁判3[简] CGP小组*）：经 `POST /api/debug/input` `{"action":"confirm"}` 启动正常（`loaded SRAM (131072 bytes)`、`prewarm_ms=10ms`、`auto_load_ms=Some(3)ms`、`dim_ms=213ms`、`auto-loaded resume.state (528448 bytes) in 3ms (prewarmed)`、`GhostPass=85ms` / `GlowPass=93ms` / `GameShader=253ms` / `OverlayShader=36ms` 均正常编译、游戏态 DVFS 升至 CPU `1416 MHz` / DMC `528 MHz` / GPU `600 MHz`）；经 `SIGTERM` 退出正常触发 `auto-saved resume.state on exit (430144 bytes)`，随后已完整还原原始 `.resume.state`/`.resume.state.png`/`.srm` 与 `cloud_sync.toml`/`play_stats.toml`/`user.toml`，清理 `/tmp` 临时文件并重启常态 FluxUI（PID `2224`）。
+    - 主界面 `cover-gallery` 抓帧目视复核（临时 `FLUXUI_TEST_HOOK=1` + `adb forward tcp:18080 tcp:8080` 获取 `GET /api/debug/screenshot`，`429,189 B` PNG，已删除临时截图）：顶栏（`Flux 全部 最近 收藏 掌机 卡带 光盘 街机 移植`、`90% 13:29`）、平台与游戏卡片标题（`Game Boy Advance`、`1 / 5 · GBA`、`N 逆转裁判3[简] CGP小组`、`宝可梦水银FC~致150年后的你 Version1.33-fix`、`釉色最`）、规格与统计栏、底栏按键提示全部清晰锐利，零缺字/方框/错位。
+    - GBA 进退验证（*N 逆转裁判3[简] CGP小组*）：经 `POST /api/debug/input` `{"action":"confirm"}` 启动正常（`loaded SRAM (131072 bytes)`、`direct libretro load ok ... in 272ms`、`prewarm_ms=10ms`、`auto_load_ms=Some(3)ms`、`dim_ms=210ms`、`auto-loaded resume.state (528448 bytes) in 3ms (prewarmed)`、`GhostPass=73ms` / `GlowPass=98ms` / `GameShader=265ms` / `OverlayShader=39ms`；游戏态 DVFS 升至 CPU `schedutil @ 1416 MHz` / DMC `dmc_ondemand @ 798 MHz` / GPU `simple_ondemand @ 600 MHz`）；经 `SIGTERM` 退出正常触发 `auto-saved resume.state on exit (430144 bytes)`；随后已完整还原原始 `.resume.state`/`.resume.state.png`/`.srm` 与 `cloud_sync.toml`/`play_stats.toml`/`user.toml`，清理 `/tmp` 与端口转发并重启常态 FluxUI（PID `3939`）。
 - **发现的问题 / 关键日志片段**：
-  1. **【核心结论 #1：PR #95 的两段式错峰 100% 证实了 `win_ctx`/`sdl_init`/`ui_shader`/`state` 的争抢根因，但也证伪了“`handoff_present` 无磁盘 I/O”的假设】**：
-     - 对比 PR #94 → PR #95 冷启（#1/#2/#3）：
-       - `win_ctx`：`199–205 ms` → **`91–99 ms`**（**`-103–111 ms`** ✅）
-       - `sdl_init`：`161–171 ms` → **`120–127 ms`**（**`-40–50 ms`** ✅）
-       - `ui_shader`：`7–25 ms` → **`4–7 ms (hit)`**（**`0–21 ms` 回收** ✅）
-       - `state` join：`4–30 ms` → **`2 ms`**（**`-2–28 ms`** ✅）
-       - `sdl_open` 合计：`1142–1181 ms` → **`974–999 ms`**（**`-162–206 ms`** ✅）
-       - **但 `handoff_present`**：`335–355 ms` → **`522–545 ms`**（**`+174–198 ms`** ❌）
-       - 两者完全抵消：`sdl` 总耗时 `1496–1528 ms`（PR #94）→ **`1504–1521 ms`**（PR #95），`total` `1955–1973 ms` → **`1946–1964 ms`**（#2/#3），`uptime_ui` `3120–3160 ms` → **`3180 ms`**（#2/#3）。
-  2. **【新发现 · `handoff_present` 本身含 `~290–300 ms` 冷 I/O / 缺页开销（供 PR #96 评估）】**：
-     - 同条件对比热页缓存 vs `drop_caches=3`：热页缓存下 `handoff_present = 52 ms`（PR #94 为 `45–47 ms`），而 `drop_caches=3` 下 PR #94 为 `339 ms`、PR #95 为 **`525 ms`**（`+186 ms`）。
-     - 结合源码 `crates/flux-app/src/sdl2/mod.rs` 的 `SdlVideo::present()` 调用 `target.gles.draw_argb(...)` + `SDL_GL_SwapWindow`，冷启动首次绘制/交换会触发 `libmali` / KMSDRM / GBM 大量惰性代码页缺页（`~290–300 ms` 的 TF 卡读 I/O），因此只要仍在这个窗口并发预读全量 **`19.2 MB`** 字体，争抢只是从 `sdl_open` 平移到了 `handoff_present`。
-     - **值得关注的新线索（`smaps` 实测）**：冷启动首帧实际映射入进程 RSS 的字体页仅 **`4.65 MB`**（`NotoSansCJKsc-Regular.otf` **`4.38 MB / 15.68 MB`**、`NotoEmoji` `0.15 MB`、`NotoSansSymbols2` `0.12 MB`），而非全部 `19.2 MB`！PR #96 若改为 **只预读首帧实际命中的热点页区间（或仅预读 CJK 前部/常用页，将剩余 `~14.5 MB` 延迟到 `crossfade` 之后异步预读）**，才有可能真正砍掉 `~200–250 ms` 的无效冷启动 TF 卡读取，把 `uptime_ui` 稳压进 **`< 3.0 s`（`~2.85–2.95 s`）**。
-  3. **【关键日志片段 · PR #95 冷启 #3（PID 230）】**：
+  1. **【核心结论 #1：按需预热确实收回了 `handoff_present` 的 `124–167 ms`】**：
+     - 真冷启 `hp`：`522–545 ms`（PR #95）→ **`378–398 ms`**（PR #96，**`-124–167 ms`** ✅）。
+     - `drop_caches=3`：`hp` `525 ms` → **`394–411 ms`**，FluxUI `total` `1987 ms` → **`1860–1873 ms`**（**`-114–127 ms`** ✅）。
+     - 热页缓存：`hp` `52 ms` → **`34 ms`**，`total` `549 ms` → **`501 ms`**（**`-48 ms`** ✅）。
+  2. **【核心阻塞 #2：真冷启 `list = 1383–1406 ms` 复现（3/3 次），根因为 `BOOT_CHROME_EXTRA` 未覆盖首屏游戏标题汉字】**：
+     - 核对 PR #96 diff 与主界面截图：`BOOT_CHROME_EXTRA` 覆盖了顶栏与固定标签（故 `topbar = 0–1 ms`），但 `cover-gallery` 首屏 `GameList` 可见游戏名中的约 20 个汉字（`逆转裁判简小组宝可梦水银致年后的你釉色最` 等）**均不在 `BOOT_CHROME_EXTRA` 内**。
+     - 对照实验直接定性：
+       - **热页缓存**：`list = 7 ms`（`majflt = 0`）
+       - **`drop_caches=3`（系统空闲 `uptime = 52–80 s`）**：`list = 28 ms`（`+21 ms`，虽 `majflt = 504`）
+       - **真冷启 #1–#3（`uptime ≈ 2.8–4.2 s`）**：`list = 1383–1406 ms`（**`majflt = 482`**，较 PR #95 的 `431` 增 **`+51`**）——与 PR #93（`madvise`）当年 `topbar` 卡 **`+1.35 s`** 如出一辙。结合 `dmesg`，真冷启 `t = 2.76–3.87 s` 正处于 `dwc3` USB reset/枚举（`2.763–2.871 s`）、`mali` 初始化（`3.426 s`）、`smbd` 启动与 `/dev/mmcblk0p4` 挂载（`3.874 s`）窗口，把空闲下仅 `21 ms` 的未预热字形随机缺页放大成 **`~1.38–1.41 s`** 阻塞。
+     - **给 PR #97 的精准建议**：`AppState::new()` 在 `dlopen` 完成后仅 ~`120 ms` 即返回，完全可以在 `handoff_present` 并发窗口里，把**首屏实际要绘制的可见元素文本（含当前选中平台名 + `cover-gallery` 可见行游戏标题 + `BOOT_CHROME_EXTRA`）**一并喂给 `prewarm_boot_glyphs()`（额外只触达几十个汉字的少量字体页，仍远低于 `19.2 MB`），即可同时保住 **`hp ~380–400 ms`** 且消除 **`list = 1383–1406 ms`** 缺页毛刺，将 `total` 稳压在 **`~1800–1850 ms`**、`uptime_ui` 压进 **`~3.00–3.05 s`**。
+  3. **【关键日志片段 · PR #96 冷启 #3（PID 232）】**：
      ```text
-     FluxUI boot_timing: uptime_start=1240ms uptime_ui=3180ms total=1946ms (pre_ui=116ms fb0=67ms sdl=1504ms canvas=0ms state=2ms assets=0ms audio=13ms sys_web=5ms first_render=51ms crossfade=184ms first_present=0ms)
-     FluxUI boot_timing_detail: sdl_open=974ms (dlopen=741ms sdl_init=127ms win_ctx=91ms gles_dlopen=0ms ui_shader=7ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=529ms first_render=51ms (theme=cover-gallery mode=decl bg=28ms topbar=1ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+     FluxUI boot_timing: uptime_start=1200ms uptime_ui=4410ms total=3219ms (pre_ui=108ms fb0=79ms sdl=1372ms canvas=0ms state=2ms assets=0ms audio=13ms sys_web=5ms first_render=1451ms crossfade=184ms first_present=0ms)
+     FluxUI boot_timing_detail: sdl_open=985ms (dlopen=762ms sdl_init=123ms win_ctx=89ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=387ms first_render=1451ms (theme=cover-gallery mode=decl bg=31ms topbar=1ms list=1406ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
      ```
-  4. **【关键日志片段 · PR #95 `drop_caches=3`（PID 1062）】**：
+  4. **【关键日志片段 · PR #96 `drop_caches=3` #1（PID 1253）】**：
      ```text
-     FluxUI boot_timing: uptime_start=34450ms uptime_ui=36430ms total=1987ms (pre_ui=102ms fb0=63ms sdl=1542ms canvas=0ms state=23ms assets=0ms audio=13ms sys_web=5ms first_render=51ms crossfade=184ms first_present=0ms)
-     FluxUI boot_timing_detail: sdl_open=1016ms (dlopen=807ms sdl_init=100ms win_ctx=94ms gles_dlopen=0ms ui_shader=7ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=525ms first_render=51ms (theme=cover-gallery mode=decl bg=28ms topbar=1ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=1ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+     FluxUI boot_timing: uptime_start=52880ms uptime_ui=54730ms total=1860ms (pre_ui=93ms fb0=64ms sdl=1423ms canvas=0ms state=2ms assets=0ms audio=13ms sys_web=5ms first_render=72ms crossfade=184ms first_present=0ms)
+     FluxUI boot_timing_detail: sdl_open=1029ms (dlopen=810ms sdl_init=109ms win_ctx=99ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=394ms first_render=71ms (theme=cover-gallery mode=decl bg=28ms topbar=1ms list=28ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
      ```
-  5. **【关键日志片段 · PR #95 热页缓存（PID 835）】**：
+  5. **【关键日志片段 · PR #96 热页缓存（PID 879）】**：
      ```text
-     FluxUI boot_timing: uptime_start=27860ms uptime_ui=28410ms total=549ms (pre_ui=55ms fb0=64ms sdl=181ms canvas=0ms state=0ms assets=0ms audio=13ms sys_web=2ms first_render=48ms crossfade=183ms first_present=0ms)
-     FluxUI boot_timing_detail: sdl_open=128ms (dlopen=23ms sdl_init=63ms win_ctx=7ms gles_dlopen=0ms ui_shader=0ms(hit) ui_tex=0ms evdev=32ms gles=3) handoff_present=52ms first_render=48ms (theme=cover-gallery mode=decl bg=29ms topbar=1ms list=7ms stage=0ms cover=0ms/0 rest=2ms decl=(img=0ms icon=1ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+     FluxUI boot_timing: uptime_start=32760ms uptime_ui=33260ms total=501ms (pre_ui=42ms fb0=64ms sdl=147ms canvas=0ms state=0ms assets=0ms audio=12ms sys_web=2ms first_render=47ms crossfade=183ms first_present=0ms)
+     FluxUI boot_timing_detail: sdl_open=112ms (dlopen=23ms sdl_init=62ms win_ctx=6ms gles_dlopen=0ms ui_shader=0ms(hit) ui_tex=0ms evdev=17ms gles=3) handoff_present=34ms first_render=46ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=2ms decl=(img=0ms icon=1ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+     ```
+  6. **【关键 `dmesg` 片段（冷启 #3 真冷启动期并发事件）】**：
+     ```text
+     [    2.646468] baseos: usb adb (ewdbd) bound to fe500000.usb
+     [    2.762991] dwc3 fe500000.usb: device reset
+     [    2.859381] android_work: sent uevent USB_STATE=CONNECTED
+     [    2.871123] android_work: sent uevent USB_STATE=CONFIGURED
+     [    3.425991] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+     [    3.874023] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
      ```
