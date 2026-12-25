@@ -562,7 +562,17 @@ diff --git a/drivers/mmc/rockchip_dw_mmc.c b/drivers/mmc/rockchip_dw_mmc.c
 index 276cf60..4da86d6 100644
 --- a/drivers/mmc/rockchip_dw_mmc.c
 +++ b/drivers/mmc/rockchip_dw_mmc.c
-@@ -94,8 +94,16 @@ static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
+@@ -17,6 +17,9 @@
+ #include <asm/arch/clock.h>
+ #include <asm/arch/periph.h>
+ #include <linux/err.h>
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++#include <dt-bindings/clock/rk3562-cru.h>
++#endif
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -94,8 +97,16 @@ static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
  	{
  		uint target = freq;
  
@@ -581,16 +591,29 @@ index 276cf60..4da86d6 100644
  		ret = clk_set_rate(&priv->clk, target * 2);
  	}
  #else
-@@ -274,7 +282,7 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
+@@ -274,7 +285,20 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
  	int middle_phase, real_middle_phase;
  	ulong ts;
  
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (!(priv->sample_clk.dev) && priv->usrid != USRID_INTER_PHASE) {
++		if (clk_get_by_name(dev, "ciu-sample", &priv->sample_clk) < 0 &&
++		    clk_get_by_index(dev, 3, &priv->sample_clk) < 0 &&
++		    priv->clk.dev) {
++			priv->sample_clk.dev = priv->clk.dev;
++			priv->sample_clk.id =
++				(priv->clk.id == HCLK_SDMMC1 ||
++				 priv->clk.id == CCLK_SDMMC1) ?
++				SCLK_SDMMC1_SAMPLE : SCLK_SDMMC0_SAMPLE;
++		}
++	}
++#endif
  	if (!(priv->sample_clk.dev) && priv->usrid != USRID_INTER_PHASE)
 -		return -EIO;
 +		return -ENODEV;
  	ts = get_timer(0);
  
-@@ -319,6 +327,10 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
+@@ -319,6 +343,10 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
  	}
  
  	if (range_count == 0) {
@@ -601,7 +624,7 @@ index 276cf60..4da86d6 100644
  		dev_warn(host->dev, "All phases bad!");
  		return -EIO;
  	}
-@@ -454,6 +466,10 @@ internal_phase:
+@@ -454,6 +482,10 @@ internal_phase:
  		if (ret)
  			return ret;
  	}
