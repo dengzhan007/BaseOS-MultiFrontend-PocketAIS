@@ -1,17 +1,13 @@
 # HANDOFF · Pocket AIS 实机验收交接（BaseOS PR #53 + FluxUI PR #87）
 
 - **Active Owner**: `Antigravity`（等待实机刷写与验收回填；完成后另开交回 PR，**严禁直推 `main`、严禁自行合并 PR**）
-- **待测改动与全绿 CI 产物**：
-  1. **BaseOS PR #53**（`fix/uboot-0012-vcc-sd-and-tuning` @ `60048ee0afa9749c57e5968275e0572e274b7ba7`）：
-     - 修复热重启 `no_s18a`：`dwmci_rk3562_restore_voltage_3v3()` 改用 `dev_get_driver_ops(vmmc)->set_value(vmmc, 0 / 3300000)` 直接触发 `regulator-gpio`（`GPIO0_A5`），绕过 `regulator_set_value()` 对 `min_uV == max_uV == 3300000` 的区间拦截，确保断电 50 ms 复位锁在 1.8V 的 TF 卡。
-     - 细分冷启 `tune_fail`：`mmc_startup()` 拆分 `baseos.uboot_sd_uhs` 诊断码（`sw_chk_%d` / `nocap_%x` / `t104_%d_50_%d` / `sw104_%d_50_%d` / `sw50_%d_t50_%d`），且 `rockchip_dwmmc_execute_tuning()` 在缺失 `sample_clk` 时返回 `-ENODEV`（`-19`）以区分 `All phases bad!`（`-EIO` / `-5`）。
-     - **CI 产物（全绿）**：
-       - `Build RK3562 U-Boot & SPL (Standard + Falcon)` **Run #99**（`51714934904`，`success`）
-       - `Build Pocket AIS (RK3562)` **Run #225**（`51714934850`，`success`；含 `rk3562-uboot-16m.bin` 与 `.aisupd`）
-  2. **FluxUI PR #87**（`feat/boot-handoff-crossfade` @ `9d2c284493f2123903446db2ff6d630e52a901c5`）：
-     - 新增 `crates/flux-app/src/ui/boot_fx.rs`，启动时在 `clear_linux_fb0()` 和 `SdlVideo::open()` 前抓取 `/dev/fb0`（32bpp XRGB8888），KMSDRM 接管后立即 `present` 稳住前一帧（零黑闪），随后以 60 FPS ease-out cubic 渐变衔接到 FluxUI 主界面（`Full` 320 ms / `Fast` 200 ms / `Off` 0 ms 跳过；`did_fast_resume` 自动跳过）。
-     - **CI 产物（全绿）**：`FluxUI` **CI Run #531**（`51715147004`，`success`；含 aarch64 `fluxui` 二进制产物）。
-  - **合并说明**：若用户在实测前先合入 FluxUI #87 与 BaseOS #53 到 `main`，可直接拉取合并后的最新 `main` 单次 `Build Pocket AIS (RK3562)` 产物（同时打包新版 U-Boot 与新版 FluxUI），无需分别替换 `fluxui` 二进制。
+- **已合入 `main` 的改动与目标整合产物**：
+  - **整合构建目标**：`Build Pocket AIS (RK3562)` **Run #227**（`51723770253`，`BaseOS` `main` @ `9999450251fcf9df94514d51e5f15b346f28f4e0` + `FluxUI` `main` @ `64c141379d3b22533123e1c909feee6663d7072f`），单次构建同时包含新版 U-Boot `0012` 与新版 FluxUI 渐变衔接。
+  - **BaseOS PR #53**（已合入 `main` @ `99994502`）：
+    - 修复热重启 `no_s18a`：`dwmci_rk3562_restore_voltage_3v3()` 改用 `dev_get_driver_ops(vmmc)->set_value(vmmc, 0 / 3300000)` 直接触发 `regulator-gpio`（`GPIO0_A5`），绕过 `regulator_set_value()` 对 `min_uV == max_uV == 3300000` 的区间拦截，确保断电 50 ms 复位锁在 1.8V 的 TF 卡。
+    - 细分冷启 `tune_fail`：`mmc_startup()` 拆分 `baseos.uboot_sd_uhs` 诊断码（`sw_chk_%d` / `nocap_%x` / `t104_%d_50_%d` / `sw104_%d_50_%d` / `sw50_%d_t50_%d`），且 `rockchip_dwmmc_execute_tuning()` 在缺失 `sample_clk` 时返回 `-ENODEV`（`-19`）以区分 `All phases bad!`（`-EIO` / `-5`）。
+  - **FluxUI PR #87**（已合入 `main` @ `64c14137`）：
+    - 新增 `crates/flux-app/src/ui/boot_fx.rs`，启动时在 `clear_linux_fb0()` 和 `SdlVideo::open()` 前抓取 `/dev/fb0`（32bpp XRGB8888），KMSDRM 接管后立即 `present` 稳住前一帧（零黑闪），随后以 60 FPS ease-out cubic 渐变衔接到 FluxUI 主界面（`Full` 320 ms / `Fast` 200 ms / `Off` 0 ms 跳过；`did_fast_resume` 自动跳过）。
 - **Safety Boundary**：
   - **严禁向内置 eMMC `/dev/mmcblk0` 执行任何写操作（所有 `dd` / 刷写仅限 TF 卡 `/dev/mmcblk1`）**。
   - **禁止直推 `main`；未经用户明确确认禁止合并任何 PR**。
@@ -20,9 +16,9 @@
 
 1. **备份当前 TF 卡 U-Boot 与 FluxUI（若尚未备份）**：
    - 确认设备仅操作 `/dev/mmcblk1`（`lsblk` 核对容量与分区）。
-2. **刷写 BaseOS PR #53 新版 U-Boot**：
-   - 下载 `Build Pocket AIS (RK3562)` Run #225（或合并后的 `main` Run）中的 `rk3562-uboot-16m.bin`，写入 TF 卡 `/dev/mmcblk1` 扇区 `64..32767`（`seek=64`）并回读 SHA256 校验，执行 `sync`。
-   - 若使用合并后的 `main` `.aisupd`，直接执行 A/B 升级即可同时获得新版 FluxUI；若基于 Run #225 独立验证，请从 `FluxUI` CI Run #531 提取 aarch64 `fluxui` 二进制替换到活动槽位 `/opt/baseos/fluxui/fluxui`（或对应启动路径）并确认可执行权限与 `sync`。
+2. **部署 Run #227 整合产物（`.aisupd` + `rk3562-uboot-16m.bin`）**：
+   - 等待 `Build Pocket AIS (RK3562)` **Run #227**（`51723770253`）完成后，下载 `baseos-pocket-ais-update-227`（`.aisupd`）执行 A/B 升级与确认（自动带入新版 FluxUI `64c14137`）。
+   - 同时下载 `baseos-pocket-ais-uboot-boot-227` 中的 `rk3562-uboot-16m.bin`，写入 TF 卡 `/dev/mmcblk1` 扇区 `64..32767`（`seek=64`）并回读 SHA256 校验，执行 `sync`。
 
 ## 2. 核心验收清单
 
