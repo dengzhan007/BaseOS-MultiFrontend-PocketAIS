@@ -338,7 +338,7 @@ index d7b9bcf..94d6ed7 100644
  	return 0;
  }
  #endif
-@@ -2086,12 +2123,73 @@ static int mmc_startup(struct mmc *mmc)
+@@ -2086,12 +2123,70 @@ static int mmc_startup(struct mmc *mmc)
  		if (err)
  			return err;
  
@@ -357,9 +357,6 @@ index d7b9bcf..94d6ed7 100644
 +					(u8 *)sw_stat);
 +			if (!err)
 +				caps = __be32_to_cpu(sw_stat[3]);
-+
-+			if (mmc->cfg->f_max < 200000000)
-+				mmc->cfg->f_max = 200000000;
 +
 +			if (!err && (caps & SD_UHS_SDR104_SUPPORTED)) {
 +				err = sd_switch(mmc, SD_SWITCH_SWITCH, 0, 3,
@@ -417,7 +414,7 @@ index d7b9bcf..94d6ed7 100644
  	}
  
  	/* Fix the block length for DDR mode */
-@@ -2354,6 +2452,20 @@ int mmc_init(struct mmc *mmc)
+@@ -2354,6 +2449,20 @@ int mmc_init(struct mmc *mmc)
  
  	if (!err)
  		err = mmc_complete_init(mmc);
@@ -439,7 +436,7 @@ index d7b9bcf..94d6ed7 100644
  		printf("%s: %d, time %lu\n", __func__, err, get_timer(start));
  
 diff --git a/drivers/mmc/rockchip_dw_mmc.c b/drivers/mmc/rockchip_dw_mmc.c
-index 276cf60..5cffe3d 100644
+index 276cf60..4da86d6 100644
 --- a/drivers/mmc/rockchip_dw_mmc.c
 +++ b/drivers/mmc/rockchip_dw_mmc.c
 @@ -94,8 +94,16 @@ static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
@@ -472,6 +469,17 @@ index 276cf60..5cffe3d 100644
  		dev_warn(host->dev, "All phases bad!");
  		return -EIO;
  	}
+@@ -454,6 +466,10 @@ internal_phase:
+ 		if (ret)
+ 			return ret;
+ 	}
++#endif
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (priv->minmax[1] < 200000000)
++		priv->minmax[1] = 200000000;
+ #endif
+ 	dwmci_setup_cfg(&plat->cfg, host, priv->minmax[1], priv->minmax[0]);
+ 	if (dev_read_bool(dev, "mmc-hs200-1_8v"))
 diff --git a/include/dwmmc.h b/include/dwmmc.h
 index 13a691c..babdd1b 100644
 --- a/include/dwmmc.h
