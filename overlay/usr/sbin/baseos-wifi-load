@@ -97,13 +97,18 @@ try_rk915() {
 }
 
 try_aic8800_sdio() {
-	# 1. Fast path: previously cached patched modules on TF card /data.
-	if [ -f "$MODCACHE/aic8800_bsp.ko" ] && [ -f "$MODCACHE/aic8800_fdrv.ko" ]; then
-		insmod_aic_sdio_pair "$MODCACHE/aic8800_bsp.ko" "$MODCACHE/aic8800_fdrv.ko" && return 0
-	fi
-	# 2. Bundled modules in rootfs.
+	ksig="$(uname -rv 2>/dev/null || echo "$KVER")"
+	# 1. Bundled modules in rootfs (built for the running kernel — always preferred).
 	if [ -f "$MODDIR/aic8800_bsp.ko" ] && [ -f "$MODDIR/aic8800_fdrv.ko" ]; then
 		insmod_aic_sdio_pair "$MODDIR/aic8800_bsp.ko" "$MODDIR/aic8800_fdrv.ko" && return 0
+	fi
+	# 2. Cached patched modules on TF card /data (only if kernel signature matches).
+	if [ -f "$MODCACHE/aic8800_bsp.ko" ] && [ -f "$MODCACHE/aic8800_fdrv.ko" ]; then
+		if [ -f "$MODCACHE/.ksig" ] && [ "$(cat "$MODCACHE/.ksig" 2>/dev/null)" = "$ksig" ]; then
+			insmod_aic_sdio_pair "$MODCACHE/aic8800_bsp.ko" "$MODCACHE/aic8800_fdrv.ko" && return 0
+		else
+			rm -rf "$MODCACHE" 2>/dev/null || :
+		fi
 	fi
 	# 3. Read-only fallback: extract matching 5.10.226 AIC8800 SDIO modules from stock eMMC SYSTEM.
 	EMMC_MNT=/tmp/.emmc-wifi-ro
@@ -137,6 +142,7 @@ try_aic8800_sdio() {
 				if [ -w /data ] && mkdir -p "$MODCACHE" 2>/dev/null; then
 					cp -f /tmp/aic8800_bsp.ko "$MODCACHE/aic8800_bsp.ko" 2>/dev/null || :
 					cp -f /tmp/aic8800_fdrv.ko "$MODCACHE/aic8800_fdrv.ko" 2>/dev/null || :
+					printf '%s\n' "$ksig" > "$MODCACHE/.ksig" 2>/dev/null || :
 					sync 2>/dev/null || :
 				fi
 				rm -f /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko
