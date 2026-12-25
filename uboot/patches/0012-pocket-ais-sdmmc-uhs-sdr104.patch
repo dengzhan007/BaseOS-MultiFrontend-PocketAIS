@@ -153,7 +153,17 @@ index 1a90040..0cda714 100644
  #include <dm/pinctrl.h>
  #include <dm.h>
  #ifdef CONFIG_DM_GPIO
-@@ -420,6 +423,24 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
+@@ -218,7 +221,8 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
+ 
+ 	timeout = dwmci_get_drto(host, size);
+ 	/* The tuning data is 128bytes, a timeout of 1ms is sufficient.*/
+-	if ((dwmci_readl(host, DWMCI_CMD) & 0x1F) == MMC_SEND_TUNING_BLOCK_HS200)
++	if ((dwmci_readl(host, DWMCI_CMD) & 0x1F) == MMC_SEND_TUNING_BLOCK_HS200 ||
++	    (dwmci_readl(host, DWMCI_CMD) & 0x1F) == MMC_SEND_TUNING_BLOCK)
+ 		timeout = 1;
+ 
+ 	size /= 4;
+@@ -420,6 +424,24 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
  	else
  		flags |= DWMCI_CMD_PRV_DAT_WAIT;
  
@@ -178,7 +188,7 @@ index 1a90040..0cda714 100644
  	if (cmd->resp_type & MMC_RSP_PRESENT) {
  		flags |= DWMCI_CMD_RESP_EXP;
  		if (cmd->resp_type & MMC_RSP_136)
-@@ -439,7 +460,12 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
+@@ -439,7 +461,12 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
  	start = get_timer(0);
  	do {
  		mask = dwmci_readl(host, DWMCI_RINTSTS);
@@ -192,7 +202,7 @@ index 1a90040..0cda714 100644
  			if (!data)
  				dwmci_writel(host, DWMCI_RINTSTS, mask);
  			break;
-@@ -699,6 +725,164 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
+@@ -699,6 +726,164 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
  	return 0;
  }
  
