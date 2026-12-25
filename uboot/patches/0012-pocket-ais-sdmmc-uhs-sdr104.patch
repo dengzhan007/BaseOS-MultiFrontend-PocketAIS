@@ -178,7 +178,21 @@ index 1a90040..0cda714 100644
  	if (cmd->resp_type & MMC_RSP_PRESENT) {
  		flags |= DWMCI_CMD_RESP_EXP;
  		if (cmd->resp_type & MMC_RSP_136)
-@@ -699,6 +720,147 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
+@@ -439,7 +460,12 @@ static int dwmci_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
+ 	start = get_timer(0);
+ 	do {
+ 		mask = dwmci_readl(host, DWMCI_RINTSTS);
+-		if (mask & DWMCI_INTMSK_CDONE) {
++		if ((mask & DWMCI_INTMSK_CDONE)
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++		    || (cmd->cmdidx == SD_CMD_SWITCH_UHS18V &&
++			(mask & DWMCI_INTMSK_HTO))
++#endif
++		    ) {
+ 			if (!data)
+ 				dwmci_writel(host, DWMCI_RINTSTS, mask);
+ 			break;
+@@ -699,6 +725,149 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
  	return 0;
  }
  
@@ -309,9 +323,11 @@ index 1a90040..0cda714 100644
 +	if ((regulator_get_by_platname("vcc_sd", &vmmc) || !vmmc))
 +		regulator_get_by_platname("vcc3v3_sd", &vmmc);
 +	if (vmmc) {
-+		regulator_set_enable(vmmc, false);
++		if (regulator_set_value(vmmc, 0))
++			regulator_set_enable(vmmc, false);
 +		mdelay(50);
-+		regulator_set_enable(vmmc, true);
++		if (regulator_set_value(vmmc, 3300000))
++			regulator_set_enable(vmmc, true);
 +		mdelay(25);
 +	}
 +
