@@ -192,7 +192,7 @@ index 1a90040..0cda714 100644
  			if (!data)
  				dwmci_writel(host, DWMCI_RINTSTS, mask);
  			break;
-@@ -699,6 +725,149 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
+@@ -699,6 +725,164 @@ static int dwmci_setup_bus(struct dwmci_host *host, u32 freq)
  	return 0;
  }
  
@@ -319,15 +319,30 @@ index 1a90040..0cda714 100644
 +	if (!regulator_get_by_platname("vccio_sd", &vqmmc) && vqmmc)
 +		regulator_set_value(vqmmc, 3300000);
 +
-+	/* Power-cycle vcc_sd so a 1.8V-latched card resets cleanly to 3.3V */
++	/*
++	 * Power-cycle vcc_sd so a 1.8V-latched card resets cleanly to 3.3V.
++	 * Pocket AIS DT defines vcc-sd as regulator-gpio with
++	 * min_uV == max_uV == 3300000 and states = <0 0 3300000 1>, so
++	 * regulator_set_value(vmmc, 0) fails the uclass bounds check (-EINVAL).
++	 * Invoke the driver's set_value op directly to toggle GPIO0_A5.
++	 */
 +	if ((regulator_get_by_platname("vcc_sd", &vmmc) || !vmmc))
 +		regulator_get_by_platname("vcc3v3_sd", &vmmc);
 +	if (vmmc) {
-+		if (regulator_set_value(vmmc, 0))
++		const struct dm_regulator_ops *ops = dev_get_driver_ops(vmmc);
++		int r_off = -ENOSYS;
++
++		if (ops && ops->set_value)
++			r_off = ops->set_value(vmmc, 0);
++		if (r_off && regulator_set_value(vmmc, 0))
 +			regulator_set_enable(vmmc, false);
 +		mdelay(50);
-+		if (regulator_set_value(vmmc, 3300000))
++		if (ops && ops->set_value) {
++			if (ops->set_value(vmmc, 3300000))
++				regulator_set_enable(vmmc, true);
++		} else if (regulator_set_value(vmmc, 3300000)) {
 +			regulator_set_enable(vmmc, true);
++		}
 +		mdelay(25);
 +	}
 +
@@ -413,7 +428,7 @@ index d7b9bcf..94d6ed7 100644
  	return 0;
  }
  #endif
-@@ -2086,12 +2124,70 @@ static int mmc_startup(struct mmc *mmc)
+@@ -2086,12 +2124,103 @@ static int mmc_startup(struct mmc *mmc)
  		if (err)
  			return err;
  
@@ -427,52 +442,85 @@ index d7b9bcf..94d6ed7 100644
 +			u32 t0 = baseos_cntvct_ms();
 +			u32 caps = 0;
 +			bool uhs_ok = false;
++			int chk_err, sw104_err = -99, t104_err = -99;
++			int sw50_err = -99, t50_err = -99;
 +
-+			err = sd_switch(mmc, SD_SWITCH_CHECK, 0, 0xf,
-+					(u8 *)sw_stat);
-+			if (!err)
++			chk_err = sd_switch(mmc, SD_SWITCH_CHECK, 0, 0xf,
++					    (u8 *)sw_stat);
++			if (!chk_err)
 +				caps = __be32_to_cpu(sw_stat[3]);
 +
-+			if (!err && (caps & SD_UHS_SDR104_SUPPORTED)) {
-+				err = sd_switch(mmc, SD_SWITCH_SWITCH, 0, 3,
-+						(u8 *)sw_stat);
-+				if (!err &&
-+				    ((__be32_to_cpu(sw_stat[4]) >> 24) & 0xf) == 3) {
-+					mmc_set_timing(mmc, MMC_TIMING_UHS_SDR104);
-+					mmc_set_clock(mmc, 200000000);
-+					if (mmc_execute_tuning(mmc) == 0) {
-+						snprintf(baseos_sd_uhs_status,
-+							 sizeof(baseos_sd_uhs_status),
-+							 "sdr104,198,%u",
-+							 baseos_cntvct_ms() - t0);
-+						uhs_ok = true;
++			if (!chk_err && (caps & SD_UHS_SDR104_SUPPORTED)) {
++				sw104_err = sd_switch(mmc, SD_SWITCH_SWITCH,
++						      0, 3, (u8 *)sw_stat);
++				if (!sw104_err) {
++					u32 sel = (__be32_to_cpu(sw_stat[4]) >> 24) & 0xf;
++					if (sel == 3) {
++						mmc_set_timing(mmc, MMC_TIMING_UHS_SDR104);
++						mmc_set_clock(mmc, 200000000);
++						t104_err = mmc_execute_tuning(mmc);
++						if (t104_err == 0) {
++							snprintf(baseos_sd_uhs_status,
++								 sizeof(baseos_sd_uhs_status),
++								 "sdr104,198,%u",
++								 baseos_cntvct_ms() - t0);
++							uhs_ok = true;
++						}
++					} else {
++						sw104_err = 100 + (int)sel;
 +					}
 +				}
 +			}
 +
-+			if (!uhs_ok && (caps & SD_UHS_SDR50_SUPPORTED)) {
++			if (!uhs_ok && !chk_err && (caps & SD_UHS_SDR50_SUPPORTED)) {
 +				mmc_set_timing(mmc, MMC_TIMING_SD_HS);
 +				mmc_set_clock(mmc, MMC_HIGH_52_MAX_DTR);
-+				err = sd_switch(mmc, SD_SWITCH_SWITCH, 0, 2,
-+						(u8 *)sw_stat);
-+				if (!err &&
-+				    ((__be32_to_cpu(sw_stat[4]) >> 24) & 0xf) == 2) {
-+					mmc_set_timing(mmc, MMC_TIMING_UHS_SDR50);
-+					mmc_set_clock(mmc, 100000000);
-+					if (mmc_execute_tuning(mmc) == 0) {
-+						snprintf(baseos_sd_uhs_status,
-+							 sizeof(baseos_sd_uhs_status),
-+							 "sdr50,99,%u",
-+							 baseos_cntvct_ms() - t0);
-+						uhs_ok = true;
++				sw50_err = sd_switch(mmc, SD_SWITCH_SWITCH,
++						     0, 2, (u8 *)sw_stat);
++				if (!sw50_err) {
++					u32 sel = (__be32_to_cpu(sw_stat[4]) >> 24) & 0xf;
++					if (sel == 2) {
++						mmc_set_timing(mmc, MMC_TIMING_UHS_SDR50);
++						mmc_set_clock(mmc, 100000000);
++						t50_err = mmc_execute_tuning(mmc);
++						if (t50_err == 0) {
++							snprintf(baseos_sd_uhs_status,
++								 sizeof(baseos_sd_uhs_status),
++								 "sdr50,99,%u",
++								 baseos_cntvct_ms() - t0);
++							uhs_ok = true;
++						}
++					} else {
++						sw50_err = 100 + (int)sel;
 +					}
 +				}
 +			}
 +
 +			if (!uhs_ok) {
-+				snprintf(baseos_sd_uhs_status,
-+					 sizeof(baseos_sd_uhs_status),
-+					 "hs50,50,0,tune_fail");
++				if (chk_err)
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,sw_chk_%d", chk_err);
++				else if (!(caps & (SD_UHS_SDR104_SUPPORTED |
++						   SD_UHS_SDR50_SUPPORTED)))
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,nocap_%x", caps >> 16);
++				else if (t104_err != -99)
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,t104_%d_50_%d",
++						 t104_err, t50_err);
++				else if (sw104_err != -99)
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,sw104_%d_50_%d",
++						 sw104_err, t50_err);
++				else
++					snprintf(baseos_sd_uhs_status,
++						 sizeof(baseos_sd_uhs_status),
++						 "hs50,50,0,sw50_%d_t50_%d",
++						 sw50_err, t50_err);
 +				return -EAGAIN;
 +			}
 +		} else
@@ -489,7 +537,7 @@ index d7b9bcf..94d6ed7 100644
  	}
  
  	/* Fix the block length for DDR mode */
-@@ -2354,6 +2450,20 @@ int mmc_init(struct mmc *mmc)
+@@ -2354,6 +2483,20 @@ int mmc_init(struct mmc *mmc)
  
  	if (!err)
  		err = mmc_complete_init(mmc);
@@ -533,6 +581,15 @@ index 276cf60..4da86d6 100644
  		ret = clk_set_rate(&priv->clk, target * 2);
  	}
  #else
+@@ -274,7 +282,7 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
+ 	int middle_phase, real_middle_phase;
+ 	ulong ts;
+ 
+ 	if (!(priv->sample_clk.dev) && priv->usrid != USRID_INTER_PHASE)
+-		return -EIO;
++		return -ENODEV;
+ 	ts = get_timer(0);
+ 
 @@ -319,6 +327,10 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
  	}
  
