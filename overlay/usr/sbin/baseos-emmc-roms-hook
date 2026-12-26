@@ -167,9 +167,11 @@ check_supported_emmc() {
 }
 
 MOUNTED_BY_US=0
+MOUNTED_RW=0
 ACTIVE_STORAGE=""
 
 mount_emmc_storage() {
+  mode="${1:-rw}"
   if [ -n "$MOCK_STORAGE_DIR" ]; then
     ACTIVE_STORAGE="$MOCK_STORAGE_DIR"
     mkdir -p "$ACTIVE_STORAGE"
@@ -190,16 +192,36 @@ mount_emmc_storage() {
   fi
   [ -n "$dev" ] && [ -b "$dev" ] || return 1
   mkdir -p "$STORAGE_MNT"
-  mount -o rw "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+  if [ "$mode" = "ro" ]; then
+    fstype=""
+    if command -v blkid >/dev/null 2>&1; then
+      fstype="$(blkid -s TYPE -o value "$dev" 2>/dev/null || true)"
+    fi
+    case "$fstype" in
+      ext3|ext4)
+        mount -t "$fstype" -o ro,noload "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+        ;;
+      *)
+        mount -o ro "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+        ;;
+    esac
+    MOUNTED_RW=0
+  else
+    mount -o rw "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+    MOUNTED_RW=1
+  fi
   MOUNTED_BY_US=1
   ACTIVE_STORAGE="$STORAGE_MNT"
 }
 
 unmount_emmc_storage() {
   if [ "$MOUNTED_BY_US" -eq 1 ]; then
-    sync
+    if [ "$MOUNTED_RW" -eq 1 ]; then
+      sync
+    fi
     umount "$STORAGE_MNT" 2>/dev/null || true
     MOUNTED_BY_US=0
+    MOUNTED_RW=0
   fi
 }
 
@@ -220,7 +242,7 @@ do_status() {
     echo "unsupported-emmc"
     return 0
   fi
-  mount_emmc_storage || { echo "storage-unavailable"; return 1; }
+  mount_emmc_storage ro || { echo "storage-unavailable"; return 1; }
   dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
   if [ -f "$dropin" ] && grep -qxF "$MARK_BEGIN" "$dropin"; then
     echo "installed"
