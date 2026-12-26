@@ -1,156 +1,171 @@
-# Pocket AIS (RK3562) 实机复测交接单 — BaseOS Run #291（P0 eMMC 零写 + P1/P2 开机动画与充电帧修复）
+# Pocket AIS (RK3562) 实机验证结果 — BaseOS Run #295（FluxUI Round-2 修复）
 
-> **角色分工**：本交接单由 `Gemini-Web` 生成，仅包含需本地 `Antigravity` 通过 `adb` / 实机执行的升级与验证任务。所有代码修改与 CI 构建均已由 `Gemini-Web` 合并并通过。
-
----
-
-## 0. 安全与操作红线（强制遵守）
-
-1. **严禁写入内部 eMMC `/dev/mmcblk0`**（仅允许读写 TF 卡 `/dev/mmcblk1` 与内存 `/tmp`）。
-2. **所有变更均须留底与回滚**：测试开机动画与充电帧前，先记录原始 `charge_*.bmp` SHA256 与目录状态，测试完毕必须完整清理/还原并二次校验 SHA256。
-3. **重启方式注意**：如热重启（`sync; reboot`）偶发回落到原厂 eMMC，请使用**完全断电冷启动**确保稳定从 TF 卡进入 BaseOS。
-4. **Git 流程**：实测结果回填到本文件 Section 4 后，通过分支 + PR 提交到 `BaseOS-MultiFrontend-PocketAIS`；**严禁直接 push 到 `main`，严禁在用户明确确认前合并 PR**。
+> **角色分工**：本交接单记录 `Antigravity` 在 Pocket AIS (RK3562) 真机上对 BaseOS **Run #295**（含 FluxUI `main@5f4d3e72` / PR #108）执行的 5 项实机验证结论与原始日志，供 `Gemini-Web` 审阅与规划下一轮修复。
 
 ---
 
-## 1. 目标构建产物与修复清单
+## 0. 安全与环境信息
 
 | 项目 | 详情 |
 |---|---|
-| **BaseOS 完整镜像 CI** | [BaseOS `main` Run #291](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51929088331)（`completed / success`） |
-| **BaseOS Commit** | `4e6fcd24249719853bf6859aeaf1947599f35abd`（[PR #81](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/81)） |
-| **Artifact 名称** | `baseos-pocket-ais-update-291`（114,503,893 bytes，含 `.aisupd`） |
-| **内置 FluxUI 构建** | [FluxUI `main` Run #575](https://github.com/dengzhan007/FluxUI/actions/runs/51928653150)（commit `2dd46d3a55d8778c80e06123ac62e038bfec46fc`，[PR #107](https://github.com/dengzhan007/FluxUI/pull/107)） |
-
-### 本次待复测的 5 项修复
-
-- **P0（BaseOS PR #81）**：`baseos-emmc-roms-hook` 的 `do_status()` 与 `baseos-wifi-load` 的 ext3/ext4 挂载改为 `ro,noload`，消除 ext4 journal replay 写入（Run #287 基线：`mmcblk0` 11 writes / 72 sectors、`mmcblk0p4` 8 writes / 72 sectors）。
-- **P1（FluxUI PR #107）**：开机动画跳过后与游戏退出返回主界面前调用 `drain_pending_input()`，清除残留按键事件（Run #287 基线：连按 4 次 `A` 跳过导致连续 4 次自动启动游戏）。
-- **P2a（FluxUI PR #107）**：自定义开机动画改为 Mali-G52 GLES2 硬件缩放直出（`decode_png_native_argb` + `present_game_frame`），消除 CPU 软件缩放瓶颈（Run #287 基线：38 帧耗时 `3,747 ms` / `98.6 ms/frame` / `10.1 FPS`）。
-- **P2b（FluxUI PR #107）**：机内 BIOS 录制（`POST /api/bios/boot-anim/record`）新增 44.1 kHz 立体声 `audio.wav`（`manifest.has_audio: true`），冷启动 KMSDRM 播放时有声输出、按键跳过瞬间静音、结束后无缝衔接主题 BGM，且未启用自定义开机动画时零 ALSA 开销。
-- **P2c（FluxUI PR #107）**：`POST /api/ops/charge-anim/reset` 恢复单帧后自动删除 `<boot_dir>/charge_bmp_stock/` 中对应备份文件（目录为空时自动删除目录），避免后续 `reset {"all":true}` 重复报告已恢复帧。
+| **测试日期** | `2026-12-26` |
+| **设备** | `pocket-ais-baseos`（AISLPC Pocket AIS，RK3562） |
+| **BaseOS CI Run** | [BaseOS `main` Run #295](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51938902967)（`completed / success`） |
+| **BaseOS Build** | `6ee6983632c4fa53163139a3019cd69a29ba8c8d` |
+| **OTA 产物** | `baseos-pocket-ais-update-295` / `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114,923,520` bytes） |
+| **内置 FluxUI** | `main@5f4d3e729830e9ef3a55aa8c69f4b63ae05e827c`（[PR #108](https://github.com/dengzhan007/FluxUI/pull/108)） |
+| **槽位变化** | 槽位 `A`（LBA `294912`）经 `.aisupd` A/B 升级至槽位 **`B`**（`active LBA 819200, inactive LBA 294912, 524288 sectors`，`trial: none (committed)`） |
+| **eMMC 安全红线** | 全程仅操作 TF 卡 `/dev/mmcblk1`，**零写入 `/dev/mmcblk0`**；未在本地编译 FluxUI/BaseOS |
 
 ---
 
-## 2. 实机部署与复测步骤
+## 1. 实测总表（5 项）
 
-### 2.0 升级到 Run #291 并确认版本
-
-1. 从 [Run #291](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51929088331) 下载 `baseos-pocket-ais-update-291`，通过 A/B `.aisupd` 升级到设备并冷启动进入新槽位。
-2. 确认 `/etc/baseos-release`、活跃槽位（A/B）以及 `fluxui` 二进制时间戳/版本为 Run #291 & FluxUI `2dd46d3a`。
-3. 备份当前 `<boot_dir>/charge_*.bmp` 的 SHA256 清单作为还原基线。
-
----
-
-### 2.1 [P0] eMMC 严格零写验证（冷启动 + `baseos-emmc-roms-hook status`）
-
-1. 冷启动进入 BaseOS 后，立即采集 `/proc/diskstats` 与 `/sys/block/mmcblk0/stat` 中 `mmcblk0` 及所有 `mmcblk0p*` 的写入统计（第 8 列 writes completed、第 10 列 sectors written）。
-2. 手动执行一次 `baseos-emmc-roms-hook status`，随后再次采集 `/proc/diskstats` 与 `/sys/block/mmcblk0/stat`。
-3. 如 `baseos-wifi-load` 在本次冷启动或手动只读测试中被触发，确认其日志无写入，且 `mmcblk0` / `mmcblk0p*` 仍保持严格 **`0 writes / 0 sectors`**。
-
-**通过标准**：冷启动后与执行 `baseos-emmc-roms-hook status` 后，`mmcblk0` 及所有 `mmcblk0p*` 的写入次数与写入扇区数**全部严格为 `0`**。
-
----
-
-### 2.2 [P2a + P2b] BIOS 录制含音频 + GPU 硬件缩放播放 + 冷启动基线
-
-1. **未启用自定义开机动画的冷启动基线**：
-   - 确保当前无自定义开机动画启用，执行冷启动，记录 `uptime_ui`（对比 Run #287 基线 `2880–2930 ms`），确认 `< 3.0 s` 且无多余 ALSA 初始化耗时。
-2. **机内录制 GBA BIOS（`mgba_libretro.so`）**：
-   - 调用 `POST /api/bios/boot-anim/record` 录制 GBA BIOS 开机动画。
-   - 检查生成的动画目录：确认存在 `audio.wav`（文件大小 > 0，采样率 44.1 kHz / 立体声），且 `manifest.json` 中 `"has_audio": true`。
-3. **冷启动完整播放（不跳过）**：
-   - 启用该 BIOS 开机动画并冷启动。
-   - 核查播放流畅度与日志中的帧率/耗时数据（对比 Run #287 的 `98.6 ms/frame` / `10.1 FPS`），确认 Mali-G52 GLES2 硬件缩放生效并接近目标 FPS。
-   - 实机听感确认：BIOS 开机音效清晰可闻、无明显爆音/卡顿，动画结束后正常切入主界面并无缝播放主题 BGM。
-
----
-
-### 2.3 [P1] 开机动画跳过 & 游戏退出按键防穿透
-
-1. **开机动画连按 `A` 跳过**：
-   - 启用上述自定义开机动画并冷启动。
-   - 动画播放中途**快速连按 4 次 `A`**（或 `evemu-event` / 物理按键连按）。
-   - 验证：
-     - 动画立即中断，且 `audio.wav` **瞬间静音**（无尾音拖延）；
-     - 进入主界面后**停留在菜单**，**零自动启动游戏**（无残留 `InputAction::Confirm` 穿透）；
-     - 主题 BGM 正常恢复。
-2. **游戏退出防穿透**：
-   - 正常启动一款游戏，退出返回主界面过程中连按或按住 `A` 键，确认返回主界面后**不会立即二次重进游戏**。
-
----
-
-### 2.4 [P2c] `charge_anim` 还原备份目录清理
-
-1. 记录 `<boot_dir>/charge_*.bmp` 原始 SHA256。
-2. 通过 Web API 上传 1 张测试充电帧（例如 `charge_0.bmp`），确认 `<boot_dir>/charge_bmp_stock/` 已生成原厂备份。
-3. 调用 `POST /api/ops/charge-anim/reset` 仅还原该单帧：
-   - 确认返回 HTTP `200` 且 `charge_0.bmp` SHA256 与原厂一致；
-   - 确认 `<boot_dir>/charge_bmp_stock/` 中对应备份文件已删除，且目录为空时已被移除。
-4. 紧接着调用 `POST /api/ops/charge-anim/reset`（body `{"all": true}`）：
-   - 确认返回 HTTP `400` 及提示 `"当前所有充电帧均为出厂默认，无需恢复"`，不再重复报告已恢复帧。
-
----
-
-### 2.5 清理与收尾还原
-
-1. 删除测试用自定义开机动画并关闭启用状态。
-2. 再次核对全部 `<boot_dir>/charge_*.bmp` SHA256 与升级前基线 100% 一致。
-3. 再次确认 `/proc/diskstats` 中 `mmcblk0` / `mmcblk0p*` 仍为 `0 writes / 0 sectors`。
-
----
-
-## 3. 交付要求
-
-1. 将实测结果按下方 Section 4 模板如实回填（保留关键命令输出、日志片段、FPS/耗时数据、HTTP 状态码与 SHA256 核对结论）。
-2. 在新分支提交本文件更新并开启 PR 到 `dengzhan007/BaseOS-MultiFrontend-PocketAIS` 的 `main` 分支（**不要合并 PR**）。
-
----
-
-## 4. 实测结果回填区（由 `Antigravity` 填写）
-
-- **测试日期 / 设备 / 槽位**：`2026-12-26` / `pocket-ais-baseos`（AISLPC Pocket AIS，RK3562） / 由槽位 `B`（LBA `819200`）经 `.aisupd` A/B 升级至槽位 **`A`**（`active LBA 294912, inactive LBA 819200, 524288 sectors`，`trial: none (committed)`）
-- **镜像版本确认**（`/etc/baseos-release`、`fluxui` commit/时间戳）：
-  - `BASEOS_VERSION=0.1.0-rk3562-alpha`
-  - `BASEOS_BUILD=4e6fcd24249719853bf6859aeaf1947599f35abd`
-  - `/opt/fluxui/bin/fluxui`：`10,723,056` → **`10,788,592` bytes**（`Jan 1 1970`，squashfs 只读挂载）
-
-| 编号 | 验证项 | 结果（PASS / FAIL） | 关键实测数据 / 日志摘录 |
+| 编号 | 测试项 | 结果（PASS / FAIL） | 关键实测结论 |
 |---|---|---|---|
-| **P0** | eMMC 严格零写（冷启动 + `baseos-emmc-roms-hook status`） | **PASS** | 升级后首启及执行 `baseos-emmc-roms-hook status`（返回 `installed`）后，`/proc/diskstats` 与 `/sys/block/mmcblk0/stat` 中 `mmcblk0`（reads `4227→4265`）、`mmcblk0p1..p5`、`mmcblk0boot0/1` **全部严格为 `0 writes / 0 sectors`**（对比 Run #287：`mmcblk0` 11 writes / 72 sectors、`mmcblk0p4` 8 writes / 72 sectors）。已核查 `/usr/sbin/baseos-emmc-roms-hook:202` 与 `/usr/sbin/baseos-wifi-load:124` 均使用 `-o ro,noload`（当前设备 `/data/wifi-disabled` 存在，`/run/wifi-status` 为 `disabled`，未擅自开启 Wi-Fi）。 |
-| **P1** | 开机动画连按 4×`A` 跳过 + 游戏退出防穿透 | **FAIL** | 单按 1 次 `A` 可跳过动画且不启动游戏、BGM 正常；但**连按 4 次 `A` 跳过**时仍穿透自动启动 `sfiii3.zip`（日志：`first_render=855ms` − `40ms` = `815ms` 提前退出动画，紧接 `FluxUI direct libretro load ok [fbneo / fbneo_libretro.so] rom='/mnt/sdcard/Roms/FBNEO/sfiii3.zip' in 5127ms`）。**退出游戏时按住/连按 `A`** 亦穿透立刻二次重进 `sfiii3.zip`（`auto-saved resume.state on exit` 后紧接 `direct libretro load ok ... sfiii3.zip in 2405ms`）。 |
-| **P2a** | 开机动画 GPU 硬件缩放帧率/耗时 | **PASS**（附流畅度备注） | 70 帧 / 20 FPS（目标 `3500 ms`）GBA BIOS 原生 `240×160` PNG 实测：<br>• 第 1 次（`bgm_enabled=false`）：`boot_timing.first_render=3807ms` − `detail.first_render=40ms` = **`3767 ms`**（含 `lazy GameShader compiled in 225ms` 为 **`53.8 ms/frame` / `18.6 FPS`**；扣除现编 `225ms` 为 `3542ms` / **`50.6 ms/frame` / `19.8 FPS`**）。<br>• 第 2 次（`bgm_enabled=true`）：`3812ms` − `41ms` = **`3771 ms`**（含 `lazy GameShader compiled in 231ms` 为 **`53.9 ms/frame` / `18.6 FPS`**；扣除现编 `231ms` 为 `3540ms` / **`50.6 ms/frame` / `19.8 FPS`**）。<br>对比 Run #287（`98.6 ms/frame` / `10.1 FPS`）提升近 **2×**，贴合目标 20 FPS；但实机观感仍“卡”（见下方遗留问题）。 |
-| **P2b** | BIOS 录制 `audio.wav` + 冷启动有声 + 跳过静音 + 主题 BGM + 禁用基线 `uptime_ui` | **部分 PASS**（收尾音被截断） | • **禁用基线（最终正常重启）**：`uptime_start=1200ms uptime_ui=2950ms total=1759ms (pre_ui=14ms fb0=52ms sdl=1460ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=42ms crossfade=184ms first_present=0ms)`（`ALSA: closed`，`Startup: 1.09 s before Linux, 0.89 s Linux to menu, 1.98 s total`；首次 trial boot 为 `uptime_ui=2980ms`）。<br>• **BIOS 录制**：`POST /api/bios/boot-anim/record`（`gba_bios.bin` / `mgba_libretro.so`, `duration_secs=3.5`, `fps=20`）返回 HTTP `200`，生成 `/mnt/sdcard/.fluxui/boot_anim/gba_1798279965/`，`manifest.json` 含 `"has_audio": true`（70 帧，20 FPS，240×160，3500 ms）；`audio.wav` 为 `613,036` bytes、`RIFF/WAVE fmt=1 ch=2 sr=44100 bits=16 byteRate=176400 dataSz=612992 dur=3.475s peak=19200 rms=2896.3 nonzero=232675/306496`。<br>• **有声播放与主题 BGM**：BIOS 音效清晰正常、无爆音。因原机无 BGM 文件且 `bgm_enabled=false`，已将用户提供的 `4,324,046` bytes MP3 放入 `/mnt/sdcard/Bgm/default.mp3` 并临时开启 `bgm_enabled=true, bgm_volume=75` 实测；ALSA 保持 `state: RUNNING`（`44100 Hz / 2ch / S16_LE`），用户确认**正常播放与单按 `A` 跳过后主题 BGM 均正常响起并衔接**。<br>• **收尾截断问题**：用户反馈“收尾没放完就进系统了”（详见下方遗留问题）。 |
-| **P2c** | `charge-anim/reset` 备份清理 + 二次 `reset {"all":true}` 返回 HTTP 400 | **PASS** | 实际帧位于 `/dev/mmcblk1p1`，命名为 `battery_0.bmp`..`battery_5.bmp` + `battery_fail.bmp`（7 帧 `420×280`，352,854 bytes；另含 `logo.bmp`）。<br>1. 上传测试 `battery_0.bmp`（`X-Fit-Mode: contain`）→ HTTP `200`，`battery_0.bmp` SHA256 变为 `5ec7e4ae...`，生成 `charge_bmp_stock/battery_0.bmp`（原 SHA256 `3feef1f3...`）；<br>2. 单帧 `POST /api/ops/charge-anim/reset {"name":"battery_0.bmp"}` → HTTP `200`，`restored: ["battery_0.bmp"]`，`battery_0.bmp` SHA256 精确还原为 `3feef1f3...`，`charge_bmp_stock/` 目录已自动移除（`No such file or directory`）；<br>3. 紧接着 `POST /api/ops/charge-anim/reset {"all":true}` → HTTP **`400`**，`{"error":"当前所有充电帧均为出厂默认，无需恢复","ok":false}`。 |
-| **收尾** | 充电帧 SHA256 还原 + 最终 eMMC 零写复核 | **PASS** | 已 `DELETE /api/bios/boot-anim?id=gba_1798279965`（HTTP `200`）并移除 `/mnt/sdcard/.fluxui/boot_anim`；原 `user.toml` 已按字节还原（`bgm_enabled=false`, `bgm_volume=0`，3,449 bytes）；用户测试用 `/mnt/sdcard/Bgm/default.mp3` 保留在 TF 卡（`bgm_enabled=false` 时不生效）。最终重启后复核 `mmcblk0` / `mmcblk0p1..p5` / `boot0` / `boot1` 仍为 **`0 writes / 0 sectors`**，全部 8 个 `*.bmp` SHA256 与升级前基线 100% 一致且无 `charge_bmp_stock/`。 |
+| **测试 1** | **P1 — 按键穿透防护（Input-drain + ConfirmGuard）** | **PASS** | 冷启动播放动画及交叉淡入期间连按/按住 A 键：**未触发误启动游戏**；进入 UI 松开 A 并等待 > 500 ms 后按 A 正常启动 `sfiii3.zip`；退出游戏时按住/连按 A 键：**未二次误重进游戏**。 |
+| **测试 2** | **P2a — `GameShader` 磁盘缓存 & 30 FPS 录制默认值** | **PASS（附帧率备注）** | • `GameShader` 缓存：**`226ms (cache=miss)` → `3ms / 3ms / 2ms (cache=hit)`**（提速 **75×–113×**，远优于 `< 30 ms` 目标），`/mnt/sdcard/.fluxui/shader-cache/game_shader_v1.bin` 已落盘（`12,472` bytes）。<br>• Web UI 默认值：`30 FPS / 4.5s` 已确认生效；实录 `gba_1798283781`（`135` 帧 / `4500 ms` / `30 FPS` / `240×160`）。<br>• 观感接近 30 FPS，但实测 `first_render` 在热缓存下为 **`6075–6098 ms`**（扣除 `40ms` UI、`3ms` shader、`140ms` tail 后约 `5892–5915 ms`，即 **`43.6–43.8 ms/frame` ≈ `22.9 FPS`**，未能跑满 30 FPS）。 |
+| **测试 3** | **P2b — 开机动画尾音完整播放（Audio Tail Drain & 4.5s / 240f）** | **部分 PASS / 声音固定卡顿（需修复）** | • `audio.wav` 录制本身完全干净（`44100 Hz / 2ch / 16-bit / 4.496s`，`4.25–4.50s` 自然衰减至 `peak=0 / rms=0.0`）。<br>• 跳过时音频立即停止无残留（**PASS**）。<br>• 自然播完时用户反馈**“声音有点卡顿，尤其收尾的时候，每次都是固定的卡顿”**（根因：视频帧耗时 `~5.9s` 慢于音频 `4.5s`，而 `boot_fx.rs` 按视频帧进度喂 PCM 导致持续 ALSA underrun，详见 Section 3）。 |
+| **测试 4** | **UX — 开机动画默认不可跳过 + Web UI 开关** | **PASS** | • 默认 `GET /api/bios/boot-anim` 返回 `"skippable": false`，冷启动按键**无法跳过**且不穿透。<br>• `POST /api/bios/boot-anim/config` 切换 `true`/`false` 均与 `active.json` 双向持久化一致；`skippable: true` 重启后按 A **立刻跳过且音频即停**，测完已恢复为 `"skippable": false`。 |
+| **测试 5** | **P0 回归 — 零写入 eMMC 检查** | **PASS** | 升级前后及全部 4 次重启与游戏启动/退出后，`/sys/block/mmcblk0/stat` 第 7 列（sectors written）与 `/proc/diskstats` 中 `mmcblk0` / `mmcblk0p1..p5` / `boot0/1` 写扇区差值**严格为 `0`**。 |
 
-#### 升级前/收尾后 `/dev/mmcblk1p1` `*.bmp` SHA256 核对（100% 一致）
+---
 
-| 文件名 | 升级前 / 收尾后 SHA256 |
-|---|---|
-| `battery_0.bmp` | `3feef1f36a6effaa5e6bdda79ac37f4c70d9499ddeef671006fbd4639063eef3` |
-| `battery_1.bmp` | `3da2696df3b0da5e9cc4966504963b5c6dec2b576a7451ef3139d2cbb452849a` |
-| `battery_2.bmp` | `bf210e6ac656ce38c7ab68fd57e8c7639a58e8371b071552415d91b648e98cd4` |
-| `battery_3.bmp` | `be7d6ba8fb02823b76fd3e8f0c085694e3588cf59074432b25fa13f6eb0d1972` |
-| `battery_4.bmp` | `0045555719f32d069a2baa3579ffd7f84c12461f84b5859dd2698de927d7266b` |
-| `battery_5.bmp` | `31b87da6fb2bbad2d8888b3e362c946e234a732ca1dd8c02357f46e3b129945b` |
-| `battery_fail.bmp` | `71527ab3dc28697c4848b5731f53c7d9ddaa388279ff052ed94283ec1a983412` |
-| `logo.bmp` | `1f6532bbedd7760fcf9ce4149f9a799b440f558951f397afac724945d1825c9b` |
+## 2. 关键日志与原始输出摘录
 
-### 异常 / 遗留问题（待 `FluxUI` 下一轮修复）
+### 2.1 `GameShader` 缓存与 `boot_timing` 原文（`/tmp/fluxui.log`）
 
-1. **[P1 FAIL] 按键防穿透仍存在时间窗口**：
-   - `boot_fx.rs:277` 在 `render_frame`（`40ms`）+ `play_boot_handoff_crossfade`（`183ms`）+ `AudioEngine`/`WebServer` 初始化（~`20ms`）**之前**就调用了 `sdl.drain_inputs(axis_state, 400)`，留下约 `245ms` 的未清队列窗口；且 `sdl2/mod.rs:1034-1048` 在连按间隙看到 `is_a_held() == false` 会立即返回。后续连按的 `A` 留在内核 `evdev` 队列中，进入主循环首帧即触发 `InputAction::Confirm` 启动 `sfiii3.zip`。
-   - 游戏退出（`ui/mod.rs:4351,4565`）同样仅在 `A` 持续按住 ≤`400ms` 时等待释放，超过 `400ms` 或持续连按仍会穿透二次重进游戏。
-   - **修复建议**：将 `drain_inputs` 移到 `crossfade` + `sync_theme_bgm` + `WebServer` 启动之后、主循环开始前；并在主循环侧增加 `confirm_guard_until` 冷却窗口（如 `500ms`）与“必须先观察到 `A` 释放后的新按下沿”门控。
-2. **[P2b 尾音截断] 正常播完时未排空音频缓冲区**：
-   - 实测 `audio.wav` 能量分布：`2.50–2.75s` 静音，`2.75–3.00s` `peak=10102/rms=2654.4`（GBA “叮！”尾音），`3.00–3.25s` `peak=9421/rms=3522.4`，`3.25–3.48s` 仍有 `peak=5576/rms=1922.0`（录制时长 `3.5s` 偏短，建议 GBA 默认时长增至 `4.2–4.5s`）。
-   - 同时 `boot_fx.rs:269-273` 在非跳过正常播完（`skipped == false`）后立即调用 `engine.end_game_stream()`，其内部直接 `guard.clear_pcm()` 丢弃了混音器/ALSA 缓冲区中尚未播放出的尾音。
-   - **修复建议**：仅 `skipped == true` 时立即 `end_game_stream()` 静音；正常播完时先等待混音器/ALSA 环形缓冲区排空后再切入主题 BGM。
-3. **[P2a 观感卡顿] 首帧 `GameShader` 未走磁盘缓存 + 默认 20 FPS**：
-   - 两次冷启动均出现 `FluxUI GPU: lazy GameShader compiled in 225ms / 231ms`（首帧卡顿约 `0.23s`），且默认 `20 FPS`（50 ms/帧）在 60 Hz 屏上本身偏顿挫。建议缓存 `GameShader` 二进制并评估提高默认录制帧率至 `30 FPS`（或支持可选）。
-4. **[UX 反馈] 开机动画默认不希望被随意跳过**：
-   - 用户反馈“动画我不想被跳过”，建议在配置中增加 `boot_anim_skippable` 开关（或改为仅特定组合键/长按跳过，而非任意单键）。
-5. **[备注] 测试范围说明**：
-   - 本次设备 `/data/wifi-disabled` 存在（Wi-Fi 处于关闭状态），因此 `baseos-wifi-load` 的 `ro,noload` 通过检查 `/usr/sbin/baseos-wifi-load:124` 源码确认，未改动设备 Wi-Fi 开关。
-   - 交接单文中提到的 `charge_*.bmp` 在 `/dev/mmcblk1p1` 上的实际文件名为 `battery_0.bmp`..`battery_5.bmp` 与 `battery_fail.bmp`。
+> 注：`boot_fx.rs` 当前不单独打印 `boot_fx:` 日志行，开机动画播放总耗时包含在 `FluxUI boot_timing:` 的 `first_render` 字段中。
+
+1. **升级后首次冷启动（无自定义动画，`game_shader_v1.bin` 未触发）**：
+   ```text
+   FluxUI boot_timing: uptime_start=4240ms uptime_ui=9030ms total=4805ms (pre_ui=17ms fb0=46ms sdl=4510ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=43ms crossfade=184ms first_present=0ms)
+   FluxUI boot_timing_detail: sdl_open=1047ms (dlopen=795ms sdl_init=141ms win_ctx=95ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=2ms gles=3) handoff_present=3463ms first_render=43ms (theme=cover-gallery mode=decl bg=29ms topbar=1ms list=1ms stage=0ms cover=0ms/0 rest=3ms decl=(img=0ms icon=2ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+   ```
+
+2. **启用 `gba_1798283781` 后第 1 次重启（`cache=miss`，生成缓存）**：
+   ```text
+   FluxUI GPU: lazy GameShader loaded in 226ms (cache=miss)
+   FluxUI boot_timing: uptime_start=1220ms uptime_ui=10510ms total=9296ms (pre_ui=15ms fb0=51ms sdl=1439ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=7601ms crossfade=184ms first_present=0ms)
+   FluxUI boot_timing_detail: sdl_open=1031ms (dlopen=789ms sdl_init=132ms win_ctx=97ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=406ms first_render=40ms (theme=cover-gallery mode=decl bg=27ms topbar=0ms list=1ms stage=0ms cover=0ms/0 rest=3ms decl=(img=0ms icon=2ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+   ```
+   缓存文件确认：
+   ```text
+   -rwxr-xr-x    1 root     root         12472 Dec 26 11:16 game_shader_v1.bin
+   -rwxr-xr-x    1 root     root          3708 Dec 25 07:40 ui_shader_v1.bin
+   ```
+
+3. **第 2 次重启（`cache=hit`）**：
+   ```text
+   FluxUI GPU: lazy GameShader loaded in 3ms (cache=hit)
+   FluxUI boot_timing: uptime_start=1210ms uptime_ui=8980ms total=7780ms (pre_ui=14ms fb0=46ms sdl=1455ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=6075ms crossfade=184ms first_present=0ms)
+   FluxUI boot_timing_detail: sdl_open=1063ms (dlopen=811ms sdl_init=144ms win_ctx=95ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=2ms gles=3) handoff_present=392ms first_render=40ms (theme=cover-gallery mode=decl bg=27ms topbar=0ms list=1ms stage=0ms cover=0ms/0 rest=3ms decl=(img=0ms icon=2ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+   ```
+
+4. **Phase A 手动实测（`skippable: false` + 进/退 `sfiii3.zip`）**：
+   ```text
+   FluxUI GPU: lazy GameShader loaded in 3ms (cache=hit)
+   FluxUI boot_timing: uptime_start=1220ms uptime_ui=8980ms total=7765ms (pre_ui=12ms fb0=27ms sdl=1437ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=6098ms crossfade=185ms first_present=0ms)
+   FluxUI direct libretro load ok [fbneo / fbneo_libretro.so] rom='/mnt/sdcard/Roms/FBNEO/sfiii3.zip' in 3567ms (cpu=performance Some(2016)MHz, async=true)
+   FluxUI GPU: lazy GhostPass compiled in 66ms
+   FluxUI GPU: lazy OverlayShader compiled in 56ms
+   FluxUI libretro: auto-saved resume.state on exit (10295404 bytes) -> /mnt/sdcard/Saves/fbneo/sfiii3.resume.state
+   FluxUI direct libretro load ok [fbneo / fbneo_libretro.so] rom='/mnt/sdcard/Roms/FBNEO/sfiii3.zip' in 2484ms (cpu=performance Some(2016)MHz, async=true)
+   FluxUI libretro: auto-saved resume.state on exit (10295404 bytes) -> /mnt/sdcard/Saves/fbneo/sfiii3.resume.state
+   ```
+
+5. **Phase B 手动实测（`skippable: true` 中途按 A 跳过）**：
+   ```text
+   FluxUI GPU: lazy GameShader loaded in 2ms (cache=hit)
+   FluxUI boot_timing: uptime_start=1220ms uptime_ui=3930ms total=2719ms (pre_ui=15ms fb0=52ms sdl=1474ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=990ms crossfade=183ms first_present=0ms)
+   ```
+
+---
+
+### 2.2 录制产物与 `audio.wav` 波形分析
+
+- **`manifest.json`**（`/mnt/sdcard/.fluxui/boot_anim/gba_1798283781/manifest.json`，目录总大小 `1.8M`）：
+  ```json
+  {
+    "id": "gba_1798283781",
+    "name": "GBA Round2 Verify",
+    "platform_id": "gba",
+    "fps": 30,
+    "width": 240,
+    "height": 160,
+    "frame_count": 135,
+    "duration_ms": 4500,
+    "source": "libretro_bios",
+    "created_unix": 1798283781,
+    "has_audio": true
+  }
+  ```
+- **`audio.wav`**：`793,192` bytes（`ch=2, bits=16, sr=44100, dataSz=793148, dur=4.496s`）：
+  ```text
+  0.00-0.25s peak=0     rms=0.0     nz=0/22050
+  0.25-0.50s peak=12073 rms=2619.7  nz=7701/22050
+  0.50-0.75s peak=19200 rms=5119.6  nz=22000/22050
+  2.25-2.50s peak=767   rms=281.3   nz=16658/22050
+  2.50-2.75s peak=0     rms=0.0     nz=0/22050
+  2.75-3.00s peak=10102 rms=2654.4  nz=12593/22050  # GBA "ding" 起音
+  3.00-3.25s peak=9421  rms=3522.4  nz=22029/22050
+  3.25-3.50s peak=5576  rms=1857.2  nz=21990/22050
+  3.50-3.75s peak=2422  rms=757.6   nz=21366/22050
+  3.75-4.00s peak=1337  rms=333.0   nz=18674/22050
+  4.00-4.25s peak=382   rms=40.4    nz=2190/22050
+  4.25-4.50s peak=0     rms=0.0     nz=0/21724      # 已完全静音
+  ```
+
+---
+
+### 2.3 Web UI 默认值与 `/api/bios/boot-anim` 返回 JSON
+
+- Web UI HTML 默认值核验（`http://127.0.0.1:8080/`）：
+  - `#bios-rec-dur`: `value="4.5"`
+  - `#bios-rec-fps`: `<option value="30" selected>30 FPS</option>`
+  - `#boot-anim-import-dur`: `value="4.5"`
+  - `#boot-anim-import-fps`: `value="30"`
+  - `#boot-anim-skippable`: 存在并绑定 `POST /api/bios/boot-anim/config`
+- 升级后初始 `GET /api/bios/boot-anim`（节选，末尾确认 `"skippable":false`）：
+  ```json
+  {"active_id":null,"available":true,"boot_anim_dir":"/mnt/sdcard/.fluxui/boot_anim","clips":[],"recordable_platforms":[...],"skippable":false}
+  ```
+- 最终恢复后 `GET /api/bios/boot-anim` 与 `active.json`：
+  ```json
+  {
+    "active_id": "gba_1798283781",
+    "skippable": false
+  }
+  ```
+  `POST /api/bios/boot-anim/config` 往返测试：
+  - `{"skippable":true}` → `ok=True`, `status.skippable=True`, `active.json` 为 `"skippable": true`
+  - `{"skippable":false}` → `ok=True`, `status.skippable=False`, `active.json` 为 `"skippable": false`
+
+---
+
+### 2.4 `/sys/block/mmcblk0/stat` 前后对比（第 7 列 = sectors written）
+
+| 阶段 | `/sys/block/mmcblk0/stat` 原文 | 第 7 列（sectors written） |
+|---|---|---|
+| **升级前基线（Run #291 槽位 A）** | `4236 96 57784 830 0 0 0 0 0 1190 830 0 0 0 0 0 0` | **`0`** |
+| **升级后首启（Run #295 槽位 B）** | `4217 115 57784 817 0 0 0 0 0 1200 817 0 0 0 0 0 0` | **`0`** |
+| **第 1 次重启（`cache=miss`）** | `3811 70 8504 481 0 0 0 0 0 624 481 0 0 0 0 0 0` | **`0`** |
+| **第 2 次重启（`cache=hit`）** | `4233 99 57784 830 0 0 0 0 0 1207 830 0 0 0 0 0 0` | **`0`** |
+| **Phase A（手动测试 + 进/退游戏）** | `4225 118 58144 826 0 0 0 0 0 1220 826 0 0 0 0 0 0` | **`0`** |
+| **Phase B（跳过测试 / 最终）** | `4239 93 57784 823 0 0 0 0 0 1197 823 0 0 0 0 0 0` | **`0`** |
+
+最终 `/proc/diskstats` 中 `mmcblk0`、`mmcblk0p1..p5`、`mmcblk0boot0`、`mmcblk0boot1` 全部为 **`0 writes / 0 sectors`**，**写扇区差值严格为 `0`**。
+
+---
+
+## 3. 根因分析与下一轮优化建议（待 `FluxUI` 处理）
+
+1. **[P1 声音卡顿根因] `boot_fx.rs` 按视频帧喂 PCM，慢帧率导致持续 ALSA underrun**：
+   - `audio.wav` 波形已证实**录制无问题**（`4.496s` 完整覆盖 "ding" 并衰减到 `peak=0`）。
+   - 但 `play_custom_boot_animation` 在每帧结束时将 PCM 喂入上限锁死为 `target_pcm_end = ((idx + 1) * total_stereo_frames / frame_count) * 2`；而热缓存下 `135` 帧实际耗时 **`~5.9s`**（`43.7 ms/frame` ≈ `22.9 FPS`），冷缓存下 `~7.2s`（`53.3 ms/frame` ≈ `18.8 FPS`），视频比 `4.5s` 音频慢了 **31%**，导致 ALSA 缓冲在帧间及收尾阶段反复饿空（固定节奏卡顿）。
+   - **修复建议**：将音频推送与视频帧索引解耦——由独立时钟（`elapsed_us`）持续向 `AudioEngine` 喂 PCM（或一次性/后台线程流式喂入保持缓冲水位充足），同时视频侧按真实时钟追帧/跳帧（drop frame if behind），保证音画不拖慢、声音零 underrun。
+2. **[P2 帧率瓶颈 / 60 FPS 诉求] 同步解码 + vsync + sleep 边界**：
+   - 目前代码硬上限为 `manifest.fps.clamp(5, 30)` 与 `MAX_BOOT_ANIM_FRAMES = 240`；且每帧同步执行 `std::fs::read` + `decode_png_native_argb` + `present_game_frame`（60 Hz vsync）+ `sleep(remain_us.min(16_000))`，极易跨过 2 个 vsync（`33.3ms`）滑落到 3 个 vsync（`50ms`）。
+   - **优化方向**：预读/后台线程解码下一帧 PNG（双缓冲 pipeline）并改用绝对截止时间 `next_frame_deadline` 消除累积抖动；如需支持 60 FPS，还需放宽 `fps` 上限与帧数上限并评估轻量帧格式（如原始 RGB565/LZ4 或 MJPEG/预解码）以避免 CPU PNG 解码与内存峰值。
+3. **[顺手优化项] `GhostPass` / `OverlayShader` 磁盘缓存**：
+   - 进游戏日志可见 `lazy GhostPass compiled in 66ms` 与 `lazy OverlayShader compiled in 56ms`，可复用 PR #108 新增的 `load_or_compile_cached_program` 一并落盘缓存。
