@@ -19,11 +19,33 @@ SD_ROOT=/mnt/sdcard
 
 is_mounted() { grep -q " $1 " /proc/mounts 2>/dev/null; }
 
+mount_emmc_ro() {
+	part="$1"
+	fstype="$(blkid "$part" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
+	case "$fstype" in
+		ext4|ext3)
+			# Always pass noload so probing eMMC ext3/ext4 never replays journals or writes sectors.
+			mount -t "$fstype" -o ro,noload "$part" "$EMMC_BOOT_MNT" 2>/dev/null
+			;;
+		vfat|msdos|exfat|ext2|squashfs)
+			mount -t "$fstype" -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null
+			;;
+		"")
+			mount -t vfat -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null \
+				|| mount -t ext4 -o ro,noload "$part" "$EMMC_BOOT_MNT" 2>/dev/null \
+				|| mount -t ext2 -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null
+			;;
+		*)
+			return 1
+			;;
+	esac
+}
+
 find_system_sqfs() {
 	for part in "${EMMC_DEV}"p*; do
 		[ -b "$part" ] || continue
 		mkdir -p "$EMMC_BOOT_MNT"
-		if mount -o ro "$part" "$EMMC_BOOT_MNT" 2>/dev/null; then
+		if mount_emmc_ro "$part"; then
 			for cand in "$EMMC_BOOT_MNT/SYSTEM" "$EMMC_BOOT_MNT/AISOS_SYSTEM" "$EMMC_BOOT_MNT/AISROCK_SYSTEM"; do
 				if [ -f "$cand" ]; then
 					echo "$cand"
