@@ -119,7 +119,11 @@ try_aic8800_sdio() {
 	mkdir -p "$EMMC_MNT" "$SYS_MNT"
 	for part in /dev/mmcblk0p3 /dev/mmcblk0p2 /dev/mmcblk0p1; do
 		[ -b "$part" ] || continue
-		mount -o ro "$part" "$EMMC_MNT" 2>/dev/null || continue
+		fstype="$(blkid -s TYPE -o value "$part" 2>/dev/null || true)"
+		case "$fstype" in
+			ext3|ext4) mount -t "$fstype" -o ro,noload "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
+			*)         mount -o ro "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
+		esac
 		search_root="$EMMC_MNT"
 		sys_mounted=0
 		for sq in "$EMMC_MNT/SYSTEM" "$EMMC_MNT/AISROCK_SYSTEM" "$EMMC_MNT/AISOS_SYSTEM"; do
