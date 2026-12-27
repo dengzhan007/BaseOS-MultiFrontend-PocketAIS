@@ -709,14 +709,16 @@ static void spawn_deferred_services(void)
 	if (pid != 0)
 		return;
 
-	/* Wait for first frame (or 400 ms after frontend exec, max 2 s grace). */
+	/* Wait for FluxUI /run/boot-first-frame (fallback: 1.8 s after frontend
+	 * exec so deferred services stay clear of dlopen/GLES/first_render while
+	 * still coming up promptly during long BIOS boot animations; max 3.5 s). */
 	int exec_seen = 0;
-	for (int fw = 0; fw < 20; fw++) {
+	for (int fw = 0; fw < 35; fw++) {
 		if (file_nonempty("/run/boot-first-frame"))
 			break;
 		if (file_nonempty("/run/boot-frontend-exec")) {
 			exec_seen++;
-			if (exec_seen >= 4)
+			if (exec_seen >= 18)
 				break;
 		}
 		struct timespec ts = { .tv_sec = 0, .tv_nsec = 100000000L };
