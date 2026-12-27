@@ -433,55 +433,7 @@ static bool valid_hostname(const char *s)
 	return true;
 }
 
-static bool valid_frontend_id(const char *s)
-{
-	size_t len = strlen(s);
-	if (len == 0 || len > 48 || s[0] == '.' || s[0] == '-' || s[0] == '_')
-		return false;
-	for (size_t i = 0; i < len; i++) {
-		unsigned char c = (unsigned char)s[i];
-		if (!isalnum(c) && c != '.' && c != '_' && c != '-')
-			return false;
-	}
-	return true;
-}
-
-static bool valid_selector_token(const char *tok, size_t len)
-{
-	static const char *const allowed[] = {
-		"L1", "R1", "L2", "R2", "A", "B", "X", "Y",
-		"SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT",
-		"VOL_UP", "VOL_DOWN", NULL
-	};
-	for (int i = 0; allowed[i] != NULL; i++) {
-		if (strlen(allowed[i]) == len && memcmp(tok, allowed[i], len) == 0)
-			return true;
-	}
-	return false;
-}
-
-static bool valid_selector_key(const char *s)
-{
-	if (!s || *s == '\0')
-		return false;
-	int count = 0;
-	const char *p = s;
-	while (*p) {
-		const char *comma = strchr(p, ',');
-		size_t len = comma ? (size_t)(comma - p) : strlen(p);
-		if (len == 0 || !valid_selector_token(p, len))
-			return false;
-		count++;
-		if (count > 4)
-			return false;
-		if (!comma)
-			break;
-		p = comma + 1;
-		if (*p == '\0')
-			return false;
-	}
-	return count >= 1;
-}
+/* Legacy multi-frontend keys (frontend_id / selector_key) are silently ignored in single-OS FluxOS. */
 
 static char *trim_ws_inplace(char *s)
 {
@@ -527,8 +479,6 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	snprintf(name, sizeof(name), "%s", default_name);
 	bool mdns = true;
 	bool headphone_pop_fix = false;
-	char frontend_id[64] = "auto";
-	char selector_key[64] = "L1,R1";
 
 	if (cfg_path && strcmp(cfg_path, "/dev/null") != 0) {
 		FILE *cf = fopen(cfg_path, "r");
@@ -559,14 +509,6 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 					headphone_pop_fix = (strcmp(val, "true") == 0);
 				} else if (strcmp(key, "mdns") == 0) {
 					mdns = (strcmp(val, "false") != 0);
-				} else if (strcmp(key, "frontend_id") == 0) {
-					snprintf(frontend_id, sizeof(frontend_id), "auto");
-					if (strcmp(val, "auto") == 0 || valid_frontend_id(val))
-						snprintf(frontend_id, sizeof(frontend_id), "%s", val);
-				} else if (strcmp(key, "selector_key") == 0) {
-					snprintf(selector_key, sizeof(selector_key), "L1,R1");
-					if (valid_selector_key(val))
-						snprintf(selector_key, sizeof(selector_key), "%s", val);
 				}
 			}
 			fclose(cf);
@@ -598,10 +540,9 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 
 	snprintf(path, sizeof(path), "%s/baseos.conf", run_dir);
 	snprintf(content, sizeof(content),
-		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\nfrontend_id=%s\nselector_key=%s\n",
+		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n",
 		 name, mdns ? "true" : "false",
-		 headphone_pop_fix ? "true" : "false",
-		 frontend_id, selector_key);
+		 headphone_pop_fix ? "true" : "false");
 	write_new_file(path, content, 0644);
 
 	const char *target = "/dev/null";
@@ -904,8 +845,7 @@ static int run_self_test(void)
 	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
 	if (read_trimmed_file(out_path, out_buf, sizeof(out_buf)) <= 0 ||
 	    strcmp(out_buf,
-		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true\n"
-		   "frontend_id=fluxui--pocket-ais\nselector_key=L1,R2,START") != 0) {
+		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true") != 0) {
 		fprintf(stderr, "FAIL: baseos.conf output mismatch:\n%s\n", out_buf);
 		return 1;
 	}
