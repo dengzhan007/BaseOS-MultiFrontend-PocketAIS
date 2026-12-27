@@ -13,5 +13,10 @@ BASEOS_VERSION="$(tr -d ' \n' < "$HERE/VERSION")"
 BASEOS_BUILD="${BASEOS_BUILD:-$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo dev)}"
 OUT="$WORK/baseos-$TARGET-$BASEOS_VERSION.aisupd"
 
-python3 "$HERE/tools/mkupdate.py" "$IMAGE" "$TARGET" "$BASEOS_VERSION" "$BASEOS_BUILD" "$OUT"
+UIMAGE="$WORK/uImage.lz4"
+if [ -f "$UIMAGE" ]; then
+	python3 "$HERE/tools/mkupdate.py" --uimage "$UIMAGE" "$IMAGE" "$TARGET" "$BASEOS_VERSION" "$BASEOS_BUILD" "$OUT"
+else
+	python3 "$HERE/tools/mkupdate.py" "$IMAGE" "$TARGET" "$BASEOS_VERSION" "$BASEOS_BUILD" "$OUT"
+fi
 echo "Copy $(basename "$OUT") to the root of the BASEOS partition and reboot."
