@@ -9,6 +9,12 @@
 # only then flips the GPT — so the flip is the single commit point and power
 # loss at any earlier moment leaves the card byte-identical to before.
 #
+# When a payload also bundles `uImage.lz4` (with `uimage-size` and
+# `uimage-sha256` in `manifest`), it is staged and SHA-256 verified on
+# `/dev/mmcblk1p1` before the GPT flip, atomically moved into place with a
+# `uImage.lz4.prev` backup right after the flip, and restored automatically if
+# the trial rolls back.
+#
 # The running system keeps working across the flip: the kernel's cached
 # partition offsets still point at the old slot until the reboot.
 #
@@ -22,16 +28,23 @@
 # Payload: an uncompressed tar named *.aisupd containing, in order,
 #   manifest        key=value, ASCII
 #   rootfs.img.gz   gzip of the exact ext4 slot image build-image.sh writes
+#   uImage.lz4      optional boot kernel image for p1 (extlinux.conf)
 # Integrity is a SHA-256 over the decompressed image, published alongside the
 # download. There is deliberately no signing key: it would be a single point of
 # failure for the whole update system, and these are retro handheld firmwares
 # with no sensitive data on them.
 
 DISK=/dev/mmcblk1
-[ "$DISK" = "/dev/mmcblk0" ] && { echo "baseos-update: REFUSING to write internal eMMC /dev/mmcblk0" >&2; exit 2; }
+BOOT_PART=/dev/mmcblk1p1
+case "$DISK" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $DISK" >&2; exit 2 ;; esac
+case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $BOOT_PART" >&2; exit 2 ;; esac
 OWN_FAT=/dev/mmcblk1p4
 OWN_MNT=/tmp/.baseos-own
 OWN_MOUNTED=0
+BOOT_MNT=/tmp/.baseos-boot
+BOOT_DIR=""
+BOOT_MOUNTED=0
+BOOT_WAS_RO=0
 CARD=/mnt/sdcard
 STATE_DIR=/data/update
 STATE="$STATE_DIR/state"
@@ -190,7 +203,144 @@ boot_compatible() {
 	return 0
 }
 
+umount_boot() {
+	if [ -n "$BOOT_DIR" ]; then
+		if [ "$BOOT_MOUNTED" -eq 1 ]; then
+			umount "$BOOT_DIR" 2>/dev/null || update_log "could not unmount $BOOT_DIR"
+		elif [ "$BOOT_WAS_RO" -eq 1 ]; then
+			mount -o remount,ro "$BOOT_DIR" 2>/dev/null || update_log "could not restore ro mount $BOOT_DIR"
+		fi
+		BOOT_DIR=""
+		BOOT_MOUNTED=0
+		BOOT_WAS_RO=0
+	fi
+	return 0
+}
+
+mount_boot_rw() {
+	case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-update: REFUSING to mount internal eMMC $BOOT_PART" >&2; return 1 ;; esac
+	[ -b "$BOOT_PART" ] || { update_log "boot partition $BOOT_PART not found"; return 1; }
+	existing="$(awk -v device="$BOOT_PART" '$1 == device { print $2; exit }' /proc/mounts 2>/dev/null)"
+	if [ -n "$existing" ]; then
+		BOOT_DIR="$existing"
+		BOOT_MOUNTED=0
+		BOOT_WAS_RO="$(awk -v path="$existing" '$2 == path && $4 ~ /(^|,)ro(,|$)/ { print 1; exit }' /proc/mounts 2>/dev/null)"
+		[ -n "$BOOT_WAS_RO" ] || BOOT_WAS_RO=0
+		if [ "$BOOT_WAS_RO" -eq 1 ]; then
+			mount -o remount,rw "$existing" 2>>"$LOG" || {
+				BOOT_DIR=""
+				BOOT_WAS_RO=0
+				update_log "could not remount $existing rw"
+				return 1
+			}
+		fi
+		return 0
+	fi
+	mkdir -p "$BOOT_MNT"
+	if mount -t vfat -o rw "$BOOT_PART" "$BOOT_MNT" 2>>"$LOG"; then
+		BOOT_DIR="$BOOT_MNT"
+		BOOT_MOUNTED=1
+		BOOT_WAS_RO=0
+		return 0
+	fi
+	update_log "could not mount $BOOT_PART rw"
+	return 1
+}
+
+stage_uimage_update() {
+	src_payload="$1"
+	want_usize="$2"
+	want_usha="$3"
+	mount_boot_rw || return 1
+	tmp_uimage="$BOOT_DIR/uImage.lz4.new"
+	rm -f "$tmp_uimage"
+	if ! tar -xOf "$src_payload" uImage.lz4 > "$tmp_uimage" 2>>"$LOG"; then
+		rm -f "$tmp_uimage"
+		sync
+		umount_boot
+		update_log "failed to extract uImage.lz4 from ${src_payload##*/}"
+		return 1
+	fi
+	sync
+	got_usize="$(wc -c < "$tmp_uimage" 2>/dev/null | tr -d ' ')"
+	if [ "$got_usize" != "$want_usize" ]; then
+		rm -f "$tmp_uimage"
+		sync
+		umount_boot
+		update_log "staged uImage.lz4 size mismatch (got ${got_usize:-?}, expected $want_usize)"
+		return 1
+	fi
+	( echo 3 > /proc/sys/vm/drop_caches ) 2>/dev/null || true
+	got_usha="$(sha256sum "$tmp_uimage" 2>/dev/null | cut -d' ' -f1)"
+	if [ "$got_usha" != "$want_usha" ]; then
+		rm -f "$tmp_uimage"
+		sync
+		umount_boot
+		update_log "staged uImage.lz4 SHA-256 mismatch (got ${got_usha:-?}, expected $want_usha)"
+		return 1
+	fi
+	update_log "staged and verified uImage.lz4 ($want_usize bytes)"
+	return 0
+}
+
+commit_uimage_update() {
+	[ -n "$BOOT_DIR" ] || return 1
+	tmp_uimage="$BOOT_DIR/uImage.lz4.new"
+	cur_uimage="$BOOT_DIR/uImage.lz4"
+	prev_uimage="$BOOT_DIR/uImage.lz4.prev"
+	[ -s "$tmp_uimage" ] || { umount_boot; return 1; }
+	if [ -f "$cur_uimage" ]; then
+		rm -f "$prev_uimage"
+		mv -f "$cur_uimage" "$prev_uimage" 2>>"$LOG" || {
+			update_log "could not back up current uImage.lz4 to uImage.lz4.prev"
+			umount_boot
+			return 1
+		}
+	fi
+	if ! mv -f "$tmp_uimage" "$cur_uimage" 2>>"$LOG"; then
+		update_log "could not move uImage.lz4.new into place; restoring backup"
+		[ -f "$prev_uimage" ] && mv -f "$prev_uimage" "$cur_uimage" 2>>"$LOG" || true
+		sync
+		umount_boot
+		return 1
+	fi
+	sync
+	umount_boot
+	update_log "committed new uImage.lz4 on $BOOT_PART"
+	return 0
+}
+
+abort_staged_uimage() {
+	if [ -n "$BOOT_DIR" ]; then
+		rm -f "$BOOT_DIR/uImage.lz4.new"
+		sync
+		umount_boot
+	fi
+	return 0
+}
+
+restore_uimage_backup() {
+	mount_boot_rw || return 1
+	cur_uimage="$BOOT_DIR/uImage.lz4"
+	prev_uimage="$BOOT_DIR/uImage.lz4.prev"
+	if [ ! -s "$prev_uimage" ]; then
+		update_log "no uImage.lz4.prev backup found on $BOOT_PART"
+		umount_boot
+		return 1
+	fi
+	if ! mv -f "$prev_uimage" "$cur_uimage" 2>>"$LOG"; then
+		update_log "could not restore uImage.lz4.prev on $BOOT_PART"
+		umount_boot
+		return 1
+	fi
+	sync
+	umount_boot
+	update_log "restored uImage.lz4 from uImage.lz4.prev"
+	return 0
+}
+
 cleanup() {
+	abort_staged_uimage
 	[ "$OWN_MOUNTED" -eq 0 ] || umount "$OWN_MNT" 2>/dev/null
 	return 0
 }
@@ -254,9 +404,9 @@ version_newer() {
 }
 
 # Judge one payload: 0 = apply it, 1 = nothing to do, 2 = rejected outright.
-# Sets EV_VERSION / EV_BUILD / EV_SHA, and EV_REASON for humans.
+# Sets EV_VERSION / EV_BUILD / EV_SHA / EV_UIMAGE_SIZE / EV_UIMAGE_SHA, and EV_REASON for humans.
 evaluate() {
-	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_REASON=""
+	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_UIMAGE_SIZE=""; EV_UIMAGE_SHA=""; EV_REASON=""
 	manifest=/tmp/.aisupd-manifest
 	if ! tar -xOf "$1" manifest > "$manifest" 2>/dev/null || [ ! -s "$manifest" ]; then
 		EV_REASON="not a BaseOS update payload"; return 2
@@ -264,6 +414,8 @@ evaluate() {
 	EV_VERSION="$(field "$manifest" version)"
 	EV_BUILD="$(field "$manifest" build)"
 	EV_SHA="$(field "$manifest" image-sha256)"
+	EV_UIMAGE_SIZE="$(field "$manifest" uimage-size)"
+	EV_UIMAGE_SHA="$(field "$manifest" uimage-sha256)"
 	ev_format="$(field "$manifest" format)"
 	ev_target="$(field "$manifest" target)"
 	ev_slot="$(field "$manifest" slot-sectors)"
@@ -283,6 +435,15 @@ evaluate() {
 		[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
 		*) EV_REASON="no usable image-sha256"; return 2 ;;
 	esac
+	if [ -n "$EV_UIMAGE_SIZE" ] || [ -n "$EV_UIMAGE_SHA" ]; then
+		case "$EV_UIMAGE_SIZE" in
+			''|*[!0-9]*|0) EV_REASON="invalid uimage-size '$EV_UIMAGE_SIZE'"; return 2 ;;
+		esac
+		[ "${#EV_UIMAGE_SHA}" -eq 64 ] || { EV_REASON="invalid uimage-sha256 length"; return 2; }
+		case "$EV_UIMAGE_SHA" in
+			*[!0-9a-f]*) EV_REASON="invalid uimage-sha256 characters"; return 2 ;;
+		esac
+	fi
 	boot_compatible || return 2
 
 	# Only ever move forward. Without this an old payload the user left on the
@@ -400,6 +561,9 @@ apply() {
 	version="$EV_VERSION"
 	build="$EV_BUILD"
 	want_sha="$EV_SHA"
+	want_uimage_size="$EV_UIMAGE_SIZE"
+	want_uimage_sha="$EV_UIMAGE_SHA"
+	uimage_updated=0
 
 	mkdir -p "$STATE_DIR"
 	rm -f "$FAILURE"
@@ -459,13 +623,37 @@ apply() {
 		return 1
 	fi
 
+	if [ -n "$want_uimage_sha" ]; then
+		if ! stage_uimage_update "$payload" "$want_uimage_size" "$want_uimage_sha"; then
+			fail_selected_payload "uImage.lz4 staging/verification failed on $BOOT_PART; active slot and GPT were not changed"
+			splash -1 "UPDATE FAILED"
+			cleanup
+			return 1
+		fi
+	fi
+
 	# The commit. Everything above is reversible by doing nothing.
 	if ! flip_output="$(/usr/sbin/gptslot "$DISK" flip 2>&1)"; then
 		[ -z "$flip_output" ] || printf "%s\n" "$flip_output" >> "$LOG" 2>/dev/null
+		abort_staged_uimage
 		fail_selected_payload "image was written and verified, but GPT slot switch failed; still running the old slot"
 		splash -1 "UPDATE FAILED"
 		cleanup
 		return 1
+	fi
+
+	if [ -n "$want_uimage_sha" ]; then
+		if commit_uimage_update; then
+			uimage_updated=1
+		else
+			update_log "ERROR: uImage.lz4 commit failed after GPT flip; restoring previous slot"
+			/usr/sbin/gptslot "$DISK" flip >> "$LOG" 2>&1 || true
+			abort_staged_uimage
+			fail_selected_payload "uImage.lz4 commit failed on $BOOT_PART; rolled back GPT slot"
+			splash -1 "UPDATE FAILED"
+			cleanup
+			return 1
+		fi
 	fi
 
 	# Record the commit before rebooting. This is the idempotency key for every
@@ -478,6 +666,7 @@ apply() {
 		printf "attempts=0\n"
 		printf "restored-from=%s\n" "$SLOT_ACTIVE"
 		printf "sha=%s\n" "$want_sha"
+		printf "uimage-updated=%s\n" "$uimage_updated"
 	} > "$STATE"
 	sync
 	remove_payload
@@ -504,6 +693,9 @@ boot_check() {
 		update_log "slot failed to reach a frontend session in $attempts boots — restoring;"
 		update_log "the payload that produced it is not retried even if copied back"
 		splash -1 "RESTORING SYSTEM"
+		if [ "$(field "$STATE" uimage-updated)" = "1" ]; then
+			restore_uimage_backup || update_log "warning: could not restore uImage.lz4.prev during rollback"
+		fi
 		if /usr/sbin/gptslot "$DISK" flip >> "$LOG" 2>&1; then
 			rm -f "$STATE"
 			sync

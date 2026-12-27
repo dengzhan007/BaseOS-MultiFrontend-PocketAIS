@@ -2,11 +2,13 @@
 """Build a BaseOS `.aisupd` system-update payload from a composed RK3562 image.
 
 The payload is the active rootfs slot (p2) of a finished image, gzipped, plus a
-manifest. Applying it writes those exact bytes into the *inactive* slot of an
-installed TF card and flips the GPT, so the updated device ends up byte-identical
-to a freshly flashed one — verified by SHA-256 over the decompressed slot image.
+manifest (and optionally the boot kernel `uImage.lz4` for p1). Applying it
+writes those exact bytes into the *inactive* slot of an installed TF card and
+flips the GPT, so the updated device ends up byte-identical to a freshly
+flashed one — verified by SHA-256 over the decompressed slot image (and
+`uImage.lz4` when present).
 
-Usage: mkupdate.py IMAGE TARGET VERSION BUILD OUTPUT
+Usage: mkupdate.py [--uimage PATH] IMAGE TARGET VERSION BUILD OUTPUT
 """
 import argparse
 import gzip
@@ -45,7 +47,13 @@ def rootfs_extent(image: Path) -> tuple[int, int]:
     return start, end - start + 1
 
 
-def package_image(image: Path, target: str, version: str, build: str) -> tuple[bytes, bytes]:
+def package_image(
+    image: Path,
+    target: str,
+    version: str,
+    build: str,
+    uimage: Path | None = None,
+) -> tuple[bytes, bytes, bytes | None]:
     start, sectors = rootfs_extent(image)
     size = sectors * SECTOR
     print(f"rootfs slot at LBA {start}, {sectors} sectors ({size} bytes)")
@@ -81,23 +89,39 @@ def package_image(image: Path, target: str, version: str, build: str) -> tuple[b
         if not seen:
             die(f"the image does not contain {stamp.decode()} — rebuild the rootfs first")
 
-    manifest = "".join(
-        f"{key}={value}\n"
-        for key, value in (
-            ("format", "baseos-update/1"),
-            ("target", target),
-            ("version", version),
-            ("build", build),
-            ("slot-sectors", sectors),
-            ("image-size", size),
-            ("image-sha256", digest.hexdigest()),
-        )
-    ).encode()
-    return manifest, compressed.getvalue()
+    uimage_blob: bytes | None = None
+    fields: list[tuple[str, object]] = [
+        ("format", "baseos-update/1"),
+        ("target", target),
+        ("version", version),
+        ("build", build),
+        ("slot-sectors", sectors),
+        ("image-size", size),
+        ("image-sha256", digest.hexdigest()),
+    ]
+    if uimage is not None:
+        if not uimage.is_file():
+            die(f"uImage file not found: {uimage}")
+        uimage_blob = uimage.read_bytes()
+        if not uimage_blob:
+            die(f"uImage file is empty: {uimage}")
+        uimage_sha = hashlib.sha256(uimage_blob).hexdigest()
+        fields.append(("uimage-size", len(uimage_blob)))
+        fields.append(("uimage-sha256", uimage_sha))
+        print(f"uImage.lz4: {uimage} ({len(uimage_blob)} bytes, sha256={uimage_sha})")
+
+    manifest = "".join(f"{key}={value}\n" for key, value in fields).encode()
+    return manifest, compressed.getvalue(), uimage_blob
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--uimage",
+        type=Path,
+        default=None,
+        help="optional p1 uImage.lz4 kernel image to bundle in the payload",
+    )
     parser.add_argument("image", type=Path)
     parser.add_argument("target")
     parser.add_argument("version")
@@ -105,8 +129,12 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
 
-    manifest, payload = package_image(args.image, args.target, args.version, args.build)
+    manifest, payload, uimage_blob = package_image(
+        args.image, args.target, args.version, args.build, args.uimage
+    )
     members = [("manifest", manifest), ("rootfs.img.gz", payload)]
+    if uimage_blob is not None:
+        members.append(("uImage.lz4", uimage_blob))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(args.output, "w", format=tarfile.USTAR_FORMAT) as archive:
@@ -123,6 +151,8 @@ def main() -> int:
     print(f"target:   {args.target}")
     print(f"version:  {args.version} ({args.build})")
     print(f"sha256:   {metadata['image-sha256']}    (decompressed whole slot)")
+    if "uimage-sha256" in metadata:
+        print(f"uimage:   {metadata['uimage-sha256']}    ({metadata['uimage-size']} bytes)")
     return 0
 
 
