@@ -1,0 +1,470 @@
+From: FluxOS Pocket AIS <noreply@fluxos.local>
+Subject: [PATCH 4/4] drm/rockchip: add /sys/kernel/baseos_panel realtime refresh-rate control via exclusive VPLL
+
+Pocket AIS (RK3562) drives its 4.5" 1024x768 4-lane MIPI-DSI panel from
+VOP2 Video Port 0 with dclk_vop (61.000 MHz, stock 59.851 Hz, HT=1274,
+VT=800) sourced exclusively from pll_vpll (610.000 MHz, /10 divider),
+while the MIPI-DSI PHY runs independently from xin24m / gpll.
+
+Add baseos_panel_refresh.c exposing the standardized /sys/kernel/baseos_panel/
+mHz sysfs ABI:
+  - refresh_mhz, stock_mhz, safe_min_mhz, safe_max_mhz, allow_unsafe,
+    revert_ms (7s default dead-man's-switch auto-revert), reset, info
+  - Smooth fractional-N VPLL retuning via clk_set_rate() with zero modeset
+    or panel blanking, hard-clamped to [45000, 66500] mHz (safely below
+    the 68 MHz 4-lane 408 Mbps MIPI-DSI DPI ceiling)
+  - Automatic restore to stock timing on PM_SUSPEND_PREPARE and reboot
+
+--- a/drivers/gpu/drm/rockchip/Makefile
++++ b/drivers/gpu/drm/rockchip/Makefile
+@@ -7,7 +7,7 @@ rockchipdrm-y := rockchip_drm_drv.o rockchip_drm_fb.o \
+ 		 rockchip_drm_gem.o rockchip_drm_logo.o rockchip_drm_clk.o\
+ 
+ rockchipdrm-$(CONFIG_ROCKCHIP_VOP) += rockchip_drm_vop.o rockchip_vop_reg.o
+-rockchipdrm-$(CONFIG_ROCKCHIP_VOP2) += rockchip_drm_vop2.o rockchip_vop2_reg.o rockchip_post_csc.o
++rockchipdrm-$(CONFIG_ROCKCHIP_VOP2) += rockchip_drm_vop2.o rockchip_vop2_reg.o rockchip_post_csc.o baseos_panel_refresh.o
+ 
+ rockchipdrm-$(CONFIG_DRM_FBDEV_EMULATION) += rockchip_drm_fbdev.o
+ rockchipdrm-$(CONFIG_ROCKCHIP_DRM_DEBUG) += rockchip_drm_debugfs.o
+--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+@@ -8390,6 +8390,8 @@ static void vop2_crtc_atomic_exit_psr(struct drm_crtc *crtc,
+ 	vop2_unlock(vop2);
+ }
+ 
++extern void baseos_panel_refresh_bind(struct clk *dclk, u16 htotal, u16 vtotal);
++
+ static void vop2_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_crtc_state *old_state)
+ {
+ 	struct vop2_video_port *vp = to_vop2_video_port(crtc);
+@@ -8872,6 +8874,8 @@ static void vop2_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_crtc_state
+ 	}
+ out:
+ 	vop2_unlock(vop2);
++	if (vp->id == 0 && vp->dclk && htotal > 0 && vtotal > 0)
++		baseos_panel_refresh_bind(vp->dclk, htotal, vtotal);
+ }
+ 
+ static int vop2_zpos_cmp(const void *a, const void *b)
+--- /dev/null
++++ b/drivers/gpu/drm/rockchip/baseos_panel_refresh.c
+@@ -0,0 +1,334 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * FluxOS / BaseOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
++ *
++ * Exposes /sys/kernel/baseos_panel/ with millihertz (mHz) precision, a kernel
++ * dead-man's-switch auto-revert timer (revert_ms, default 7000 ms), and
++ * automatic stock-rate restoration on S3 suspend and reboot.
++ */
++
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/jiffies.h>
++#include <linux/kobject.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/reboot.h>
++#include <linux/string.h>
++#include <linux/suspend.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++
++#define BASEOS_ABS_MIN_MHZ	45000U
++#define BASEOS_ABS_MAX_MHZ	66500U
++#define BASEOS_DEF_SAFE_MIN_MHZ	49500U
++#define BASEOS_DEF_SAFE_MAX_MHZ	60500U
++#define BASEOS_DEF_REVERT_MS	7000U
++#define BASEOS_MAX_REVERT_MS	60000U
++
++struct baseos_panel_ctrl {
++	struct mutex lock;
++	struct kobject *kobj;
++	struct clk *dclk;
++	struct clk *vpll;
++	unsigned long stock_dclk_hz;
++	unsigned long stock_vpll_hz;
++	unsigned int div;
++	u16 htotal;
++	u16 vtotal;
++	u64 frame_pixels;
++	unsigned int stock_mhz;
++	unsigned int safe_min_mhz;
++	unsigned int safe_max_mhz;
++	unsigned int allow_unsafe;
++	unsigned int revert_ms;
++	bool bound;
++	bool revert_pending;
++	struct delayed_work revert_work;
++	struct notifier_block pm_nb;
++	struct notifier_block reboot_nb;
++};
++
++static struct baseos_panel_ctrl g_panel = {
++	.lock = __MUTEX_INITIALIZER(g_panel.lock),
++	.safe_min_mhz = BASEOS_DEF_SAFE_MIN_MHZ,
++	.safe_max_mhz = BASEOS_DEF_SAFE_MAX_MHZ,
++	.allow_unsafe = 0,
++	.revert_ms = BASEOS_DEF_REVERT_MS,
++};
++
++static unsigned int panel_current_mhz_locked(void)
++{
++	unsigned long dclk_hz;
++
++	if (!g_panel.bound || !g_panel.dclk || !g_panel.frame_pixels)
++		return 0;
++	dclk_hz = clk_get_rate(g_panel.dclk);
++	return (unsigned int)DIV_ROUND_CLOSEST_ULL((u64)dclk_hz * 1000ULL,
++						   g_panel.frame_pixels);
++}
++
++static int panel_restore_stock_locked(void)
++{
++	int ret;
++
++	if (!g_panel.bound || !g_panel.vpll || !g_panel.stock_vpll_hz)
++		return -ENODEV;
++	ret = clk_set_rate(g_panel.vpll, g_panel.stock_vpll_hz);
++	g_panel.revert_pending = false;
++	return ret;
++}
++
++static void panel_revert_work_fn(struct work_struct *work)
++{
++	mutex_lock(&g_panel.lock);
++	if (g_panel.revert_pending) {
++		pr_info("baseos_panel: auto-reverting refresh rate to stock %u mHz\n",
++			g_panel.stock_mhz);
++		panel_restore_stock_locked();
++	}
++	mutex_unlock(&g_panel.lock);
++}
++
++static int panel_pm_notify(struct notifier_block *nb, unsigned long action, void *data)
++{
++	if (action == PM_SUSPEND_PREPARE) {
++		cancel_delayed_work_sync(&g_panel.revert_work);
++		mutex_lock(&g_panel.lock);
++		if (g_panel.bound)
++			panel_restore_stock_locked();
++		mutex_unlock(&g_panel.lock);
++	}
++	return NOTIFY_DONE;
++}
++
++static int panel_reboot_notify(struct notifier_block *nb, unsigned long action, void *data)
++{
++	cancel_delayed_work_sync(&g_panel.revert_work);
++	mutex_lock(&g_panel.lock);
++	if (g_panel.bound)
++		panel_restore_stock_locked();
++	mutex_unlock(&g_panel.lock);
++	return NOTIFY_DONE;
++}
++
++static ssize_t refresh_mhz_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	unsigned int cur;
++
++	mutex_lock(&g_panel.lock);
++	cur = panel_current_mhz_locked();
++	mutex_unlock(&g_panel.lock);
++	return scnprintf(buf, PAGE_SIZE, "%u\n", cur);
++}
++
++static ssize_t refresh_mhz_store(struct kobject *kobj, struct kobj_attribute *attr,
++				 const char *buf, size_t count)
++{
++	unsigned int req_mhz, min_lim, max_lim;
++	u64 target_dclk_hz, target_vpll_hz;
++	int ret;
++
++	ret = kstrtouint(buf, 10, &req_mhz);
++	if (ret)
++		return ret;
++
++	cancel_delayed_work_sync(&g_panel.revert_work);
++	mutex_lock(&g_panel.lock);
++	if (!g_panel.bound || !g_panel.vpll || !g_panel.frame_pixels || !g_panel.div) {
++		mutex_unlock(&g_panel.lock);
++		return -ENODEV;
++	}
++
++	min_lim = g_panel.allow_unsafe ? BASEOS_ABS_MIN_MHZ : g_panel.safe_min_mhz;
++	max_lim = g_panel.allow_unsafe ? BASEOS_ABS_MAX_MHZ : g_panel.safe_max_mhz;
++	if (req_mhz < min_lim || req_mhz > max_lim) {
++		mutex_unlock(&g_panel.lock);
++		return -EINVAL;
++	}
++
++	if (req_mhz == g_panel.stock_mhz) {
++		ret = panel_restore_stock_locked();
++		mutex_unlock(&g_panel.lock);
++		return ret ? ret : count;
++	}
++
++	target_dclk_hz = DIV_ROUND_CLOSEST_ULL((u64)req_mhz * g_panel.frame_pixels, 1000ULL);
++	target_vpll_hz = target_dclk_hz * (u64)g_panel.div;
++	ret = clk_set_rate(g_panel.vpll, (unsigned long)target_vpll_hz);
++	if (ret) {
++		mutex_unlock(&g_panel.lock);
++		return ret;
++	}
++
++	if (g_panel.revert_ms > 0) {
++		g_panel.revert_pending = true;
++		schedule_delayed_work(&g_panel.revert_work,
++				      msecs_to_jiffies(g_panel.revert_ms));
++	} else {
++		g_panel.revert_pending = false;
++	}
++	mutex_unlock(&g_panel.lock);
++	return count;
++}
++
++static ssize_t stock_mhz_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", g_panel.stock_mhz);
++}
++
++static ssize_t safe_min_mhz_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", g_panel.safe_min_mhz);
++}
++
++static ssize_t safe_min_mhz_store(struct kobject *kobj, struct kobj_attribute *attr,
++				  const char *buf, size_t count)
++{
++	unsigned int val;
++	int ret = kstrtouint(buf, 10, &val);
++
++	if (ret)
++		return ret;
++	mutex_lock(&g_panel.lock);
++	if (val < BASEOS_ABS_MIN_MHZ || val > g_panel.stock_mhz) {
++		mutex_unlock(&g_panel.lock);
++		return -EINVAL;
++	}
++	g_panel.safe_min_mhz = val;
++	mutex_unlock(&g_panel.lock);
++	return count;
++}
++
++static ssize_t safe_max_mhz_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", g_panel.safe_max_mhz);
++}
++
++static ssize_t safe_max_mhz_store(struct kobject *kobj, struct kobj_attribute *attr,
++				  const char *buf, size_t count)
++{
++	unsigned int val;
++	int ret = kstrtouint(buf, 10, &val);
++
++	if (ret)
++		return ret;
++	mutex_lock(&g_panel.lock);
++	if (val < g_panel.stock_mhz || val > BASEOS_ABS_MAX_MHZ) {
++		mutex_unlock(&g_panel.lock);
++		return -EINVAL;
++	}
++	g_panel.safe_max_mhz = val;
++	mutex_unlock(&g_panel.lock);
++	return count;
++}
++
++static ssize_t allow_unsafe_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", g_panel.allow_unsafe);
++}
++
++static ssize_t allow_unsafe_store(struct kobject *kobj, struct kobj_attribute *attr,
++				  const char *buf, size_t count)
++{
++	unsigned int val;
++	int ret = kstrtouint(buf, 10, &val);
++
++	if (ret || val > 1)
++		return ret ? ret : -EINVAL;
++	mutex_lock(&g_panel.lock);
++	g_panel.allow_unsafe = val;
++	mutex_unlock(&g_panel.lock);
++	return count;
++}
++
++static ssize_t revert_ms_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%u\n", g_panel.revert_ms);
++}
++
++static ssize_t revert_ms_store(struct kobject *kobj, struct kobj_attribute *attr,
++			       const char *buf, size_t count)
++{
++	unsigned int val;
++	int ret = kstrtouint(buf, 10, &val);
++
++	if (ret || val > BASEOS_MAX_REVERT_MS)
++		return ret ? ret : -EINVAL;
++	if (val == 0)
++		cancel_delayed_work_sync(&g_panel.revert_work);
++	mutex_lock(&g_panel.lock);
++	g_panel.revert_ms = val;
++	if (val == 0)
++		g_panel.revert_pending = false;
++	mutex_unlock(&g_panel.lock);
++	return count;
++}
++
++static ssize_t reset_store(struct kobject *kobj, struct kobj_attribute *attr,
++			   const char *buf, size_t count)
++{
++	unsigned int val;
++	int ret = kstrtouint(buf, 10, &val);
++
++	if (ret)
++		return ret;
++	if (val) {
++		cancel_delayed_work_sync(&g_panel.revert_work);
++		mutex_lock(&g_panel.lock);
++		ret = panel_restore_stock_locked();
++		mutex_unlock(&g_panel.lock);
++		if (ret)
++			return ret;
++	}
++	return count;
++}
++
++static ssize_t info_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
++{
++	ssize_t n;
++
++	mutex_lock(&g_panel.lock);
++	n = scnprintf(buf, PAGE_SIZE,
++		      "stock_mhz=%u\ncurrent_mhz=%u\ndclk_hz=%lu\nvpll_hz=%lu\n"
++		      "stock_dclk_hz=%lu\nstock_vpll_hz=%lu\ndiv=%u\n"
++		      "htotal=%u\nvtotal=%u\nframe_pixels=%llu\n"
++		      "safe_min_mhz=%u\nsafe_max_mhz=%u\nallow_unsafe=%u\n"
++		      "revert_ms=%u\nrevert_pending=%u\n",
++		      g_panel.stock_mhz,
++		      panel_current_mhz_locked(),
++		      g_panel.dclk ? clk_get_rate(g_panel.dclk) : 0UL,
++		      g_panel.vpll ? clk_get_rate(g_panel.vpll) : 0UL,
++		      g_panel.stock_dclk_hz,
++		      g_panel.stock_vpll_hz,
++		      g_panel.div,
++		      g_panel.htotal,
++		      g_panel.vtotal,
++		      g_panel.frame_pixels,
++		      g_panel.safe_min_mhz,
++		      g_panel.safe_max_mhz,
++		      g_panel.allow_unsafe,
++		      g_panel.revert_ms,
++		      g_panel.revert_pending ? 1U : 0U);
++	mutex_unlock(&g_panel.lock);
++	return n;
++}
++
++static struct kobj_attribute attr_refresh_mhz = __ATTR_RW(refresh_mhz);
++static struct kobj_attribute attr_stock_mhz = __ATTR_RO(stock_mhz);
++static struct kobj_attribute attr_safe_min_mhz = __ATTR_RW(safe_min_mhz);
++static struct kobj_attribute attr_safe_max_mhz = __ATTR_RW(safe_max_mhz);
++static struct kobj_attribute attr_allow_unsafe = __ATTR_RW(allow_unsafe);
++static struct kobj_attribute attr_revert_ms = __ATTR_RW(revert_ms);
++static struct kobj_attribute attr_reset = __ATTR_WO(reset);
++static struct kobj_attribute attr_info = __ATTR_RO(info);
++
++static struct attribute *baseos_panel_attrs[] = {
++	&attr_refresh_mhz.attr,
++	&attr_stock_mhz.attr,
++	&attr_safe_min_mhz.attr,
++	&attr_safe_max_mhz.attr,
++	&attr_allow_unsafe.attr,
++	&attr_revert_ms.attr,
++	&attr_reset.attr,
++	&attr_info.attr,
++	NULL,
++};
++
++static const struct attribute_group baseos_panel_attr_group = {
++	.attrs = baseos_panel_attrs,
++};
++
++void baseos_panel_refresh_bind(struct clk *dclk, u16 htotal, u16 vtotal)
++{
++	struct clk *parent;
++	const char *pname;
++	unsigned long dclk_hz, vpll_hz;
++	unsigned int div;
++	u64 pixels;
++
++	if (!dclk || !htotal || !vtotal)
++		return;
++
++	mutex_lock(&g_panel.lock);
++	if (g_panel.bound) {
++		g_panel.htotal = htotal;
++		g_panel.vtotal = vtotal;
++		g_panel.frame_pixels = (u64)htotal * (u64)vtotal;
++		mutex_unlock(&g_panel.lock);
++		return;
++	}
++
++	parent = clk_get_parent(dclk);
++	if (!parent) {
++		mutex_unlock(&g_panel.lock);
++		return;
++	}
++	pname = __clk_get_name(parent);
++	if (!pname || !strstr(pname, "vpll")) {
++		pr_info("baseos_panel: skipping bind (dclk parent '%s' is not vpll)\n",
++			pname ? pname : "unknown");
++		mutex_unlock(&g_panel.lock);
++		return;
++	}
++
++	dclk_hz = clk_get_rate(dclk);
++	vpll_hz = clk_get_rate(parent);
++	if (!dclk_hz || !vpll_hz) {
++		mutex_unlock(&g_panel.lock);
++		return;
++	}
++	div = (unsigned int)DIV_ROUND_CLOSEST_ULL(vpll_hz, dclk_hz);
++	if (!div)
++		div = 1;
++	pixels = (u64)htotal * (u64)vtotal;
++
++	g_panel.dclk = dclk;
++	g_panel.vpll = parent;
++	g_panel.stock_dclk_hz = dclk_hz;
++	g_panel.stock_vpll_hz = vpll_hz;
++	g_panel.div = div;
++	g_panel.htotal = htotal;
++	g_panel.vtotal = vtotal;
++	g_panel.frame_pixels = pixels;
++	g_panel.stock_mhz = (unsigned int)DIV_ROUND_CLOSEST_ULL((u64)dclk_hz * 1000ULL, pixels);
++	INIT_DELAYED_WORK(&g_panel.revert_work, panel_revert_work_fn);
++
++	g_panel.kobj = kobject_create_and_add("baseos_panel", kernel_kobj);
++	if (!g_panel.kobj || sysfs_create_group(g_panel.kobj, &baseos_panel_attr_group)) {
++		pr_err("baseos_panel: failed to create /sys/kernel/baseos_panel sysfs\n");
++		if (g_panel.kobj) {
++			kobject_put(g_panel.kobj);
++			g_panel.kobj = NULL;
++		}
++		mutex_unlock(&g_panel.lock);
++		return;
++	}
++
++	g_panel.pm_nb.notifier_call = panel_pm_notify;
++	register_pm_notifier(&g_panel.pm_nb);
++	g_panel.reboot_nb.notifier_call = panel_reboot_notify;
++	register_reboot_notifier(&g_panel.reboot_nb);
++
++	g_panel.bound = true;
++	pr_info("baseos_panel: bound %ux%u (%llu px), stock=%u mHz (dclk=%lu Hz, %s=%lu Hz, div=%u)\n",
++		htotal, vtotal, pixels, g_panel.stock_mhz, dclk_hz, pname, vpll_hz, div);
++	mutex_unlock(&g_panel.lock);
++}
