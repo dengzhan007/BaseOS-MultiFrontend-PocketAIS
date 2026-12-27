@@ -1,0 +1,119 @@
+#!/bin/sh
+# FluxOS RK3562 realtime panel refresh-rate CLI (/sys/kernel/baseos_panel/).
+set -eu
+
+SYS=/sys/kernel/baseos_panel
+
+usage() {
+	cat <<'EOF'
+Usage:
+  baseos-refresh status|info
+  baseos-refresh set <preset|Hz|mHz> [--confirm] [--unsafe] [--revert-ms N]
+  baseos-refresh confirm
+  baseos-refresh reset
+
+Presets:
+  stock           Restore factory stock timing (~59.851 Hz)
+  pal   | 50      50.000 Hz (50000 mHz) — PAL consoles
+  gba   | gb      59.727 Hz (59727 mHz) — Game Boy / GBA
+  60              60.000 Hz (60000 mHz) — Standard 60 Hz
+  ntsc  | nes     60.098 Hz (60098 mHz) — FC/NES / SFC/SNES NTSC
+EOF
+}
+
+require_sysfs() {
+	if [ ! -d "$SYS" ]; then
+		echo "baseos-refresh: $SYS not present (kernel support missing)" >&2
+		exit 1
+	fi
+}
+
+parse_target_mhz() {
+	case "$1" in
+		stock|default|reset) cat "$SYS/stock_mhz" ;;
+		pal|PAL)             echo 50000 ;;
+		gba|GBA|gb|GB|gbc|GBC) echo 59727 ;;
+		ntsc|NTSC|nes|NES|fc|FC|snes|SNES|sfc|SFC) echo 60098 ;;
+		*.*)
+			# Decimal Hz -> mHz (e.g. 59.727 -> 59727, 50.0 -> 50000)
+			whole="${1%%.*}"
+			frac="${1#*.}"
+			frac="${frac}000"
+			frac="${frac%"${frac#???}"}"
+			echo $(( whole * 1000 + 1${frac} - 1000 ))
+			;;
+		*)
+			if [ "$1" -le 200 ] 2>/dev/null; then
+				echo $(( $1 * 1000 ))
+			else
+				echo "$1"
+			fi
+			;;
+	esac
+}
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+	-h|--help|help)
+		usage
+		exit 0
+		;;
+	status|info)
+		require_sysfs
+		cat "$SYS/info"
+		;;
+	reset)
+		require_sysfs
+		echo 1 > "$SYS/reset"
+		echo "Restored stock refresh: $(cat "$SYS/refresh_mhz") mHz"
+		;;
+	confirm)
+		require_sysfs
+		echo 0 > "$SYS/revert_ms"
+		echo "Confirmed refresh: $(cat "$SYS/refresh_mhz") mHz (auto-revert disarmed)"
+		;;
+	set)
+		require_sysfs
+		[ $# -ge 1 ] || { usage >&2; exit 2; }
+		target_raw="$1"
+		shift
+		confirm=0
+		unsafe=0
+		revert_ms=7000
+		while [ $# -gt 0 ]; do
+			case "$1" in
+				--confirm) confirm=1 ;;
+				--unsafe) unsafe=1 ;;
+				--revert-ms)
+					shift
+					revert_ms="${1:-7000}"
+					;;
+				*)
+					echo "baseos-refresh: unknown option: $1" >&2
+					exit 2
+					;;
+			esac
+			shift || true
+		done
+		target_mhz="$(parse_target_mhz "$target_raw")"
+		if [ "$unsafe" -eq 1 ]; then
+			echo 1 > "$SYS/allow_unsafe"
+		else
+			echo 0 > "$SYS/allow_unsafe"
+		fi
+		if [ "$confirm" -eq 1 ]; then
+			echo 0 > "$SYS/revert_ms"
+		else
+			echo "$revert_ms" > "$SYS/revert_ms"
+		fi
+		echo "$target_mhz" > "$SYS/refresh_mhz"
+		actual="$(cat "$SYS/refresh_mhz")"
+		echo "Requested ${target_mhz} mHz -> actual ${actual} mHz (revert_ms=$(cat "$SYS/revert_ms"))"
+		;;
+	*)
+		usage >&2
+		exit 2
+		;;
+esac
