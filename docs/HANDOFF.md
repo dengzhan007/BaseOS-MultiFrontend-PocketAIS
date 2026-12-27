@@ -1,6 +1,6 @@
-# Pocket AIS (RK3562) 实机验证结果 — BaseOS Run #304（FluxUI `e13fed50`：平滑 420ms/240ms Smoothstep 渐变 & 近白帧阈值 `>= 232`）
+# Pocket AIS (RK3562) 实机验收结果 — BaseOS Run #322（单系统直启 & 精简启动链）
 
-> **角色分工**：本交接单记录 `Antigravity` 在 **Pocket AIS (RK3562)** 真机上对 **BaseOS Run #304**（内置 FluxUI `main@e13fed50` / [PR #112](https://github.com/dengzhan007/FluxUI/pull/112)）执行 A/B OTA 升级与全部 4 项实机验证的结果、原始日志、用户观感反馈及 eMMC 零写入证明，供 `Gemini-Web` 审阅。
+> **角色分工**：本交接单记录 `Antigravity` 在 **Pocket AIS (RK3562)** 真机上对 **BaseOS Run #322**（`main@c4d0c1ad` / [PR #97](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/pull/97)，内置 FluxUI `main@81218231`）执行 A/B OTA 升级与全部 5 项实机验收的结果、原始日志、用户实机确认反馈及 eMMC 零写入证明，供 `Gemini-Web` 审阅。
 
 ---
 
@@ -8,131 +8,115 @@
 
 | 项目 | 详情 |
 |---|---|
-| **测试日期** | `2026-12-26` |
-| **设备** | `pocket-ais-baseos`（AISLPC Pocket AIS，RK3562） |
-| **BaseOS CI Run** | [BaseOS `main` Run #304](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/51960220174)（Run ID `51960220174`，`5/5` 全绿） |
-| **BaseOS Build** | `35551c4d873bb780af717c72f34a4643b9ebe27c` → **`018e86a1231dac5c2518a8fe62f657ce6c027994`** |
-| **OTA 产物** | `baseos-pocket-ais-update-304`（Artifact zip `114,513,572` B，digest `sha256:3ae172cd9d4540b2c53ccc99b9f5cd833da3d3034dcc803467213a16c1cdcfc4`）<br>`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114,933,760` B，本地及设备端 SHA-256 均为 `d664f3adbbd80883f25b0f0b2a66454294dc0e6d45a125ec493457aaa8590ab8`）<br>Manifest：`slot-sectors=524288`、`image-size=268435456`、`image-sha256=8c2846ac2b2ffeb2681af08ae6a6a092d730ef1366e1798513a2f28d7ab80285`（本地解压 `rootfs.img.gz` 计算一致；注：`firmware/SHA256SUMS` 覆盖固件二进制，不包含 `.aisupd` 本身） |
-| **内置 FluxUI** | `main@e13fed5084cd774bc34c76ec45af02d8fff3f1f4`（[FluxUI PR #112](https://github.com/dengzhan007/FluxUI/pull/112)）；`/opt/fluxui/bin/fluxui`（`10,788,592` B）SHA-256 `d378047925d447a185f02064967891e7a0e1347caca12f28263c12249019ed75` → **`bb9dc4cc0cc9df1488a602e3b82d5e54bd93a5df3098f076d3ed91254763b12f`** |
-| **槽位变化** | 槽位 `A`（LBA `294912`）经 `.aisupd` A/B 升级至槽位 **`B`**（`active LBA 819200, inactive LBA 294912, 524288 sectors`，`trial: none (committed)`，`payload: none on the card`） |
-| **eMMC 安全红线** | 全程仅操作 TF 卡 `/dev/mmcblk1`，**零写入 `/dev/mmcblk0`**；未在本地重新编译 FluxUI / BaseOS |
-| **收尾状态** | 已逐字节恢复原版配置并校验 SHA-256：<br>• `user.toml`（`bgm_enabled = false`, `bgm_volume = 0`, `animation_speed = "full"`）：`9db0b7408b9f8f5d71de754faa58ea9c494bf5d2e6904af8b324b0fe9ad752be`<br>• `active.json`（`active_id = "gba_1798286847"`, `skippable = false`）：`883dd4351f767e161deb15ff4fa71f73a7388d3a76e452bf66cee2019054cb42` |
+| **验收日期** | `2026-12-27` |
+| **设备** | `pocket-ais-baseos`（AISLPC Pocket AIS，RK3562，`1024×768` 4:3） |
+| **BaseOS CI Run** | [BaseOS `main` Run #322](https://github.com/dengzhan007/BaseOS-MultiFrontend-PocketAIS/actions/runs/52044507999)（Run ID `52044507999`，`5/5` 全绿） |
+| **BaseOS Build** | `7571cd8fd5f2527917d41be219cb3fe51cba8e1b`（Run #314）→ **`c4d0c1adee0f6d731901d82d134259b64f0dcfc9`**（Run #322） |
+| **OTA 产物** | `baseos-pocket-ais-update-322`（Artifact ID `17949634213`，zip `114,514,154` B）<br>`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114,933,760` B，本地及设备端 SHA-256 均为 `a84f6c4089b8c9b8bc14d05491b2ea3914734ce2c979dcbdfcc36ac818d66de3`） |
+| **内置 FluxUI** | `main@81218231`（`perf(launch): eliminate cold-boot sleep, steady-state bezel loop, and wrapper shell process (#117)`）；`/opt/fluxui/bin/fluxui`（`10,854,128` B）SHA-256 `26fbc53b0405cdc89fed0feb3d7b3e2ae2c75e4879b8c8a73ef6da3b758b3be8` → **`f37ffd22d06b343097edcb88cb45927f418bdbd1b525d18571a6301d8ab6390e`** |
+| **槽位变化** | 槽位 `A`（LBA `294912`）经 `.aisupd` A/B 升级至槽位 **`B`**（`active LBA 819200, inactive LBA 294912, 524288 sectors`，`trial: none (committed)`，`/data/update/state` 已清理，`payload: none on the card`） |
+| **eMMC 安全红线** | 全程仅操作 TF 卡 `/dev/mmcblk1`，**零写入 `/dev/mmcblk0`**；未在本地修改源码或重新编译 FluxUI / BaseOS |
+| **总体结论** | **全部 PASS**（附 2 项非阻塞后续跟进项，见 §4） |
 
 ---
 
-## 1. 实测总表（4 项）
+## 1. 实测总表
 
-| 编号 | 测试项 | 结果 | 关键实测数值与结论 |
+| 编号 | 验收项 | 结论 | 关键实测数值与说明 |
 |---|---|---|---|
-| **测试 1** | **Run #304 A/B OTA 升级与版本确认** | **PASS** | • `.aisupd` 本地与设备端 SHA-256 一致，解压 `rootfs.img.gz` 与 manifest `image-sha256`（`8c2846ac...`）完全匹配。<br>• `baseos-update` 写入槽位 `B` 并读回校验后自动重启提交：`BASEOS_BUILD=018e86a1231dac5c2518a8fe62f657ce6c027994`、`trial: none (committed)`、`payload: none on the card`。<br>• `/opt/fluxui/bin/fluxui` SHA-256 更新为 `bb9dc4cc...`（较 Run #301 `d3780479...` 已更新）。 |
-| **测试 2** | **GBA `gba_1798286847` 近白帧裁剪 + 420ms Smoothstep 视觉过渡** | **PASS** | • 两次干净冷启动（默认 `Full`）毫秒级完全一致：**`frames=247/270 trimmed=23 dropped=0 elapsed=4107ms actual_fps=60.1 fmt=bin skipped=false`**、`crossfade=4649ms`。<br>• **`crossfade - elapsed = 542ms`**（较 Run #301 的 `~273ms` 增加 **`269ms`**，精准落在 `530–560ms` 预期区间）；另 BGM 复测那次为 `4647 - 4106 = 541ms`。<br>• **用户肉眼反馈：「过渡的很好」**（不再有硬切/跳变感，Mali-G52 `glBlendColor` 混合路径工作正常）。 |
-| **测试 3** | **非空白负例 `segacd_1798292574` & BGM 音频衔接回归** | **PASS** | • `segacd_1798292574` 冷启动实测 **`frames=410/480 trimmed=0 dropped=70 elapsed=7986ms actual_fps=51.3 fmt=bin skipped=false`**、`crossfade=8530ms`（`crossfade - elapsed = 544ms`），**`trimmed=0` 确认不误裁**。<br>• 临时开启 `bgm_enabled=true, bgm_volume=60` 复测 `gba_1798286847`，**用户听感反馈：「很好」**（`audio.wav` 尾音与 UI BGM 渐起衔接自然），测完已恢复静音配置。 |
-| **测试 4** | **`skippable=true` 按 `A` 跳过回归 & `/dev/mmcblk0` 全程零写入** | **PASS** | • `skippable=true` 下按 `A` 跳过实测 **`frames=33/270 trimmed=23 dropped=0 elapsed=540ms actual_fps=61.1 fmt=bin skipped=true`**、`crossfade=1212ms`；**用户反馈：「正常」**（立即静音、平滑切入 UI、无按键穿透启动首页游戏），测完已恢复 `skippable=false`。<br>• 升级前、OTA 完成后、全部测试结束后 `/proc/diskstats` 中全部 `mmcblk0*` 节点第 7 列（writes completed）与第 10 列（sectors written）均**严格为 `0`**。 |
+| **1** | **A/B OTA 升级、槽位自动确认与 eMMC 零写入** | **PASS** | • Slot `A` → Slot `B`，`trial: none (committed)`，写入校验耗时 `37.27s`（`2.33 → 39.60`）。<br>• `/data/update/history` 新增 `b97728b6c6d520fa84c6b02faa057c03d649c0290916b1b96a199a160d2e48ba 0.1.0-rk3562-alpha c4d0c1adee0f6d731901d82d134259b64f0dcfc9`。<br>• OTA 前、OTA 后及 2 次冷启动后 `/proc/diskstats` 与 `/sys/block/mmcblk0/stat` 全部 `mmcblk0*` 节点写入次数与写入扇区严格为 **`0`**（增量 `0`）。 |
+| **2** | **冷启动耗时采集（2 次重启，对比 Run #314）** | **PASS** | • 稳态冷启动 #2：`boot-frontend-exec=0.85s`（vs Run #314 `0.90s`，`-50ms`）、`FluxUI uptime_start=990ms`（vs Run #314 `1200–1310ms`，**`-210~320ms`**）、`uptime_ui=7210ms`（vs Run #314 `7390–7540ms`，**`-180~330ms`**）、`boot_anim dropped=0 / actual_fps=60.0`。<br>• 冷启动 #1 出现一次 TF 卡 rootfs 挂载抖动（`mmcblk1p2` `922ms`、`dlopen=1240ms`），已完整记录于 §2.2。 |
+| **3** | **单系统直启、进程树与精简文件检查** | **PASS** | • `fluxui`（PID `214`）父进程直接为 `/bin/sh /usr/sbin/frontend-session`（PPID `199`），中间**无** `/bin/sh /opt/fluxui/launch.sh` 壳层。<br>• 5 个已退役多前端脚本（`baseos-frontend-discovery`、`baseos-frontend-manager`、`baseos-frontend-compat`、`baseos-frontend-paths`、`boot-selector-held`）在 `/usr/sbin/` 中全部确认**不存在**。 |
+| **4** | **延后硬件初始化与服务就绪** | **PASS** | • 音频：`card 0: rockchip-rk817`，`PATH=SPK HP_JACK=0 VOL=43%`，`baseos-rk817-audio watch` 常驻。<br>• ZRAM：`/dev/zram0 partition 524284 0 100`（512 MiB LZ4），`baseos-init done` 后约 `0.4s` 就绪。<br>• `/data`：`ext4 (rw,noatime)`；风扇：`MODE=smart PWM=0 SMART=0 RPM=0`；PMIC：`rk817-pmic cleared POWER_EN_SAVE0/1`。<br>• ADB（`ewdbd`）、SSH（`dropbear`，`SSH-2.0-dropbear_2024.85`）、Web API（`8080`）、FTP（`21`）、SMB（`445`）均正常在线。<br>• Wi-Fi：用户原配置 `/data/wifi-disabled=1`（保留未改动），驱动模块与加载脚本均完整存在。 |
+| **5** | **基础交互与人工复核** | **PASS** | • Web API `/api/status` 返回 `game_count: 27`、`platform_count: 46`；`/usr/sbin/baseos-usb-storage`、`/usr/sbin/baseos-poweroff`、`/usr/sbin/baseos-reboot` 均存在且 FluxUI 含 `/data/usb-storage-next-boot` 触发路径。<br>• **用户实机确认**（BIOS 开机音效、快速进退游戏、电源菜单 USB 存储入口、`Back` 键切 eMMC）：「**都没问题**」。 |
 
 ---
 
-## 2. 原始日志与证据
+## 2. 原始采集数据与日志
 
-### 2.1 `baseos-update status`、`fluxui` SHA-256 与升级历史
+### 2.1 `baseos-update status` 与 `/dev/mmcblk0` 零写入对比
 
 ```text
----STATUS---
-version: 0.1.0-rk3562-alpha (018e86a1231dac5c2518a8fe62f657ce6c027994)
+=== OTA 前 (Run #314, Slot A) ===
+version: 0.1.0-rk3562-alpha (7571cd8fd5f2527917d41be219cb3fe51cba8e1b)
+slot:    A (active LBA 294912, inactive LBA 819200, 524288 sectors)
+trial:   none (committed)
+payload: none on the card
+mmcblk0: 4213 119 57784 822 0 0 0 0 0 1194 822 0 0 0 0 0 0
+
+=== OTA 后 (Run #322, Slot B) ===
+version: 0.1.0-rk3562-alpha (c4d0c1adee0f6d731901d82d134259b64f0dcfc9)
 slot:    B (active LBA 819200, inactive LBA 294912, 524288 sectors)
 trial:   none (committed)
 payload: none on the card
----SHA---
-bb9dc4cc0cc9df1488a602e3b82d5e54bd93a5df3098f076d3ed91254763b12f  /opt/fluxui/bin/fluxui
--rwxr-xr-x    1 1001     1001      10788592 Jan  1  1970 /opt/fluxui/bin/fluxui
----HISTORY (tail -n 3)---
-c1fe9aa68680b827b801cd7f7832ebc9f66b1f243207dfd5a45c07cf989d8630 0.1.0-rk3562-alpha e6b03bff6a8dbef2c1478d09e9c98a57676adaa1
-44e36089b01705f45ea7777d84cf282c529b0d65bc4082c530ac75b13ded7765 0.1.0-rk3562-alpha 35551c4d873bb780af717c72f34a4643b9ebe27c
-8c2846ac2b2ffeb2681af08ae6a6a092d730ef1366e1798513a2f28d7ab80285 0.1.0-rk3562-alpha 018e86a1231dac5c2518a8fe62f657ce6c027994
----BOOT_UPDATE---
-2.33 update: installing 0.1.0-rk3562-alpha (018e86a1231dac5c2518a8fe62f657ce6c027994) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
-47.60 update: 0.1.0-rk3562-alpha written and checked; restarting into it
-0.91 update: update to 0.1.0-rk3562-alpha confirmed
-0.86 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+mmcblk0: 4233 99 57784 818 0 0 0 0 0 1190 818 0 0 0 0 0 0
+
+=== 全部验收结束 (2 次冷启动后) ===
+/sys/block/mmcblk0/stat:  4240 92 57784 823 0 0 0 0 0 1184 823 0 0 0 0 0 0
+mmcblk0p1..p5 / boot0 / boot1 第 5 列 (writes) 与第 7 列 (sectors) 全部为 0
 ```
 
-### 2.2 OTA 后首次启动（参考，含首启后台抖动）
+### 2.2 冷启动时间戳对比表（`baseos-reboot` 完整 SoC 重启）
+
+| 启动轮次 | `baseos-init start → done` | `/run/boot-frontend-exec` | `/run/boot-first-frame` | `boot-clock-handoff`（pre / post / total） | `FluxUI uptime_start` | `FluxUI uptime_ui`（含 `4.1s` 开机动画） | `sdl`（`dlopen`）/ `first_render` |
+|---|---:|---:|---|---|---:|---:|---|
+| **Run #314 基线**（Slot A） | `1030.375 → 1030.531` (`155.6ms`) | `0.90 s`（尾日志 `0.89–1.02s`，偶发 `1.35s`） | 无 | `1.08 / 0.90 / 1.99 s`（典型） | `1200–1310 ms` | `7390–7540 ms` | `1423–1490ms` / `49–50ms` |
+| **Run #322 OTA 首启**（Slot B） | `1.786 → 1.990` (`203.9ms`) | `0.95 s` | `MISSING` | `1.156 / 0.957 / 2.113 s` | `1010 ms` | `7190 ms` | `1412ms` (`786ms`) / `51ms` |
+| **Run #322 冷启动 #1** | `2.602 → 2.765` (`163.0ms`) | `1.69 s` \* | `MISSING` | `1.145 / 1.695 / 2.840 s` | `1820 ms` | `8470 ms` | `1901ms` (`1240ms`) / `49ms` |
+| **Run #322 冷启动 #2**（稳态） | `1.775 → 1.925` (`150.1ms`) | **`0.85 s`** | `MISSING` | `1.138 / 0.859 / 1.997 s` | **`990 ms`** | **`7210 ms`** | `1464ms` (`789ms`) / `49ms` |
+
+\* 冷启动 #1 离群系 TF 卡 `mmcblk1p2`（rootfs）挂载耗时 `922ms`（`1.644769 → 2.566383`；对比冷启动 #2 仅 `75ms`：`1.645171 → 1.719890`）及 `dlopen` 偶发升至 `1240ms` 所致。
+
+### 2.3 关键原始日志摘录
 
 ```text
-FluxUI boot_anim: id=gba_1798286847 target=60fps frames=129/270 trimmed=23 dropped=118 elapsed=5680ms actual_fps=22.7 fmt=bin skipped=false
-FluxUI boot_timing: uptime_start=1280ms uptime_ui=9080ms total=7800ms (pre_ui=12ms fb0=56ms sdl=1454ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=49ms crossfade=6222ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1051ms (dlopen=801ms sdl_init=136ms win_ctx=99ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=2ms gles=3) handoff_present=402ms first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+# /mnt/sdcard/baseos-boot.log (tail)
+2.33 update: installing 0.1.0-rk3562-alpha (c4d0c1adee0f6d731901d82d134259b64f0dcfc9) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+39.60 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+0.87 update: update to 0.1.0-rk3562-alpha confirmed
+6.99 Startup: 1.16 s before Linux, 0.96 s Linux to menu, 2.11 s total (FluxUI)
+0.82 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+7.72 Startup: 1.15 s before Linux, 1.70 s Linux to menu, 2.84 s total (FluxUI)
+6.89 Startup: 1.14 s before Linux, 0.86 s Linux to menu, 2.00 s total (FluxUI)
+
+# 冷启动 #2 dmesg
+[    1.774563] baseos: rk3562 baseos-init start
+[    1.924661] baseos: rk3562 baseos-init done
+[    2.326612] zram0: detected capacity change from 0 to 536870912
+[    2.338028] baseos: rk817-pmic cleared POWER_EN_SAVE0/1
+[    2.686296] baseos: usb adb (ewdbd) bound to fe500000.usb
+
+# 冷启动 #2 /tmp/fluxui.log（仅离线跳过 NTP，无 error/warn/panic）
+FluxUI GPU: ARM / Mali-G52 | GL_VERSION=OpenGL ES 3.2 v1.g29p1-12eac0.d6e9c0f8499d70cc285f3f0ca2ede780 (requested ES 3.0)
+FluxUI GLES3 ready: 1024x768 (canvas 1024x768), evdev=3, sdl_joy=0
+FluxUI boot_anim: id=gba_1798303526 target=60fps frames=247/270 trimmed=23 dropped=0 elapsed=4116ms actual_fps=60.0 recv_ms=2 present_ms=3659 max_present_ms=16 fmt=bin skipped=false
+FluxUI boot_timing: uptime_start=990ms uptime_ui=7210ms total=6221ms (pre_ui=14ms fb0=38ms sdl=1464ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=49ms crossfade=4650ms first_present=0ms)
 ```
-
-### 2.3 干净冷启动 #1（`gba_1798286847`，`Full` 模式）
-
-```text
-FluxUI boot_anim: id=gba_1798286847 target=60fps frames=247/270 trimmed=23 dropped=0 elapsed=4107ms actual_fps=60.1 fmt=bin skipped=false
-FluxUI boot_timing: uptime_start=1210ms uptime_ui=7430ms total=6226ms (pre_ui=12ms fb0=27ms sdl=1481ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=51ms crossfade=4649ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1045ms (dlopen=794ms sdl_init=137ms win_ctx=100ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=435ms first_render=50ms (theme=cover-gallery mode=decl bg=29ms topbar=1ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=3ms text=0ms keys=1ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
-```
-
-### 2.4 干净冷启动 #2（`gba_1798286847`，`Full` 模式）
-
-```text
-FluxUI boot_anim: id=gba_1798286847 target=60fps frames=247/270 trimmed=23 dropped=0 elapsed=4107ms actual_fps=60.1 fmt=bin skipped=false
-FluxUI boot_timing: uptime_start=1640ms uptime_ui=7860ms total=6232ms (pre_ui=13ms fb0=51ms sdl=1463ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=0ms first_render=50ms crossfade=4649ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1044ms (dlopen=784ms sdl_init=143ms win_ctx=100ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=418ms first_render=50ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
-```
-
-### 2.5 非空白负例回归（`segacd_1798292574`，`Full` 模式）
-
-```text
-FluxUI boot_anim: id=segacd_1798292574 target=60fps frames=410/480 trimmed=0 dropped=70 elapsed=7986ms actual_fps=51.3 fmt=bin skipped=false
-FluxUI boot_timing: uptime_start=1220ms uptime_ui=11340ms total=10129ms (pre_ui=16ms fb0=52ms sdl=1476ms canvas=0ms state=2ms assets=0ms audio=0ms sys_web=0ms first_render=49ms crossfade=8530ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1053ms (dlopen=799ms sdl_init=140ms win_ctx=97ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=2ms gles=3) handoff_present=422ms first_render=48ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
-```
-
-### 2.6 BGM 音频衔接回归（`gba_1798286847`，`bgm_enabled=true, bgm_volume=60`）
-
-```text
-FluxUI boot_anim: id=gba_1798286847 target=60fps frames=247/270 trimmed=23 dropped=0 elapsed=4106ms actual_fps=60.2 fmt=bin skipped=false
-FluxUI boot_timing: uptime_start=1200ms uptime_ui=7420ms total=6229ms (pre_ui=13ms fb0=50ms sdl=1461ms canvas=0ms state=5ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=4647ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1049ms (dlopen=813ms sdl_init=129ms win_ctx=94ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=1ms gles=3) handoff_present=412ms first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
-```
-
-### 2.7 按键跳过回归（`gba_1798286847`，`skippable=true`，按 `A` 跳过）
-
-```text
-FluxUI boot_anim: id=gba_1798286847 target=60fps frames=33/270 trimmed=23 dropped=0 elapsed=540ms actual_fps=61.1 fmt=bin skipped=true
-FluxUI boot_timing: uptime_start=1200ms uptime_ui=3970ms total=2777ms (pre_ui=13ms fb0=50ms sdl=1446ms canvas=0ms state=5ms assets=0ms audio=0ms sys_web=0ms first_render=49ms crossfade=1212ms first_present=0ms)
-FluxUI boot_timing_detail: sdl_open=1036ms (dlopen=798ms sdl_init=129ms win_ctx=96ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=2ms evdev=1ms gles=3) handoff_present=409ms first_render=48ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
-```
-
-### 2.8 用户观感反馈汇总
-
-- **420ms Smoothstep 视觉过渡（测试 2）**：「过渡的很好」
-- **BGM 音频衔接（测试 3）**：「很好」
-- **`skippable=true` 按 `A` 跳过（测试 4）**：「正常」
-
-### 2.9 `/proc/diskstats` eMMC 零写入证明
-
-- **升级前基线**：
-  `179       0 mmcblk0 4220 112 57784 817 0 0 0 0 0 1190 817 0 0 0 0 0 0`
-- **OTA 升级完成并重启提交后**：
-  `179       0 mmcblk0 4234 98 57784 821 0 0 0 0 0 1210 821 0 0 0 0 0 0`
-- **全部 4 项测试完成后**：
-```text
- 179       0 mmcblk0 4240 92 57784 839 0 0 0 0 0 1204 839 0 0 0 0 0 0
- 179       1 mmcblk0p1 13 0 981 7 0 0 0 0 0 24 7 0 0 0 0 0 0
- 179       2 mmcblk0p2 13 0 981 7 0 0 0 0 0 14 7 0 0 0 0 0 0
- 179       3 mmcblk0p3 4176 25 53656 806 0 0 0 0 0 1144 806 0 0 0 0 0 0
- 179       4 mmcblk0p4 23 67 1598 13 0 0 0 0 0 27 13 0 0 0 0 0 0
- 179       5 mmcblk0p5 5 0 488 3 0 0 0 0 0 7 3 0 0 0 0 0 0
- 179      64 mmcblk0boot1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
- 179      32 mmcblk0boot0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-```
-（全程全部 `mmcblk0*` 节点第 7 列 writes completed = **`0`**，第 10 列 sectors written = **`0`**。）
 
 ---
 
-## 3. 验收结论
+## 3. 单系统直启进程树与精简脚本核验
 
-**BaseOS Run #304（内置 FluxUI `e13fed50` / PR #112）4 项实机验证全部 PASS**，可以合入归档：
-- `gba_1798286847` 近白帧阈值放宽至 `>= 232` 后精准多裁掉 `f247..f248`（`frames=247/270 trimmed=23`）；
-- `420ms` Smoothstep 渐变使 `crossfade - elapsed` 稳定落在 **`541–542ms`**，用户肉眼确认「过渡的很好」（无需再排查 Mali-G52 `glBlendColor`）；
-- `segacd_1798292574` 负例 `trimmed=0` 不误裁、BGM 衔接自然、按 `A` 跳过立即静音无穿透、`/dev/mmcblk0` 全程严格 0 写入。
+```text
+fluxui pid=214 ppid=199 cmd=/opt/fluxui/bin/fluxui --platforms /opt/fluxui/config/platforms.toml --games /mnt/sdcard/Roms
+parent pid=199 cmd=/bin/sh /usr/sbin/frontend-session
+
+ABSENT: /usr/sbin/baseos-frontend-discovery
+ABSENT: /usr/sbin/baseos-frontend-manager
+ABSENT: /usr/sbin/baseos-frontend-compat
+ABSENT: /usr/sbin/baseos-frontend-paths
+ABSENT: /usr/sbin/boot-selector-held
+```
+
+---
+
+## 4. 发现的非阻塞后续跟进项
+
+1. **【跨仓衔接】FluxUI `81218231` 尚未写入 `/run/boot-first-frame`**
+   - `strings /opt/fluxui/bin/fluxui | grep -i boot-first-frame` 为空，3 次启动 `/run/boot-first-frame` 均为 `MISSING`。
+   - 当前影响：
+     - `frontend-session` 每次均等满 `24 × 0.25s = 6s` 超时后才向 `/mnt/sdcard/baseos-boot.log` 写入 `Startup:`（即时间戳 `6.89 / 6.99 / 7.72`）；
+     - `baseos-init` 的 `spawn_deferred_services()` 回退至 `boot-frontend-exec` 后 `400ms` 触发 ZRAM / PMIC / fan。
+   - 建议后续在 FluxUI 首帧 `SwapWindow` 成功后写入 `/run/boot-first-frame`（如当前 uptime），即可精准对齐首帧后落盘与延后服务触发时机。
+2. **【既有提示】TF 卡 FAT32 脏标记**
+   - `dmesg` 出现 `[    1.901752] FAT-fs (mmcblk1p4): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.`（非本次升级引入，空闲时可按需做 `fsck`）。
