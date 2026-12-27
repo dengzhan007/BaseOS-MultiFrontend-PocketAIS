@@ -10,10 +10,11 @@ Add baseos_panel_refresh.c exposing the standardized /sys/kernel/baseos_panel/
 mHz sysfs ABI:
   - refresh_mhz, stock_mhz, safe_min_mhz, safe_max_mhz, allow_unsafe,
     revert_ms (7s default dead-man's-switch auto-revert), reset, info
-  - Smooth fractional-N VPLL retuning via clk_set_rate() with zero modeset
-    or panel blanking, hard-clamped to [45000, 66500] mHz (safely below
-    the 68 MHz 4-lane 408 Mbps MIPI-DSI DPI ceiling)
-  - Automatic restore to stock timing on PM_SUSPEND_PREPARE and reboot
+  - Clean DRM atomic modeset (mode_changed = true) around pll_vpll retuning
+    inside vop2_crtc_atomic_enable() while VOP2 is in standby and DW-MIPI-DSI
+    Video Mode is stopped, eliminating horizontal wrap-around phase slip
+  - Automatic restore to stock timing on PM_SUSPEND_PREPARE and reboot,
+    and revert_ms default restoration on reset
 
 --- a/drivers/gpu/drm/rockchip/Makefile
 +++ b/drivers/gpu/drm/rockchip/Makefile
@@ -25,31 +26,40 @@ mHz sysfs ABI:
 +rockchipdrm-$(CONFIG_ROCKCHIP_VOP2) += rockchip_drm_vop2.o rockchip_vop2_reg.o rockchip_post_csc.o baseos_panel_refresh.o
  
  rockchipdrm-$(CONFIG_DRM_FBDEV_EMULATION) += rockchip_drm_fbdev.o
- rockchipdrm-$(CONFIG_ROCKCHIP_DRM_DEBUG) += rockchip_drm_debugfs.o
+ rockchipdrm-$(CONFIG_DRM_DEBUG) += rockchip_drm_debugfs.o
 --- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
 +++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
-@@ -8389,7 +8389,9 @@ static void vop2_setup_layer_mixer(struct drm_crtc *crtc)
- 		VOP_CTRL_SET(vop2, win_dly[win->phys_id], dly);
+@@ -8390,6 +8390,9 @@
  	}
  }
  
-+extern void baseos_panel_refresh_bind(struct clk *dclk, u16 htotal, u16 vtotal);
++extern void baseos_panel_refresh_bind(struct drm_crtc *crtc, struct clk *dclk, u16 htotal, u16 vtotal);
++extern void baseos_panel_refresh_apply_during_enable(struct drm_crtc *crtc);
 +
  static void vop2_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_crtc_state *old_state)
  {
  	struct vop2_video_port *vp = to_vop2_video_port(crtc);
-@@ -8872,6 +8874,8 @@ static void vop2_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_crtc_state
+@@ -8775,6 +8778,8 @@
+ 		rockchip_drm_dclk_set_rate(vop2->version, vp->dclk,
+ 					   adjusted_mode->crtc_clock * 1000);
+ 	}
++	if (vp->id == 0)
++		baseos_panel_refresh_apply_during_enable(crtc);
+ 
+ 	if (vp_data->feature & VOP_FEATURE_OVERSCAN)
+ 		vop2_post_config(crtc);
+@@ -8872,6 +8877,8 @@
  	}
  out:
  	vop2_unlock(vop2);
 +	if (vp->id == 0 && vp->dclk && htotal > 0 && vtotal > 0)
-+		baseos_panel_refresh_bind(vp->dclk, htotal, vtotal);
++		baseos_panel_refresh_bind(crtc, vp->dclk, htotal, vtotal);
  }
  
  static int vop2_zpos_cmp(const void *a, const void *b)
 --- /dev/null
 +++ b/drivers/gpu/drm/rockchip/baseos_panel_refresh.c
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,560 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * FluxOS / BaseOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
@@ -57,8 +67,19 @@ mHz sysfs ABI:
 + * Exposes /sys/kernel/baseos_panel/ with millihertz (mHz) precision, a kernel
 + * dead-man's-switch auto-revert timer (revert_ms, default 7000 ms), and
 + * automatic stock-rate restoration on S3 suspend and reboot.
++ *
++ * On RK3562 MIPI-DSI Video Mode panels, retuning pll_vpll while VOP2 and
++ * DW-MIPI-DSI are actively scanning out causes a brief PLL lock glitch that
++ * slips the panel DDIC horizontal sync phase (wrap-around shift). To keep
++ * the panel phase-locked, every refresh-rate change commits a single DRM
++ * atomic modeset (mode_changed = true) on the bound CRTC so VOP2 enters
++ * standby and DW-MIPI-DSI stops Video Mode before pll_vpll retunes inside
++ * vop2_crtc_atomic_enable(), then cleanly re-locks DSI Video Mode.
 + */
 +
++#include <drm/drm_atomic.h>
++#include <drm/drm_crtc.h>
++#include <drm/drm_modeset_lock.h>
 +#include <linux/clk.h>
 +#include <linux/clk-provider.h>
 +#include <linux/jiffies.h>
@@ -83,10 +104,12 @@ mHz sysfs ABI:
 +struct baseos_panel_ctrl {
 +	struct mutex lock;
 +	struct kobject *kobj;
++	struct drm_crtc *crtc;
 +	struct clk *dclk;
 +	struct clk *vpll;
 +	unsigned long stock_dclk_hz;
 +	unsigned long stock_vpll_hz;
++	unsigned long target_vpll_hz;
 +	unsigned int div;
 +	u16 htotal;
 +	u16 vtotal;
@@ -122,26 +145,135 @@ mHz sysfs ABI:
 +						   g_panel.frame_pixels);
 +}
 +
-+static int panel_restore_stock_locked(void)
++/*
++ * Called from vop2_crtc_atomic_enable() right after rockchip_drm_dclk_set_rate()
++ * while VOP2 VP0 is still in standby and DW-MIPI-DSI bridge is disabled.
++ * Lock-free (READ_ONCE) so it can never deadlock with g_panel.lock.
++ */
++void baseos_panel_refresh_apply_during_enable(struct drm_crtc *crtc)
 +{
++	unsigned long target;
++
++	if (!READ_ONCE(g_panel.bound) || READ_ONCE(g_panel.crtc) != crtc)
++		return;
++	target = READ_ONCE(g_panel.target_vpll_hz);
++	if (!target || !g_panel.vpll)
++		return;
++	if (clk_get_rate(g_panel.vpll) != target)
++		clk_set_rate(g_panel.vpll, target);
++}
++
++/*
++ * Force a single atomic modeset (disable -> enable) on the bound CRTC so VOP2
++ * enters standby, DW-MIPI-DSI stops Video Mode, pll_vpll retunes cleanly in
++ * vop2_crtc_atomic_enable(), and DSI Video Mode re-locks without phase slip.
++ */
++static int panel_trigger_modeset_relock(struct drm_crtc *crtc)
++{
++	struct drm_device *dev;
++	struct drm_modeset_acquire_ctx ctx;
++	struct drm_atomic_state *state;
++	struct drm_crtc_state *crtc_state;
 +	int ret;
 +
-+	if (!g_panel.bound || !g_panel.vpll || !g_panel.stock_vpll_hz)
++	if (!crtc || !crtc->dev)
 +		return -ENODEV;
-+	ret = clk_set_rate(g_panel.vpll, g_panel.stock_vpll_hz);
-+	g_panel.revert_pending = false;
++
++	dev = crtc->dev;
++	drm_modeset_acquire_init(&ctx, 0);
++	state = drm_atomic_state_alloc(dev);
++	if (!state) {
++		drm_modeset_acquire_fini(&ctx);
++		return -ENOMEM;
++	}
++	state->acquire_ctx = &ctx;
++
++retry:
++	crtc_state = drm_atomic_get_crtc_state(state, crtc);
++	if (IS_ERR(crtc_state)) {
++		ret = PTR_ERR(crtc_state);
++		goto fail;
++	}
++
++	if (!crtc_state->active) {
++		/* CRTC is already disabled (e.g. asleep); target_vpll_hz will
++		 * be applied automatically on the next vop2_crtc_atomic_enable().
++		 */
++		ret = 0;
++		goto out;
++	}
++
++	state->allow_modeset = true;
++	crtc_state->mode_changed = true;
++	ret = drm_atomic_commit(state);
++
++fail:
++	if (ret == -EDEADLK) {
++		drm_atomic_state_clear(state);
++		drm_modeset_backoff(&ctx);
++		goto retry;
++	}
++
++out:
++	drm_atomic_state_put(state);
++	drm_modeset_drop_locks(&ctx);
++	drm_modeset_acquire_fini(&ctx);
++	return ret;
++}
++
++static int panel_apply_vpll_rate(unsigned long target_vpll_hz, bool clear_revert)
++{
++	struct drm_crtc *crtc;
++	unsigned long old_target;
++	int ret;
++
++	mutex_lock(&g_panel.lock);
++	if (!g_panel.bound || !g_panel.vpll || !g_panel.crtc) {
++		mutex_unlock(&g_panel.lock);
++		return -ENODEV;
++	}
++	if (clear_revert)
++		g_panel.revert_pending = false;
++
++	if (clk_get_rate(g_panel.vpll) == target_vpll_hz &&
++	    READ_ONCE(g_panel.target_vpll_hz) == target_vpll_hz) {
++		mutex_unlock(&g_panel.lock);
++		return 0;
++	}
++
++	old_target = g_panel.target_vpll_hz;
++	crtc = g_panel.crtc;
++	WRITE_ONCE(g_panel.target_vpll_hz, target_vpll_hz);
++	mutex_unlock(&g_panel.lock);
++
++	ret = panel_trigger_modeset_relock(crtc);
++	if (ret) {
++		mutex_lock(&g_panel.lock);
++		WRITE_ONCE(g_panel.target_vpll_hz, old_target);
++		mutex_unlock(&g_panel.lock);
++	}
 +	return ret;
 +}
 +
 +static void panel_revert_work_fn(struct work_struct *work)
 +{
++	unsigned long stock_vpll = 0;
++	unsigned int stock_mhz = 0;
++	bool should_revert;
++
 +	mutex_lock(&g_panel.lock);
-+	if (g_panel.revert_pending) {
-+		pr_info("baseos_panel: auto-reverting refresh rate to stock %u mHz\n",
-+			g_panel.stock_mhz);
-+		panel_restore_stock_locked();
++	should_revert = g_panel.bound && g_panel.revert_pending;
++	if (should_revert) {
++		stock_vpll = g_panel.stock_vpll_hz;
++		stock_mhz = g_panel.stock_mhz;
 +	}
 +	mutex_unlock(&g_panel.lock);
++
++	if (should_revert && stock_vpll) {
++		pr_info("baseos_panel: auto-reverting refresh rate to stock %u mHz\n",
++			stock_mhz);
++		panel_apply_vpll_rate(stock_vpll, true);
++	}
 +}
 +
 +static int panel_pm_notify(struct notifier_block *nb, unsigned long action, void *data)
@@ -149,8 +281,11 @@ mHz sysfs ABI:
 +	if (action == PM_SUSPEND_PREPARE) {
 +		cancel_delayed_work_sync(&g_panel.revert_work);
 +		mutex_lock(&g_panel.lock);
-+		if (g_panel.bound)
-+			panel_restore_stock_locked();
++		if (g_panel.bound && g_panel.stock_vpll_hz) {
++			/* DRM suspend will disable CRTC; resume enable will restore stock_vpll_hz. */
++			WRITE_ONCE(g_panel.target_vpll_hz, g_panel.stock_vpll_hz);
++			g_panel.revert_pending = false;
++		}
 +		mutex_unlock(&g_panel.lock);
 +	}
 +	return NOTIFY_DONE;
@@ -160,8 +295,10 @@ mHz sysfs ABI:
 +{
 +	cancel_delayed_work_sync(&g_panel.revert_work);
 +	mutex_lock(&g_panel.lock);
-+	if (g_panel.bound)
-+		panel_restore_stock_locked();
++	if (g_panel.bound && g_panel.stock_vpll_hz) {
++		WRITE_ONCE(g_panel.target_vpll_hz, g_panel.stock_vpll_hz);
++		g_panel.revert_pending = false;
++	}
 +	mutex_unlock(&g_panel.lock);
 +	return NOTIFY_DONE;
 +}
@@ -179,8 +316,9 @@ mHz sysfs ABI:
 +static ssize_t refresh_mhz_store(struct kobject *kobj, struct kobj_attribute *attr,
 +				 const char *buf, size_t count)
 +{
-+	unsigned int req_mhz, min_lim, max_lim;
-+	u64 target_dclk_hz, target_vpll_hz;
++	unsigned int req_mhz, min_lim, max_lim, stock_mhz, div;
++	u64 frame_pixels, target_dclk_hz, target_vpll_hz;
++	unsigned long stock_vpll_hz;
 +	int ret;
 +
 +	ret = kstrtouint(buf, 10, &req_mhz);
@@ -201,20 +339,24 @@ mHz sysfs ABI:
 +		return -EINVAL;
 +	}
 +
-+	if (req_mhz == g_panel.stock_mhz) {
-+		ret = panel_restore_stock_locked();
-+		mutex_unlock(&g_panel.lock);
++	stock_mhz = g_panel.stock_mhz;
++	stock_vpll_hz = g_panel.stock_vpll_hz;
++	frame_pixels = g_panel.frame_pixels;
++	div = g_panel.div;
++	mutex_unlock(&g_panel.lock);
++
++	if (req_mhz == stock_mhz) {
++		ret = panel_apply_vpll_rate(stock_vpll_hz, true);
 +		return ret ? ret : count;
 +	}
 +
-+	target_dclk_hz = DIV_ROUND_CLOSEST_ULL((u64)req_mhz * g_panel.frame_pixels, 1000ULL);
-+	target_vpll_hz = target_dclk_hz * (u64)g_panel.div;
-+	ret = clk_set_rate(g_panel.vpll, (unsigned long)target_vpll_hz);
-+	if (ret) {
-+		mutex_unlock(&g_panel.lock);
++	target_dclk_hz = DIV_ROUND_CLOSEST_ULL((u64)req_mhz * frame_pixels, 1000ULL);
++	target_vpll_hz = target_dclk_hz * (u64)div;
++	ret = panel_apply_vpll_rate((unsigned long)target_vpll_hz, false);
++	if (ret)
 +		return ret;
-+	}
 +
++	mutex_lock(&g_panel.lock);
 +	if (g_panel.revert_ms > 0) {
 +		g_panel.revert_pending = true;
 +		schedule_delayed_work(&g_panel.revert_work,
@@ -323,6 +465,7 @@ mHz sysfs ABI:
 +			   const char *buf, size_t count)
 +{
 +	unsigned int val;
++	unsigned long stock_vpll_hz = 0;
 +	int ret = kstrtouint(buf, 10, &val);
 +
 +	if (ret)
@@ -330,8 +473,13 @@ mHz sysfs ABI:
 +	if (val) {
 +		cancel_delayed_work_sync(&g_panel.revert_work);
 +		mutex_lock(&g_panel.lock);
-+		ret = panel_restore_stock_locked();
++		g_panel.revert_ms = BASEOS_DEF_REVERT_MS;
++		if (g_panel.bound)
++			stock_vpll_hz = g_panel.stock_vpll_hz;
 +		mutex_unlock(&g_panel.lock);
++		if (!stock_vpll_hz)
++			return -ENODEV;
++		ret = panel_apply_vpll_rate(stock_vpll_hz, true);
 +		if (ret)
 +			return ret;
 +	}
@@ -393,7 +541,7 @@ mHz sysfs ABI:
 +	.attrs = baseos_panel_attrs,
 +};
 +
-+void baseos_panel_refresh_bind(struct clk *dclk, u16 htotal, u16 vtotal)
++void baseos_panel_refresh_bind(struct drm_crtc *crtc, struct clk *dclk, u16 htotal, u16 vtotal)
 +{
 +	struct clk *parent;
 +	const char *pname;
@@ -401,11 +549,12 @@ mHz sysfs ABI:
 +	unsigned int div;
 +	u64 pixels;
 +
-+	if (!dclk || !htotal || !vtotal)
++	if (!crtc || !dclk || !htotal || !vtotal)
 +		return;
 +
 +	mutex_lock(&g_panel.lock);
 +	if (g_panel.bound) {
++		WRITE_ONCE(g_panel.crtc, crtc);
 +		g_panel.htotal = htotal;
 +		g_panel.vtotal = vtotal;
 +		g_panel.frame_pixels = (u64)htotal * (u64)vtotal;
@@ -437,10 +586,12 @@ mHz sysfs ABI:
 +		div = 1;
 +	pixels = (u64)htotal * (u64)vtotal;
 +
++	WRITE_ONCE(g_panel.crtc, crtc);
 +	g_panel.dclk = dclk;
 +	g_panel.vpll = parent;
 +	g_panel.stock_dclk_hz = dclk_hz;
 +	g_panel.stock_vpll_hz = vpll_hz;
++	WRITE_ONCE(g_panel.target_vpll_hz, vpll_hz);
 +	g_panel.div = div;
 +	g_panel.htotal = htotal;
 +	g_panel.vtotal = vtotal;
@@ -464,7 +615,7 @@ mHz sysfs ABI:
 +	g_panel.reboot_nb.notifier_call = panel_reboot_notify;
 +	register_reboot_notifier(&g_panel.reboot_nb);
 +
-+	g_panel.bound = true;
++	WRITE_ONCE(g_panel.bound, true);
 +	pr_info("baseos_panel: bound %ux%u (%llu px), stock=%u mHz (dclk=%lu Hz, %s=%lu Hz, div=%u)\n",
 +		htotal, vtotal, pixels, g_panel.stock_mhz, dclk_hz, pname, vpll_hz, div);
 +	mutex_unlock(&g_panel.lock);
