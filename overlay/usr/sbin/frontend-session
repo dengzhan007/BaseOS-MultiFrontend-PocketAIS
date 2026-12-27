@@ -1,9 +1,9 @@
 #!/bin/sh
 # Unified single-OS session supervisor, respawned by BusyBox init.
 # PaperPlaneOS-inspired direct boot: zero multi-frontend discovery, no selector
-# hotkey polling, no Frontends/ scanning, and no background I/O before first
-# frame. Boots directly into /opt/fluxui/launch.sh (with /data/fluxui-override
-# hot-update support), falling back to diagnostics only on failure.
+# hotkey polling, no Frontends/ scanning, no extra launch.sh subshell on the
+# cold-boot critical path, and zero FAT32 writes before FluxUI paints frame 1.
+# Falls back to diagnostics only if FluxUI is missing or exits unexpectedly.
 
 # Do not respawn while baseos-reboot or baseos-poweroff is quiescing filesystems.
 if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
@@ -39,9 +39,10 @@ important_splash() {
 }
 
 # Post-first-frame background maintenance: wait until FluxUI paints frame 1
-# (zero CPU/I/O contention before first frame), then flush early boot log and
-# run one-shot read-only diagnostics at lowest priority.
+# (zero CPU/I/O contention and zero FAT32 writes before first frame), then log
+# the recorded boot timing, flush early boot log, and run read-only diagnostics.
 start_post_first_frame_tasks() {
+	_pff_msg="$1"
 	(
 		if [ -s /run/boot-frontend-exec ] && [ ! -s /run/boot-first-frame ]; then
 			diag_w=0
@@ -52,6 +53,7 @@ start_post_first_frame_tasks() {
 		fi
 		[ -s /run/boot-first-frame ] && sleep 2
 		select_boot_log
+		[ -z "$_pff_msg" ] || log "$_pff_msg"
 		flush_early_boot_log
 		if [ -x /usr/sbin/baseos-diag ] && [ ! -e /run/baseos-diag-boot ]; then
 			BASEOS_BOOT_LOG="$LOG" nice -n 19 ionice -c 3 /usr/sbin/baseos-diag --boot \
@@ -124,6 +126,11 @@ fi
 
 LAUNCH=/opt/fluxui/launch.sh
 if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
+	# Take over pwm-fan early to shrink the smart=1 boot window (pure shell builtins).
+	for _fan_smart in /sys/devices/platform/pwm-fan/hwmon/hwmon*/smart; do
+		[ -w "$_fan_smart" ] && echo 0 >"$_fan_smart" 2>/dev/null || :
+	done
+
 	# Export unified single-OS runtime paths (preserving existing TF card data layout).
 	BASEOS_FRONTEND_ID=fluxui--pocket-ais
 	BASEOS_FRONTEND_ROOT=$SD
@@ -161,9 +168,37 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	fi
 
 	# Hot-update override support (adb push / Web OTA).
+	FLUXUI_BIN=/opt/fluxui/bin/fluxui
 	if [ -x /data/fluxui-override/fluxui ]; then
 		FLUXUI_BIN_OVERRIDE=/data/fluxui-override/fluxui
+		FLUXUI_BIN=$FLUXUI_BIN_OVERRIDE
 		export FLUXUI_BIN_OVERRIDE
+	fi
+
+	export SDL_VIDEODRIVER=kmsdrm
+	export SDL_AUDIODRIVER=alsa
+	if [ -d "$SD/Roms" ]; then
+		FLUXUI_GAMES_DIR=$SD/Roms
+	else
+		FLUXUI_GAMES_DIR=$BASEOS_GAMES_DIR
+	fi
+	FLUXUI_SAVES_DIR=$BASEOS_SAVES_DIR
+	FLUXUI_BIOS_DIR=$BASEOS_BIOS_DIR
+	FLUXUI_INSTANCE_DIR=$BASEOS_INSTANCE_DIR
+	FLUXUI_LED_SOCKET=/run/baseos-led.sock
+
+	# Seed bundled bezels once; fast-skip on steady-state boots.
+	if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded" ]; then
+		if mkdir -p "$SD/Bezels" 2>/dev/null; then
+			for bz in /opt/fluxui/assets/bezels/*.png; do
+				[ -f "$bz" ] || continue
+				base="${bz##*/}"
+				[ -f "$SD/Bezels/$base" ] || cp "$bz" "$SD/Bezels/$base" 2>/dev/null || :
+			done
+			: > "$SD/Bezels/.seeded" 2>/dev/null || :
+		else
+			export FLUXUI_BEZELS_DIR=/opt/fluxui/assets/bezels
+		fi
 	fi
 
 	export BASEOS_FRONTEND_ID BASEOS_FRONTEND_ROOT BASEOS_CARD_ROOT
@@ -173,6 +208,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	export BASEOS_PACKAGE_ID BASEOS_PROFILE_ID BASEOS_PACKAGE_DIR
 	export BASEOS_GAMES_DIR BASEOS_SAVES_DIR BASEOS_BIOS_DIR BASEOS_CHEATS_DIR
 	export BASEOS_OVERLAYS_DIR BASEOS_SHADERS_DIR BASEOS_LAUNCHER BASEOS_UNIFIED_FLUXUI
+	export FLUXUI_GAMES_DIR FLUXUI_SAVES_DIR FLUXUI_BIOS_DIR FLUXUI_INSTANCE_DIR FLUXUI_LED_SOCKET
 
 	# Ensure /dev/mali0 is ready before launching graphics (0ms when built-in).
 	m=0
@@ -181,8 +217,10 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 		m=$((m + 1))
 	done
 
-	# Record first-handoff boot timestamp once per boot.
+	# Record first-handoff boot timestamp once per boot (log write deferred past frame 1).
+	_is_respawn=1
 	if [ ! -s /run/boot-frontend-exec ]; then
+		_is_respawn=0
 		boot_pre= boot_post= boot_total=
 		boot_clock_bin=
 		if [ -x /usr/bin/boot-clock ]; then
@@ -197,22 +235,38 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 			read -r boot_uptime boot_idle < /proc/uptime || boot_uptime=
 		fi
 		[ -z "$boot_uptime" ] || printf '%s\n' "$boot_uptime" > /run/boot-frontend-exec 2>/dev/null || :
-		start_post_first_frame_tasks
+		_startup_msg=
 		if [ -n "$boot_total" ]; then
 			fmt_seconds _s_pre "$boot_pre"
 			fmt_seconds _s_post "$boot_post"
 			fmt_seconds _s_tot "$boot_total"
-			select_boot_log
-			log "Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxUI)"
+			_startup_msg="Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxUI)"
 		elif [ -n "$boot_uptime" ]; then
 			fmt_seconds _s_up "$boot_uptime"
-			select_boot_log
-			log "Startup: ${_s_up} s Linux to menu (FluxUI)"
+			_startup_msg="Startup: ${_s_up} s Linux to menu (FluxUI)"
 		fi
+		start_post_first_frame_tasks "$_startup_msg"
 	fi
 
 	cd /opt/fluxui || exit 1
-	/bin/sh "$LAUNCH" > /tmp/fluxui--pocket-ais.log 2>&1
+	if [ -x "$FLUXUI_BIN" ]; then
+		# On respawn only, ensure no stale fluxui instance holds KMSDRM/evdev.
+		if [ "$_is_respawn" -eq 1 ] && command -v pidof >/dev/null 2>&1; then
+			_existing_pids="$(pidof fluxui 2>/dev/null || true)"
+			if [ -n "$_existing_pids" ]; then
+				for _pid in $_existing_pids; do
+					kill -TERM "$_pid" >/dev/null 2>&1 || true
+				done
+				sleep 0.2 2>/dev/null || sleep 1
+				for _pid in $_existing_pids; do
+					kill -KILL "$_pid" >/dev/null 2>&1 || true
+				done
+			fi
+		fi
+		"$FLUXUI_BIN" --platforms /opt/fluxui/config/platforms.toml --games "$FLUXUI_GAMES_DIR" >/tmp/fluxui.log 2>&1
+	else
+		/bin/sh "$LAUNCH" >/tmp/fluxui--pocket-ais.log 2>&1
+	fi
 	frontend_status=$?
 	cd / 2>/dev/null || :
 
