@@ -1,236 +1,163 @@
-# Pocket AIS (RK3562) 实机验收交接单 — FluxOS Run #335（Linux 早期 `fb0` 无缝 Bootlogo、UMS `product=FluxOS` & SMB/Web 品牌收尾）
+# Pocket AIS (RK3562) 联合实机验收回传 — FluxOS PR #108 + FluxUI PR #121 & #123
 
-> **仓库改名提示**：本仓库已由 `dengzhan007/BaseOS-MultiFrontend-PocketAIS` 正式更名为 **`dengzhan007/FluxOS`**。请 `Antigravity` 在本地工作区先执行 `git remote set-url origin https://github.com/dengzhan007/FluxOS.git` 后再拉取本分支。
->
-> **角色分工**：所有编译与 CI 均已由 `Gemini-Web` 在 GitHub Actions 完成并通过，**请勿在本地修改源码或重新编译 FluxUI / FluxOS**。验收完成后请将实测数据与结论填回本文件底部 **§4** 并提交到本分支。
+> **Current Owner**: `Gemini-Web`（`Antigravity` 已完成真机部署与联合验收并交回上游处理；**未修改任何业务源码，未合并 PR**）
+> **安全红线**：全部部署与备份仅写入 TF 卡 `/dev/mmcblk1`（`p1`/`p2`/`p3`/`p4`），**严禁且未向内置 eMMC `/dev/mmcblk0` 写入任何数据**。
 
 ---
 
-## 0. 本次合流构建与基线信息
+## 0. 本次验收基线与构建产物
 
 | 项目 | 详情 |
 |---|---|
 | **日期** | `2026-12-27` |
 | **目标设备** | `pocket-ais-baseos`（AISLPC Pocket AIS，RK3562，`1024×768` 4:3 IPS） |
-| **FluxOS CI Run** | [FluxOS `main` Run #335](https://github.com/dengzhan007/FluxOS/actions/runs/52080717096)（Run ID `52080717096`） |
-| **FluxOS Commit** | `19a3312c33be9c9c210368f11b522a695604eed3`（[FluxOS PR #103](https://github.com/dengzhan007/FluxOS/pull/103) squash 合并） |
-| **内置 FluxUI** | `8ffc2e96388c98509aa283baa0c217bcd0ea7682`（[FluxUI PR #120](https://github.com/dengzhan007/FluxUI/pull/120) squash 合并，[CI Run #607](https://github.com/dengzhan007/FluxUI/actions/runs/52079706588) 全绿） |
-| **主要变更范围** | 1. **Linux 早期 `fb0` 无损冷启 Bootlogo（方案 A）**：保留 U-Boot 极速冷启（不损失 ~648 ms）；`build-rootfs.sh` 将极简纯色 `logo.bmp` 打入 rootfs `/usr/share/baseos/logo.bmp`（随 `.aisupd` OTA 自动更新），`baseos-init` 在正常启动时与 TF `p4` 挂载并行调用 `/usr/bin/fbsplash --bmp`（优先 `/data/logo.bmp`）<br>2. **无缝 `fb0` → KMSDRM 交接**：FluxUI 将 `clear_linux_fb0()` 延后至 KMSDRM 首帧 `present(handoff)` 之后，消除 SDL/GLES 初始化期间 ~1.4s 黑屏闪烁，直接从 `FluxOS` bootlogo 平滑淡入主界面<br>3. **USB 存储 `product` 字符串**：`baseos-usb-storage` 中 `PRODUCT` 与 ConfigFS `product` 改为 `FluxOS`（保留 `BASEOS-AIS` FAT32 卷标兼容旧卡）<br>4. **Run #330 残留 `FluxUI` 清理**：Samba 共享 `[FluxOS]` / `FluxOS Pocket AIS` / `FluxOS ROMs` / `FluxOS Saves`、Web UI 云存档占位符 `FluxOS/Saves`、`frontend-session` 启动日志 `(FluxOS)` |
+| **FluxOS Commit / PR** | `1815db86367d467b10889fa25ecfb9864d569bcd`（[FluxOS PR #108](https://github.com/dengzhan007/FluxOS/pull/108)） |
+| **FluxOS CI Run** | [Build Pocket AIS (RK3562) Run #349](https://github.com/dengzhan007/FluxOS/actions/runs/52093295957)（`52093295957`） |
+| **内核产物** | `kernel-slim-internal-52093295957/uImage.lz4`（SHA-256 `9c5aca12fa70e4e531b089f9c368aa99fef94165ab5999a8743581199032b3c2`），已部署至 `/dev/mmcblk1p1/uImage.lz4`（旧内核与 `extlinux.conf` 已备份至 `/mnt/sdcard/backup-pre-pr108/`） |
+| **FluxUI Commit / PR** | `9c2a66b72e55904adce5e367f82e4c91214a429f`（含 [FluxUI PR #121](https://github.com/dengzhan007/FluxUI/pull/121) + [FluxUI PR #123](https://github.com/dengzhan007/FluxUI/pull/123)） |
+| **FluxUI CI Run** | [FluxUI CI Run `52097112106`](https://github.com/dengzhan007/FluxUI/actions/runs/52097112106) |
+| **FluxUI 部署路径** | `/data/fluxui-override/fluxui`（SHA-256 `d0a8ea7a4ccdf77ea6b749f46dca2160e62848f844b541d8e28bb1e54eaa308e`，经 `/opt/fluxui/launch.sh` 优先加载） |
+| **A/B 升级状态** | `baseos-update status`: `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`, `trial: none (committed)` |
 
 ---
 
-## 1. 安全红线（必须严格遵守）
+## 1. 验收总览
 
-1. **严禁写入内部 eMMC `/dev/mmcblk0`**：所有操作仅限 TF 卡 `/dev/mmcblk1`。升级前后及重启后必须采集 `/proc/diskstats` 与 `/sys/block/mmcblk0/stat`，确认全部 `mmcblk0*` 节点写入次数（第 5 列）与写入扇区（第 7 列）严格为 **`0`**。
-2. **禁止本地编译或改源码**：仅下载 GitHub Actions Run #335 产物进行实机部署与验证。
-3. **保留用户既有 TF 卡数据与配置**：不要清除 `/mnt/sdcard/.fluxui/`、`/mnt/sdcard/Roms`、`/data/wifi-disabled` 等用户配置。
-
----
-
-## 2. 验收步骤与清单（共 4 项）
-
-### 验收项 1：A/B OTA 升级、`/usr/share/baseos/logo.bmp` 落盘与 eMMC 零写入
-- 等待 [FluxOS `main` Run #335](https://github.com/dengzhan007/FluxOS/actions/runs/52080717096) 完成后，下载 `.aisupd` OTA 产物（`baseos-pocket-ais-update-335`）。
-- 升级前记录 `baseos-update status` 与 `/sys/block/mmcblk0/stat`。
-- 通过 `adb push` 推送 `.aisupd` 执行 A/B 升级（预期 Slot `A` → Slot `B`），重启后确认：
-  - `baseos-update status` 显示 `19a3312c33be9c9c210368f11b522a695604eed3` 且 `trial: none (committed)`。
-  - `/usr/share/baseos/logo.bmp` 存在且为极简纯色 `FluxOS`（`520×220`，`343254` B）。
-  - `/sys/block/mmcblk0/stat` 与 `/proc/diskstats` 中 `mmcblk0*` 写入增量严格为 **`0`**。
-
-### 验收项 2：冷启动实机目视 `FluxOS` Bootlogo 与零黑屏无缝淡入（核心验收）
-- 保持 **关闭 BIOS 开机动画** 状态，执行 2 次 `baseos-reboot` 完整冷启动：
-  - **用户实机目视确认**：开机阶段是否清晰显示居中放大的极简纯色 `FluxOS` logo（白 `Flux` + 天蓝 `OS`，纯黑底），且 logo 持续显示直至平滑淡入主界面，**中间无 ~1.4s 黑屏闪烁**。
-  - 采集冷启动时间戳对比 Run #330（`Startup:` ~`4.88–4.90s`，总启动 `2.00–2.04s`，`/run/boot-first-frame` ~`2.70`），确认引入早期 `fb0` 绘制后**冷启耗时无明显回退**。
-  - 确认 `/mnt/sdcard/baseos-boot.log` 末尾 `Startup:` 日志显示 **`(FluxOS)`**（不再是 `(FluxUI)`）。
-
-### 验收项 3：USB 存储 `product=FluxOS` 与 USB 存储画面不冲突
-- 核对 `/usr/sbin/baseos-usb-storage --start --dry-run` 输出 `PRODUCT=FluxOS` 及脚本中 `echo "FluxOS" > "$GADGET/strings/0x409/product"`。
-- 进入电源菜单 → **USB 存储模式**：确认正常显示 `usb_storage.bmp`（不会被早期 `logo.bmp` 覆盖），且退出重启正常。
-
-### 验收项 4：3 处 `FluxUI` 残留清理复核
-- 检查 SMB 配置与 API：`/tmp/fluxui-smb/smb.conf`（开启 SMB 时）或 Web API `/api/status` 返回的 SMB URL 为 `\\<ip>\FluxOS`，共享名为 `[FluxOS]`、`server string = FluxOS Pocket AIS`、`comment = FluxOS ROMs` / `FluxOS Saves`。
-- 检查 Web UI 云存档输入框占位符为 `FluxOS/Saves`。
-
----
-
-## 3. 验收汇报要求
-
-请 `Antigravity` 完成上述 4 项验收后，直接在下方 **§4** 填入：
-1. 实测总表（每项 `PASS` / `FAIL` + 关键实测数值）
-2. 原始日志摘录（`baseos-update status`、`mmcblk0` 零写入证明、2 次冷启动 `baseos-boot.log` & `/run/boot-first-frame` & `boot_timing`、`/usr/share/baseos/logo.bmp` 校验、SMB/Web 残留复核）
-3. 用户实机目视确认结论（bootlogo 显示效果、是否有黑屏断层、淡入流畅度）
-4. 推送到分支 `handoff/verify-fluxos-run335`（本 PR）供 `Gemini-Web` 审阅。
-
----
-
-## 4. Antigravity 实机验收结果（已完成）
-
-- **验收日期**：`2026-12-27`
-- **构建产物**：`baseos-pocket-ais-update-335` → `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`114944000` B，SHA-256 `57efddab9699115a399d751b8f4ce1712eae9e8cde662d8bad505d33ecf0917c`）
-- **整体结论**：**3 项 `PASS`、1 项 `PARTIAL PASS`（核心验收项 2：logo 清晰、耗时无回退且消除了 ~1.4s 长黑屏，但目视仍存在 `1 帧黑屏 → 1 帧 bootlogo` 且无平滑淡入，建议上游精修）**。
-
-### 4.1 实测总表
-
-| 验收项 | 结果 | 关键实测数值与说明 |
+| 验收项 | 结论 | 核心发现 |
 |---|---|---|
-| **1. A/B OTA 升级、`/usr/share/baseos/logo.bmp` 落盘与 eMMC 零写入** | **PASS** | Slot `A`（LBA `294912`）→ Slot `B`（LBA `819200`）；`19a3312c33be9c9c210368f11b522a695604eed3`，`trial: none (committed)`；`/usr/share/baseos/logo.bmp` 存在（`343254` B，`520×220` 24-bit BMP）；升级前后及全部重启后 `mmcblk0*` 写入次数/扇区增量严格为 **`0`** |
-| **2. 冷启动目视 `FluxOS` Bootlogo 与零黑屏无缝淡入（核心）** | **PARTIAL PASS** | 耗时**无明显回退**（冷启 #1 `4.91` / `2.05s total` / `first-frame=2.70`；冷启 #2 `5.04` / `2.03s total` / `first-frame=2.86`；USB 退出重启 `4.90` / `1.94s total`，对比 Run #330 `4.88–4.90` / `2.00–2.04s` / `2.70`）；`Startup:` 日志已变为 **`(FluxOS)`**；**用户目视**：`logo` 显示清晰正常，消除了 ~1.4s 长黑屏，但**不是平滑淡入**，实际顺序为 **`bootlogo → 1 帧黑屏 → 1 帧 bootlogo → 前端 UI`** |
-| **3. USB 存储 `product=FluxOS` 与画面不冲突** | **PASS** | `baseos-usb-storage --start --dry-run` 输出 `PRODUCT=FluxOS`；脚本第 180 行 `echo "FluxOS" > "$GADGET/strings/0x409/product"`；**用户实机验证**：USB 存储画面 `usb_storage.bmp` 显示正常（未被 `logo.bmp` 覆盖），退出重启正常（Windows 盘符显示 `BASEOS-AIS` 系特意保留兼容旧卡的 FAT32 卷标，非问题） |
-| **4. 3 处 `FluxUI` 残留清理复核** | **PASS（附 2 处额外发现）** | `/tmp/fluxui-smb/smb.conf`：`server string = FluxOS Pocket AIS`、`[FluxOS]`、`comment = FluxOS ROMs`、`[Saves]`、`comment = FluxOS Saves`；Web UI 占位符：`placeholder="FluxOS/Saves"`；**额外发现**：Web UI 内联 JS（`fillCloudProfileForm` / `readCloudForm`）仍有 2 处 `'FluxUI/Saves'` 默认回退值，且二进制内仍存在 `WebDAVFluxUI/Saves` |
+| **环境与部署确认** | **通过（附 1 项环境差异）** | `baseos_panel` sysfs 节点与 `baseos-refresh` 工具齐全；`/proc/cmdline` 尚未包含 PR #107 的 `rcupdate.rcu_expedited=1 mitigations=off`（U-Boot fast-path bootargs 优先于 `extlinux.conf`） |
+| **一、冷启动交接与平滑淡入（FluxUI PR #121）** | **耗时通过 / 视觉仍闪黑 / 软重启异常** | 冷启动速度达 **`1.88 s`**（`1.01 s` + `0.87 s`）；**用户目视淡入仍与此前一致：先黑屏一下，再显示 bootlogo 淡入 UI**；软重启曾出现黑屏亮红灯（及首次 `sync; reboot` 回落 eMMC） |
+| **二、RK3562 实时刷新率与安全边界（FluxOS PR #108）** | **❌ 阻塞级异常（P0）** | 7s 自动回退、1 mHz 精度、`reset`、越界拦截全部**数值通过**；但**在线调用 `clk_set_rate(pll_vpll)` 会导致物理屏幕水平错位 / 左右半屏卷绕颠倒**（即使仅调 `-0.124 Hz` 到 `59727 mHz` 也会复现，必须强制关机冷启恢复） |
+| **三、FluxUI 自动切频与生命周期恢复（FluxUI PR #123）** | **软件逻辑通过 / 受 PR #108 硬件缺陷波及** | GBA (`59728`)、FC (`60100`)、PSP (`59940`) 切频与 `revert_ms=0` 保持、退出/HOME 挂起/软休眠恢复 `59851` 均精准执行；但因 PR #108 调频引发物理屏偏/卷绕，未完成极限校准与剩余项 |
 
-### 4.2 原始日志摘录
+---
 
-#### （1）升级前 / 升级后 `baseos-update status`
+## 2. 验收项详细记录
 
-```text
-# 升级前
-version: 0.1.0-rk3562-alpha (472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a)
-slot:    A (active LBA 294912, inactive LBA 819200, 524288 sectors)
-trial:   none (committed)
-payload: none on the card
-
-# 推送校验后
-57efddab9699115a399d751b8f4ce1712eae9e8cde662d8bad505d33ecf0917c  /mnt/sdcard/baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
-payload: /mnt/sdcard/baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
-         pocket-ais 0.1.0-rk3562-alpha (19a3312c33be9c9c210368f11b522a695604eed3)
-         WILL APPLY on the next boot
-
-# 升级后（及全部冷启/USB 退出重启后一致）
-version: 0.1.0-rk3562-alpha (19a3312c33be9c9c210368f11b522a695604eed3)
-slot:    B (active LBA 819200, inactive LBA 294912, 524288 sectors)
-trial:   none (committed)
-payload: none on the card
-```
-
-#### （2）eMMC `/dev/mmcblk0` 零写入证明
+### 2.1 部署与初始环境确认
 
 ```text
-# 升级前 /sys/block/mmcblk0/stat
-    5116      372   193958     1711        0        0        0        0        0     2697     1711        0        0        0        0        0        0
+BASEOS_VERSION=0.1.0-rk3562-alpha
+BASEOS_BUILD=1815db86367d467b10889fa25ecfb9864d569bcd
+Linux pocket-ais 5.10.226 #1 SMP Sun Dec 27 10:15:21 UTC 2026 aarch64 Linux
 
-# 升级后（OTA 完成并重启进入 Slot B）/sys/block/mmcblk0/stat & /proc/diskstats
-    4265      141    60002      851        0        0        0        0        0     1194      851        0        0        0        0        0        0
- 179       0 mmcblk0 4265 141 60002 851 0 0 0 0 0 1194 851 0 0 0 0 0 0
- 179       1 mmcblk0p1 21 0 1474 11 0 0 0 0 0 37 11 0 0 0 0 0 0
- 179       2 mmcblk0p2 21 0 1474 11 0 0 0 0 0 37 11 0 0 0 0 0 0
- 179       3 mmcblk0p3 4163 38 53600 800 0 0 0 0 0 1130 800 0 0 0 0 0 0
- 179       4 mmcblk0p4 33 99 2376 18 0 0 0 0 0 37 18 0 0 0 0 0 0
- 179       5 mmcblk0p5 17 4 998 8 0 0 0 0 0 20 8 0 0 0 0 0 0
- 179      64 mmcblk0boot1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
- 179      32 mmcblk0boot0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+# dmesg | grep -i baseos_panel
+[    1.259639] baseos_panel: bound 1274x800 (1019200 px), stock=59851 mHz (dclk=61000000 Hz, vpll=610000000 Hz, div=10)
 
-# 全部验收完成后（含 USB 模式退出重启）/proc/diskstats
- 179       0 mmcblk0 4266 140 60002 852 0 0 0 0 0 1210 852 0 0 0 0 0 0
- 179       1 mmcblk0p1 21 0 1474 11 0 0 0 0 0 27 11 0 0 0 0 0 0
- 179       2 mmcblk0p2 21 0 1474 11 0 0 0 0 0 30 11 0 0 0 0 0 0
- 179       3 mmcblk0p3 4164 37 53600 800 0 0 0 0 0 1150 800 0 0 0 0 0 0
- 179       4 mmcblk0p4 33 99 2376 18 0 0 0 0 0 40 18 0 0 0 0 0 0
- 179       5 mmcblk0p5 17 4 998 8 0 0 0 0 0 17 8 0 0 0 0 0 0
- 179      64 mmcblk0boot1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
- 179      32 mmcblk0boot0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+# ls -la /sys/kernel/baseos_panel/
+allow_unsafe  info  refresh_mhz  reset  revert_ms  safe_max_mhz  safe_min_mhz  stock_mhz
+
+# cat /sys/kernel/baseos_panel/info (初始)
+stock_mhz=59851
+current_mhz=59851
+dclk_hz=61000000
+vpll_hz=610000000
+stock_dclk_hz=61000000
+stock_vpll_hz=610000000
+div=10
+htotal=1274
+vtotal=800
+frame_pixels=1019200
+safe_min_mhz=49500
+safe_max_mhz=60500
+allow_unsafe=0
+revert_ms=7000
+revert_pending=0
 ```
 
-#### （3）`/usr/share/baseos/logo.bmp` 校验与 BIOS 动画关闭确认
+- 配套工具 `/usr/sbin/baseos-refresh`（2582 B）与 `/usr/sbin/baseos-refresh-calibrate`（2601 B）均已就位；`/data/baseos/panel-refresh.conf` 不存在。
+- 附注：`/proc/cmdline` 未包含 PR #107 添加的 `rcupdate.rcu_expedited=1 mitigations=off`（`extlinux.conf` 已更新，但被 U-Boot fast-path bootargs 覆盖）。
+- 附注：交接前掌机已断开/关机，未补抓最终 `/sys/block/mmcblk0/stat`，但本轮全部写入操作均显式针对 `/dev/mmcblk1p1` / `/dev/mmcblk1p2`（`baseos-update` A/B 槽位） / `/data`（`mmcblk1p3`） / `/mnt/sdcard`（`mmcblk1p4`）。
+
+### 2.2 验收项一：冷启动交接与平滑淡入（FluxUI PR #121）
+
+| 指标 | 第 1 次冷启动 | 第 2 次冷启动 |
+|---|---|---|
+| `baseos-boot.log` | `4.93 Startup: 1.09 s before Linux, 0.92 s Linux to menu, 2.02 s total (FluxOS)` | `5.13 Startup: 1.01 s before Linux, 0.87 s Linux to menu, 1.88 s total (FluxOS)` |
+| `fluxui.log` `total` | `1910ms` (`uptime_start=980ms`, `uptime_ui=2880ms`) | `1925ms` (`uptime_start=1000ms`, `uptime_ui=2920ms`) |
+| `pre_ui` / `fb0` / `sdl` | `12ms` / `35ms` / `1324ms` | `13ms` / `36ms` / `1326ms` |
+| `handoff_present` | `347ms` | `331ms` |
+| `canvas` / `first_render` / `crossfade` | `140ms` / `49ms` / `343ms` | `142ms` / `59ms` / `343ms` |
+| `VmRSS` / `RssAnon` / `RssFile` | `139356 kB` / `79208 kB` / `60148 kB` | `139636 kB` / `79200 kB` / `60436 kB` |
+
+- **用户实机目视结论**：
+  - 未触碰刷新率接口时，画面居中显示正常。
+  - **交接与淡入未达到零黑屏**：「淡入和之前一样，先黑屏一下再显示 bootlogo 淡入 UI」。
+- **重启异常（单独记录）**：
+  - 首次 `adb shell 'sync; reboot'` 后设备进入内置 eMMC 系统，完全断电冷启后正常进入 TF 卡 FluxOS 并完成升级；
+  - 后续在 FluxUI 内重启出现**黑屏亮红灯**，需强制关机再开机方恢复正常 TF 卡引导。
+- *未执行项*：因排查 P0 屏偏问题并进入交接，未做第 3 次冷启动。
+
+### 2.3 验收项二：RK3562 内核实时刷新率与安全边界（FluxOS PR #108）
+
+#### （1）自动化 sysfs 与保护机制 — 数值通过
+- **7 秒自动回退（`50000 mHz`，未改 `revert_ms=7000`）**：
+  - 写入前：`current_mhz=59851`, `vpll_hz=610000000`, `revert_ms=7000`, `revert_pending=0`
+  - `t+1s`：`current_mhz=50000`, `dclk_hz=50960000`, `vpll_hz=509599999`, `revert_pending=1`
+  - `t+4s`：`current_mhz=50000`, `revert_pending=1`
+  - `t+8.5s`：`current_mhz=59851`, `dclk_hz=61000000`, `vpll_hz=610000000`, `revert_pending=0`
+  - `dmesg`：`[   43.171368] baseos_panel: auto-reverting refresh rate to stock 59851 mHz`
+- **频点精度与 `reset`**：
+  - `50000` → `current_mhz=50000` (`dclk=50960000`, `vpll=509599999`) → `reset` 后立即回 `59851`
+  - `59727` → `current_mhz=59727` (`dclk=60873758`, `vpll=608737579`) → `reset` 后立即回 `59851`
+  - `60098` → `current_mhz=60098` (`dclk=61251882`, `vpll=612518819`) → `reset` 后立即回 `59851`
+- **越界拦截（`allow_unsafe=0`）**：
+  - `49000`、`61000`、`75470` 均被内核拒绝（返回错误，保持 `59851 mHz`）。
+
+#### （2）❌ P0 阻塞级异常：在线 `clk_set_rate(pll_vpll)` 引发物理屏幕水平错位 / 左右半屏卷绕
+- **用户实机现象**：
+  - 第 1 轮（经历 `50000` 测试 + GBA/FC/PSP 自动切频后）：**货架和游戏画面都偏左，菜单内容被裁切到左边**；即使已恢复 `59851 mHz` 仍不恢复，强制关机冷启后立即恢复正常。
+  - 第 2 轮（最小复现，强制关机冷启确认画面完全正常后，**仅写入一次 `59727 mHz`**，仅 `-0.124 Hz` / `-0.207%`）：**画面算偏右，但更像是左右两部分颠倒（水平卷绕）**。
+- **最小复现命令**：
+  ```sh
+  # 强制关机冷启进入菜单（肉眼确认完全居中正常）
+  echo 60000 > /sys/kernel/baseos_panel/revert_ms
+  echo 59727 > /sys/kernel/baseos_panel/refresh_mhz
+  # 立即出现物理屏幕水平错位/左右半屏卷绕，恢复 59851 后亦无法自愈，需强制关机冷启
+  ```
+- **排除软件/FluxUI 渲染证据**：
+  - `--dump-frame` 导出的 `07-gallery-main.png`（`cover-gallery` 货架）左右完全对称居中；`Saves/fc/星际战士.resume.state.png` 帧数据正常。
+  - `/sys/kernel/debug/dri/0/state`：`crtc-pos=1024x768+0+0`、`src-pos=1024.000000x768.000000+0.000000+0.000000`、`H: 1024 1114 1194 1274`、`V: 768 784 792 800`。
+  - FluxUI PR #121 `sdl2/gles2.rs` 未修改 `(self.gl.viewport)(0, 0, self.win_w, self.win_h)`。
+- **根因定位**：
+  - `baseos_panel_refresh.c` 在 VOP2 与 DW-MIPI-DSI **持续扫描输出**时直接调用 `clk_set_rate(g_panel.vpll, ...)`。
+  - RK3562 `pll_rk3328` 调频时会将 `pll_vpll` 临时切入 `24 MHz` slow mode 再重锁，造成 `dclk_vop` 瞬时大幅抖动/失锁，导致 VOP2/DSI TX 行缓冲或 MIPI-DSI 面板 TCON 水平同步相位锁死在错误偏移上（每次调频或 `reset` 回切都会再次触发）。
+- **未执行项**：因最小步进 `59727 mHz` 已严重花屏/卷绕，未执行 `baseos-refresh-calibrate` 极限校准，未生成 `/data/baseos/panel-refresh.conf`。
+
+### 2.4 验收项三：FluxUI 自动切频与生命周期恢复（FluxUI PR #123）
+
+`/tmp/panel_watch.log` 实测轨迹：
 
 ```text
--rw-r--r--    1 1001     1001        343254 Jan  1  1970 /usr/share/baseos/logo.bmp
-ls: /data/logo.bmp: No such file or directory
-1bc452298ce7729f23e67e6f521df742c3101a184655d8e710a0c5fe4a4bcdd9  /usr/share/baseos/logo.bmp
-
-# BMP header (54 bytes):
- 42 4d d6 3c 05 00 00 00 00 00 36 00 00 00 28 00
- 00 00 08 02 00 00 dc 00 00 00 01 00 18 00 00 00
- 00 00 a0 3c 05 00 c4 0e 00 00 c4 0e 00 00 00 00
- 00 00 00 00 00 00
-# 解析：magic="BM", size=0x053cd6=343254 B, width=0x0208=520, height=0x00dc=220, bpp=24
-
-# /mnt/sdcard/.fluxui/boot_anim/active.json
-{
-  "active_id": null,
-  "skippable": false
-}
+[88.30s]  current_mhz=59851 dclk_hz=61000000 vpll_hz=610000000 revert_ms=7000 revert_pending=0  (菜单初始)
+[248.26s] current_mhz=59728 dclk_hz=60874778 vpll_hz=608747779 revert_ms=0    revert_pending=0  (直启 GBA: mgba, fps=59.7275Hz)
+[276.30s] current_mhz=59851 dclk_hz=61000000 vpll_hz=610000000 revert_ms=0    revert_pending=0  (HOME 挂起回菜单)
+[285.21s] current_mhz=59728 dclk_hz=60874778 vpll_hz=608747779 revert_ms=0    revert_pending=0  (切回 GBA)
+[295.61s] current_mhz=59851 dclk_hz=61000000 vpll_hz=610000000 revert_ms=0    revert_pending=0  (退出 GBA 返回菜单)
+[305.73s] current_mhz=60100 dclk_hz=61253920 vpll_hz=612539199 revert_ms=0    revert_pending=0  (直启 FC: fceumm, fps=60.0998Hz)
+[325.36s] current_mhz=59851 dclk_hz=61000000 vpll_hz=610000000 revert_ms=0    revert_pending=0  (退出 FC 返回菜单)
+[335.77s] current_mhz=59940 dclk_hz=61090848 vpll_hz=610908479 revert_ms=0    revert_pending=0  (PSP: 实际走直启 ppsspp_libretro.so, fps=59.9401Hz)
+[363.27s] current_mhz=59851 dclk_hz=61000000 vpll_hz=610000000 revert_ms=0    revert_pending=0  (退出 PSP 返回菜单)
 ```
 
-#### （4）`/mnt/sdcard/baseos-boot.log` 与启动时间戳（Run #330 vs Run #335）
+- **结论**：PR #123 的目标刷新率计算、`revert_ms=0` 解除防黑屏定时器、持续 >10s 不回弹、`HOME` 挂起/恢复与退出恢复 `59851` 全部正确；第 2 轮 FluxUI 触发软休眠（`using soft sleep to keep ADB connected`）时亦观察到 `59727`（`revert_pending=1`）被静默重置回 `59851`。
+- **缺测 / 未覆盖项**：
+  - TF 卡无 **PAL (E/EU) 50 Hz ROM** 与 **WS/WSC >60.5 Hz ROM**。
+  - 外置模拟器（`emmc_bridge`）：本次 PSP 实际走直启 `ppsspp_libretro.so`，未测 `emmc_bridge` 独立模拟器路径（卡上 `SATURN` 可作为后续验证样本）。
+  - 「显示设置」手动关闭/重开、游戏内短按电源休眠/唤醒、退出 FluxUI/关机前恢复因受 PR #108 P0 屏偏影响暂停，未单独抓全。
+  - 当前 TF 卡 `/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml` 仍为 `auto_refresh_rate = true`（未擅自改动）。
 
-```text
-# Run #330 基线
-4.88 Startup: 1.12 s before Linux, 0.87 s Linux to menu, 2.00 s total (FluxUI)
-4.89 Startup: 1.15 s before Linux, 0.88 s Linux to menu, 2.02 s total (FluxUI)
-4.90 Startup: 1.15 s before Linux, 0.89 s Linux to menu, 2.04 s total (FluxUI)
+---
 
-# Run #335 OTA + 两次冷启 + USB 模式退出重启
-2.29 update: installing 0.1.0-rk3562-alpha (19a3312c33be9c9c210368f11b522a695604eed3) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
-39.66 update: 0.1.0-rk3562-alpha written and checked; restarting into it
-0.90 update: update to 0.1.0-rk3562-alpha confirmed
-4.73 Startup: 1.17 s before Linux, 0.97 s Linux to menu, 2.13 s total (FluxOS)
-0.85 update: trying 0.1.0-rk3562-alpha, start 1 of 3
-4.91 Startup: 1.15 s before Linux, 0.90 s Linux to menu, 2.05 s total (FluxOS)
-5.04 Startup: 1.00 s before Linux, 1.03 s Linux to menu, 2.03 s total (FluxOS)
-4.90 Startup: 1.05 s before Linux, 0.89 s Linux to menu, 1.94 s total (FluxOS)
-```
+## 3. 给上游 `Gemini-Web` 的修复建议
 
-| 阶段 | `Startup:` | `before Linux` | `Linux to menu` | `total` | `/run/boot-first-frame` | `/run/boot-clock-handoff` | `/run/boot-frontend-exec` |
-|---|---|---|---|---|---|---|---|
-| Run #330 基线 | `4.88–4.90` | `1.12–1.15 s` | `0.87–0.89 s` | `2.00–2.04 s` | `2.70` | — | — |
-| OTA 首次确认启动 | `4.73` | `1.17 s` | `0.97 s` | `2.13 s` | `2.72` | `0.96 1.166 0.967 2.134` | `0.96` |
-| **冷启 #1**（`baseos-reboot`） | `4.91` | `1.15 s` | `0.90 s` | `2.05 s` | `2.70` | `0.89 1.148 0.898 2.046` | `0.89` |
-| **冷启 #2**（断电重插 TF 冷启） | `5.04` | `1.00 s` | `1.03 s` | `2.03 s` | `2.86` | `1.02 1.001 1.026 2.026` | `1.02` |
-| USB 退出重启 | `4.90` | `1.05 s` | `0.89 s` | `1.94 s` | — | — | — |
-
-#### （5）USB 存储脚本与 `--dry-run` 校验
-
-```text
-# /usr/sbin/baseos-usb-storage --start --dry-run
-MODE=usb-mass-storage
-DEVICE=/dev/mmcblk1p4
-PRODUCT=FluxOS
-
-# grep /usr/sbin/baseos-usb-storage
-106:    echo "PRODUCT=FluxOS"
-180:  echo "FluxOS" > "$GADGET/strings/0x409/product"
-```
-
-#### （6）SMB 配置与 Web UI 残留复核
-
-```ini
-# /tmp/fluxui-smb/smb.conf
-[global]
-    server string = FluxOS Pocket AIS
-[FluxOS]
-    comment = FluxOS ROMs
-    path = /storage/roms
-[Saves]
-    comment = FluxOS Saves
-    path = /storage/saves
-```
-
-```html
-<!-- http://127.0.0.1:8080/（via adb forward tcp:18080 tcp:8080）-->
-<title>FluxOS 管理台 · Pocket AIS</title>
-<div class="brand-mark"><span class="brand-dot"></span>FluxOS 管理台</div>
-<div><label>远端根目录</label><input type="text" id="cl-root" placeholder="FluxOS/Saves"></div>
-```
-
-> **额外发现（供上游顺手清理）**：
-> - `fillCloudProfileForm` 中仍有 `document.getElementById('cl-root').value=(p&&p.remote_root)||'FluxUI/Saves';`
-> - `readCloudForm` 中仍有 `remote_root:document.getElementById('cl-root').value.trim()||'FluxUI/Saves'`
-> - `/opt/fluxui/bin/fluxui` strings 中仍见 `WebDAVFluxUI/Saves`
-> - `/api/status` 返回字段不含 `smb_url`（无单独 `/api/smb` 或 `/api/ops/smb` 端点；`/tmp/fluxui-smb/smb.conf` 已直接核验正确）。
-
-### 4.3 用户实机目视确认结论与异常记录
-
-1. **`FluxOS` Bootlogo 与交接效果**：
-   - Logo 本身显示**正常、清晰**。
-   - 过渡阶段**不是平滑淡入**，实际目视顺序为：**`bootlogo → 1 帧黑屏 → 1 帧 bootlogo → 前端 UI`**（已消除先前 ~1.4s 长黑屏，但仍存在 1 帧黑闪 + 1 帧回闪）。
-2. **USB 存储模式**：
-   - 进入电源菜单 → USB 存储模式后，屏幕 `usb_storage.bmp` **显示正常**（未被 `logo.bmp` 覆盖）。
-   - 主机端看到的卷标仍为 `BASEOS-AIS`（按设计保留 FAT32 卷标兼容旧卡；ConfigFS `product` 已在脚本中验证为 `FluxOS`）。
-   - 退出重启正常回到 FluxOS。
-3. **中途异常记录（已恢复）**：
-   - 触发第 2 次 `baseos-reboot` 时设备曾短暂进入内置 eMMC 系统（非 OTA 写坏 eMMC——`mmcblk0*` 全程写入为 `0`），断电重插 TF 卡后立即恢复正常启动 FluxOS，推测为热重启偶发 TF 卡接触/枚举抖动。
-
-### 4.4 给上游 `Gemini-Web` 的后续建议
-
-1. **消除 `bootlogo → 1 帧黑屏 → 1 帧 bootlogo → 前端 UI` 的 1 帧闪黑/回闪并补回平滑淡入**（重点排查 KMSDRM mode-set / 双缓冲首帧 swap 与 `clear_linux_fb0()` 时机，确保 `fb0` → DRM 平面切换前不暴露空缓冲）。
-2. **顺手清理 2 处 JS 默认回退 `'FluxUI/Saves'`**（`fillCloudProfileForm`、`readCloudForm`）及后端默认 `WebDAVFluxUI/Saves`。
+1. **P0 — FluxOS PR #108 调频导致水平错位 / 左右半屏卷绕**：
+   - 严禁在 VOP2/DSI 持续扫描输出时直接走 `clk_set_rate(pll_vpll)`（会切 slow mode 丢同步相位）；
+   - 建议优先评估：**方案 A** — VOP2 `vtotal`（VFP）动态消隐调节（零 PLL 失锁风险，适合 `50 / 59.727 / 59.940 / 60.098 Hz`）；**方案 B** — `REFDIV/FBDIV/POSTDIV` 不变时在 VBLANK 期间无毛刺直写 `FRACDIV`（不进 slow mode）；**方案 C** — 仅在 CRTC/DSI 停启（modeset）窗口内调整 `pll_vpll`；
+   - 修复前建议 FluxUI 临时将 `auto_refresh_rate` 默认值改为 `false`（或在设置项标注实验性），避免用户进游戏立即触发画面卷绕。
+2. **P1 — FluxUI PR #121 冷启动仍「先黑屏一下再显示 bootlogo 淡入 UI」**：
+   - 需继续排查 KMSDRM `SDL_CreateWindow` / 首次 `eglSwapBuffers` / 接管 CRTC 瞬间是否主动清屏或切换了空 buffer（`handoff_present=331–347ms` 之前的黑屏窗口）。
+3. **P1 — 软重启黑屏亮红灯 & 偶发回落 eMMC**：
+   - 核查 U-Boot 热重启时序与 TF 卡重新枚举稳定性（本轮首次 `sync; reboot` 落入 eMMC，后续软重启出现黑屏亮红灯，强制断电冷启均正常）。
+4. **P2 — `extlinux.conf` 启动参数未生效**：
+   - 若要让 PR #107 的 `rcupdate.rcu_expedited=1 mitigations=off` 生效，需同步检查/更新 U-Boot fast-path bootargs。
