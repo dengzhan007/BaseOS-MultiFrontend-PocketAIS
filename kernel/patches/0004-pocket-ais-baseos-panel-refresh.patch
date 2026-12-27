@@ -49,7 +49,7 @@ mHz sysfs ABI:
  static int vop2_zpos_cmp(const void *a, const void *b)
 --- /dev/null
 +++ b/drivers/gpu/drm/rockchip/baseos_panel_refresh.c
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,419 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * FluxOS / BaseOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
