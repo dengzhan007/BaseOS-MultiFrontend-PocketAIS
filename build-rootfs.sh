@@ -75,8 +75,13 @@ install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
 
 # Generate FluxOS Editorial Dark bootlogo & USB Mass Storage BMP assets.
 BOOTLOGO_DIR="$WORK/bootlogo"
-if [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ] || [ "$HERE/tools/gen_bootlogo.py" -nt "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
+if [ ! -s "$BOOTLOGO_DIR/logo.bmp" ] || [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ] || \
+   [ "$HERE/tools/gen_bootlogo.py" -nt "$BOOTLOGO_DIR/logo.bmp" ] || \
+   [ "$HERE/tools/gen_bootlogo.py" -nt "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
   python3 "$HERE/tools/gen_bootlogo.py" --out-dir "$BOOTLOGO_DIR"
+fi
+if [ -s "$BOOTLOGO_DIR/logo.bmp" ]; then
+  install -m 0644 "$BOOTLOGO_DIR/logo.bmp" "$STAGE/usr/share/baseos/logo.bmp"
 fi
 if [ -s "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
   install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/baseos/usb_storage.bmp"

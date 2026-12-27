@@ -103,7 +103,7 @@ do_start() {
   if [ "$dry_run" -eq 1 ]; then
     echo "MODE=usb-mass-storage"
     echo "DEVICE=$dev"
-    echo "PRODUCT=Pocket AIS FluxOS"
+    echo "PRODUCT=FluxOS"
     return 0
   fi
 
@@ -177,7 +177,7 @@ do_start() {
   mkdir -p "$GADGET/strings/0x409"
   echo "FluxOS-PocketAIS" > "$GADGET/strings/0x409/serialnumber"
   echo "AISLPC" > "$GADGET/strings/0x409/manufacturer"
-  echo "Pocket AIS FluxOS" > "$GADGET/strings/0x409/product"
+  echo "FluxOS" > "$GADGET/strings/0x409/product"
 
   mkdir -p "$GADGET/configs/c.1/strings/0x409"
   echo "USB Mass Storage" > "$GADGET/configs/c.1/strings/0x409/configuration"

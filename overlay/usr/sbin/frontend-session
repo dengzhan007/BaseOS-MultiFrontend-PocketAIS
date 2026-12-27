@@ -240,10 +240,10 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 			fmt_seconds _s_pre "$boot_pre"
 			fmt_seconds _s_post "$boot_post"
 			fmt_seconds _s_tot "$boot_total"
-			_startup_msg="Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxUI)"
+			_startup_msg="Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxOS)"
 		elif [ -n "$boot_uptime" ]; then
 			fmt_seconds _s_up "$boot_uptime"
-			_startup_msg="Startup: ${_s_up} s Linux to menu (FluxUI)"
+			_startup_msg="Startup: ${_s_up} s Linux to menu (FluxOS)"
 		fi
 		start_post_first_frame_tasks "$_startup_msg"
 	fi

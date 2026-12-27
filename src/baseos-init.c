@@ -980,11 +980,23 @@ int main(int argc, char **argv)
 		run_cmd(ums_start, true, false);
 	}
 
-	/* 8. Normal boot path: expand-storage, mount TF p4, A/B update, inline config. */
+	/* 8. Normal boot path: early fb0 bootlogo, expand-storage, mount TF p4, A/B update, inline config. */
 	const char *shadow_default = (access("/usr/share/baseos/shadow", R_OK) == 0)
 		? "/usr/share/baseos/shadow"
 		: "/etc/shadow";
+	pid_t splash_pid = -1;
 	if (!file_nonempty("/run/usb-storage-device")) {
+		/* Draw early Linux fb0 bootlogo in parallel with TF p4 mount (preserves
+		 * U-Boot fast cold boot and updates automatically via .aisupd rootfs OTA). */
+		const char *logo_path = (access("/data/logo.bmp", R_OK) == 0)
+			? "/data/logo.bmp"
+			: "/usr/share/baseos/logo.bmp";
+		if (access(logo_path, R_OK) == 0 && access("/usr/bin/fbsplash", X_OK) == 0) {
+			const char *const logo_argv[] = {
+				"/usr/bin/fbsplash", "--bmp", logo_path, NULL
+			};
+			splash_pid = spawn_cmd_async(logo_argv, false);
+		}
 		bool need_expand = true;
 		char exp_sz[64], cur_sz[64];
 		if (read_trimmed_file("/data/baseos/storage-expanded", exp_sz, sizeof(exp_sz)) > 0 &&
@@ -1041,6 +1053,13 @@ int main(int argc, char **argv)
 	if (udevd_pid > 0) {
 		int status = 0;
 		while (waitpid(udevd_pid, &status, 0) < 0 && errno == EINTR)
+			;
+	}
+
+	/* Ensure early fb0 bootlogo finished and closed /dev/fb0 before frontend-session. */
+	if (splash_pid > 0) {
+		int status = 0;
+		while (waitpid(splash_pid, &status, 0) < 0 && errno == EINTR)
 			;
 	}
 
