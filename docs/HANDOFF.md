@@ -1,3 +1,170 @@
+# FluxOS Run #370 实机验收回传交接单（Slot B→A OTA + PR #128 首帧 `glTexImage2D` 直传与 `prog/tex` 耗时拆分定性）
+
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
+- **目标构建**：FluxOS `main` Run #370（[Workflow Run #370](https://github.com/dengzhan007/FluxOS/actions/runs/52128164138)，`success`）
+- **FluxOS SHA**：`5d62b818f86bfadb852ec490a631236ffab3bc6d`（已合入 Run #368 交接单 [FluxOS PR #116](https://github.com/dengzhan007/FluxOS/pull/116)）
+- **FluxUI SHA**：`98585637d1f244218d9d71fc4cd376c690f6d5ce`（已合入 FluxUI PR #128：首帧 `glTexImage2D` 直传 + `prog/tex` 耗时拆分）
+- **目标设备**：Pocket AIS（RK3562，TF 卡系统盘 `/dev/mmcblk1`）
+- **验收日期**：`2026-12-27`
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`（`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml`）
+
+---
+
+## 硬性红线核验
+- 全程**严禁且未触碰/写入内置 eMMC `/dev/mmcblk0*`**（未挂载可写、未手动刷写 `p1/uImage.lz4`）。
+- 全程 **7 次**采样 `/sys/block/mmcblk0/stat`（OTA 前基线、推送 `.aisupd` 后、OTA 后首进 Slot A、OTA 后 TF `p1` 只读复核、冷启动 #1/#2/#3），第 5–8 列（写请求 / 合并 / 扇区 / 耗时）始终严格为 **`0`**。
+
+---
+
+## 整体结论汇总
+
+| 验收项 | 结论 | 核心发现 |
+| :--- | :--- | :--- |
+| 1. Slot B → Slot A OTA 升级至 Run #370 | **`PARTIAL PASS`** | OTA 包校验、`p1/uImage.lz4` 自动更新与 `.prev` 备份、`BASEOS_BUILD=5d62b818f86bfadb852ec490a631236ffab3bc6d`、`trial: none (committed)`、`boot_check` / `confirm` 均正常；**但 OTA 热重启未直接进入 Slot A——热重启后掉回内置 eMMC，手动重启前 2 次仍进 eMMC，第 3 次手动重启才从 TF 卡启动并开始升级**。 |
+| 2. 3 次冷启动 `draw_argb[clr/prog/tex/quad]` 耗时与黑闪验收（FluxUI PR #128） | **`PASS`**（根因已锁定；优化未生效） | 3/3 次完全断电冷启动全部直接进入 **Slot A**；PR #128 `glTexImage2D` 直传**未能消除** ~310ms 阻塞：**`clr=1ms`、`prog=0ms`、`tex=309–321ms`、`quad=0ms`**、`finish=1ms`、`swap=20–30ms`；冷启动 `Startup` 为 **`1.788–1.834s`**（与 Run #368 `1.810–1.816s` 持平）。**黑闪**：3/3 次冷启动 `bootlogo → UI` **仍有黑闪，对比 Run #368 无变化**。 |
+| 3. eMMC 零写入红线 | **`PASS`** | 全程 7 次 `/sys/block/mmcblk0/stat` 采样写操作数与写扇区数始终严格为 **`0 / 0`**。 |
+| 4. 回归快检（`dmesg`） | **`PASS`** | `dmesg` 无 DRM/DSI 报错、无 `WARN_ON`、无死锁 / hung task / oops / panic。（仍在首次纹理上传时刻出现 `mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation`。） |
+
+---
+
+## 1. Slot B → Slot A OTA 升级至 Run #370 — **`PARTIAL PASS`**
+
+### 1.1 更新包与 `manifest` 校验
+- 下载产物：`baseos-pocket-ais-update-370` → `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`
+  - 文件大小：`122583040` bytes
+  - 文件 SHA-256（本地与设备端一致）：`9bf9194f63ef72662d83916a24d1d794bf0c3190e6d9538e1eab0516e571fabb`
+- tar 成员：`manifest` (`333` B)、`rootfs.img.gz` (`114941521` B)、`uImage.lz4` (`7633828` B)
+- `manifest` 全文：
+  ```ini
+  format=baseos-update/1
+  target=pocket-ais
+  version=0.1.0-rk3562-alpha
+  build=5d62b818f86bfadb852ec490a631236ffab3bc6d
+  slot-sectors=524288
+  image-size=268435456
+  image-sha256=bf6e608bc98bde79aa65d9d7bbdb5257509ea8188691eab100e0aa27e9672080
+  uimage-size=7633828
+  uimage-sha256=9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb
+  ```
+
+### 1.2 OTA 前基线（Slot B）
+- `BASEOS_BUILD=3d1457e1c13748b30a42de6317949be71a8df230`
+- `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`、`trial: none (committed)`、`payload: none on the card`
+- 推送后 `baseos-update status` 正确识别：`WILL APPLY on the next boot`。
+
+### 1.3 热重启与切换过程异常记录
+- `23:20:13` 在 Slot B 执行 `sync && reboot` 触发 OTA。
+- **实机异常现象**：热重启后**掉回内置 eMMC**；用户手动重启后**前 2 次仍进内置 eMMC**；直到**第 3 次手动重启**才从 TF 卡启动并开始应用升级，最终于 `23:23:29` 上线进入 **Slot A**。
+- 升级后 `baseos-update status`：
+  - `version: 0.1.0-rk3562-alpha (5d62b818f86bfadb852ec490a631236ffab3bc6d)`
+  - `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+- `/data/update/history` 末尾记录：
+  `bf6e608bc98bde79aa65d9d7bbdb5257509ea8188691eab100e0aa27e9672080 0.1.0-rk3562-alpha 5d62b818f86bfadb852ec490a631236ffab3bc6d`
+
+### 1.4 TF `p1/uImage.lz4` 与备份只读核验（B → A）
+
+| 对象 | 大小 (bytes) | SHA-256 | 校验结论 |
+| :--- | ---: | :--- | :--- |
+| `.aisupd` `manifest` (`uimage-size` / `uimage-sha256`) | `7633828` | `9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb` | 基线声明 |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `e882789f6cce701dfcc9e4f8f7a90970557001970e65d18123a55b02c4c549d1` | 与 Run #368 报告一致 |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `45319effbb2df02bbccbe1ab6a54c10990e1bd27403e7c1fc7f3f3bbfff441fe` | 与 Run #368 报告一致 |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb` | **自动更新并与 `manifest` 完全一致** |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `e882789f6cce701dfcc9e4f8f7a90970557001970e65d18123a55b02c4c549d1` | **与 OTA 前 Slot B `uImage.lz4` 完全一致** |
+| `/dev/mmcblk1p1/uImage.lz4.bak`（OTA 前/后） | `16499498` | `c982637d28920558b670feda8f707062bb6fe7932e60d8ff5143c1438841da3a` | **完好保留，未被误删或篡改** |
+
+---
+
+## 2. 3 次完全断电冷启动 `draw_argb[clr/prog/tex/quad]` 耗时与黑闪验收（FluxUI PR #128）
+
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`（`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml`）。
+
+### 对比表（含 Run #368 基线）
+
+| 轮次 | 槽位 / 掉 eMMC | `bootlogo → UI` 黑闪 | `Startup` (`/run/boot-clock-handoff`) | FluxUI `total` | `handoff_present` | `draw` | `clr` | `prog` / `up` | `tex` | `quad` | `finish` | `swap` |
+| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| *Run #368 冷启动基线（3 次）* | Slot B / 0 次掉盘 | 有黑闪 | `1.810–1.816s` | `1919–1941ms` | `330–348ms` | `310–313ms` | `1ms` | `up=307–311ms` | *(合并在 `up`)* | `0ms` | `1–2ms` | `17–32ms` |
+| OTA 首启 Slot A（参考） | 升级时掉 eMMC（3 次手动重启后进 Slot A） | 未单独肉眼记录 | **`2.599s`** (`1.53 1.069 1.530 2.599`) | `1927ms` | `355ms` | `323ms` | `1ms` | `0ms` | **`321ms`** | `0ms` | `1ms` | `29ms` |
+| **冷启动 #1** | Slot A / 无 | **有黑闪（无变化）** | **`1.834s`** (`0.86 0.972 0.863 1.834`) | `1921ms` | `345ms` | `313ms` | `1ms` | `0ms` | **`310ms`** | `0ms` | `1ms` | `30ms` |
+| **冷启动 #2** | Slot A / 无 | **有黑闪（无变化）** | **`1.806s`** (`0.83 0.967 0.839 1.806`) | `1921ms` | `341ms` | `319ms` | `1ms` | `0ms` | **`316ms`** | `0ms` | `1ms` | `20ms` |
+| **冷启动 #3** | Slot A / 无 | **有黑闪（无变化）** | **`1.788s`** (`0.82 0.963 0.825 1.788`) | `1938ms` | `340ms` | `312ms` | `1ms` | `0ms` | **`309ms`** | `0ms` | `1ms` | `26ms` |
+
+- `/run/boot-first-frame` / `/run/boot-frontend-exec`：
+  - OTA 首启 Slot A：`3.51` / `1.53`
+  - 冷启动 #1：`2.89` / `0.86`
+  - 冷启动 #2：`2.87` / `0.83`
+  - 冷启动 #3：`2.90` / `0.82`
+
+### 原始 `boot_timing` 与 `boot_timing_detail` 文本
+
+- **OTA 首启 Slot A（参考）**：
+  ```text
+  FluxUI boot_timing: uptime_start=1590ms uptime_ui=3510ms total=1927ms (pre_ui=12ms fb0=26ms sdl=1347ms canvas=143ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=49ms crossfade=343ms first_present=0ms)
+  FluxUI boot_timing_detail: sdl_open=1347ms (dlopen=750ms sdl_init=131ms win_ctx=99ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=355ms(draw=323ms[clr=1ms prog=0ms tex=321ms quad=0ms] finish=1ms swap=29ms) first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=6ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+  ```
+- **冷启动 #1**：
+  ```text
+  FluxUI boot_timing: uptime_start=980ms uptime_ui=2890ms total=1921ms (pre_ui=13ms fb0=35ms sdl=1331ms canvas=143ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=343ms first_present=0ms)
+  FluxUI boot_timing_detail: sdl_open=1331ms (dlopen=753ms sdl_init=127ms win_ctx=94ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=345ms(draw=313ms[clr=1ms prog=0ms tex=310ms quad=0ms] finish=1ms swap=30ms) first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+  ```
+- **冷启动 #2**：
+  ```text
+  FluxUI boot_timing: uptime_start=960ms uptime_ui=2870ms total=1921ms (pre_ui=13ms fb0=34ms sdl=1332ms canvas=142ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=342ms first_present=0ms)
+  FluxUI boot_timing_detail: sdl_open=1332ms (dlopen=754ms sdl_init=126ms win_ctx=97ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=341ms(draw=319ms[clr=1ms prog=0ms tex=316ms quad=0ms] finish=1ms swap=20ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+  ```
+- **冷启动 #3**：
+  ```text
+  FluxUI boot_timing: uptime_start=970ms uptime_ui=2900ms total=1938ms (pre_ui=15ms fb0=34ms sdl=1346ms canvas=143ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=51ms crossfade=343ms first_present=0ms)
+  FluxUI boot_timing_detail: sdl_open=1346ms (dlopen=753ms sdl_init=142ms win_ctx=96ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=340ms(draw=312ms[clr=1ms prog=0ms tex=309ms quad=0ms] finish=1ms swap=26ms) first_render=50ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+  ```
+
+### 定性结论与黑闪变化对比
+- **对照验收判定规则**：4/4 次采样高度一致——**`prog = 0ms`、`clr = 1ms`、`quad = 0ms`、`tex = 309–321ms`（`~300ms`）**。
+- **定性结论**：**主因是 Mali 驱动在进程首次纹理上传时的一次性内存池 / DMA 初始化**（既不是 `glUseProgram` 对 `glProgramBinary` 的延迟反序列化，也未能被首帧直传 `glTexImage2D` 消除）。
+- **关联内核日志**：`dmesg` 在首次纹理上传时刻精确命中 `mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation`（OTA 首启 `3.687699s` 对应 `uptime_ui=3510ms`；冷启动 #2 `2.961364s` 对应 `uptime_ui=2870ms`；冷启动 #3 `2.979186s` 对应 `uptime_ui=2900ms`）。
+- **黑闪对比**：3/3 次冷启动 `bootlogo → UI` **仍有黑闪，对比 Run #368 无变化**；`Startup` 耗时 `1.788–1.834s`（Run #368 为 `1.810–1.816s`），未降至 `~1.5s`。
+
+---
+
+## 3. eMMC 零写入红线采样记录 — **`PASS`**
+
+| 采样节点 | `/sys/block/mmcblk0/stat` 原文 | 写操作 / 写扇区 |
+| :--- | :--- | :--- |
+| OTA 前基线（Slot B） | `4285 522 60403 879 0 0 0 0 0 1247 879 0 0 0 0 0 0` | `0 / 0` |
+| 推送 `.aisupd` 后（Slot B） | `4285 522 60403 879 0 0 0 0 0 1247 879 0 0 0 0 0 0` | `0 / 0` |
+| OTA 后首进 Slot A | `4244 162 60002 836 0 0 0 0 0 1214 836 0 0 0 0 0 0` | `0 / 0` |
+| OTA 后 TF `p1` 只读复核（Slot A） | `4244 162 60002 836 0 0 0 0 0 1214 836 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #1（Slot A） | `4203 129 57728 804 0 0 0 0 0 1170 804 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #2（Slot A） | `4262 144 60002 853 0 0 0 0 0 1194 853 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #3（Slot A） | `4262 144 60002 854 0 0 0 0 0 1220 854 0 0 0 0 0 0` | `0 / 0` |
+
+---
+
+## 4. `dmesg` 回归快检 — **`PASS`**
+
+- OTA 首启与冷启动 #1/#2/#3 均**无 DRM/DSI 报错、无 `WARN_ON`、无死锁 / hung task / oops / panic**。
+- 关键观察项：
+  - `mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation`（OTA 首启 `3.687699s`、冷启动 #2 `2.961364s`、冷启动 #3 `2.979186s`；冷启动 #1 过滤命令截断了 40 行以后输出未打印该行）。
+  - OTA 首启还看到既有信息（`drm-logo` / `drm-cubic-lut` / `failed to parse loader memory`、`regulatory.db failed with error -2`）以及 `FAT-fs (mmcblk1p4): Volume was not properly unmounted`（与前面异常重启掉盘相关，非阻塞）。
+
+---
+
+## 5. 给 Gemini-Web 的下一步建议
+
+1. **绕开 Mali 首次纹理上传 310ms 阻塞**：
+   - `tex=309–321ms`、`prog=0ms` 已排除了 shader binary 与 `glTexSubImage2D` 路径本身，根因指向 Mali 驱动首次纹理上传时的一次性内存池 / DMA 初始化（与 `Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation` 高度重合）。
+   - 可评估：
+     - **A. 启动期提前做 1×1 dummy 纹理预热**（或把首次纹理分配前移到 `bootlogo` 期间并异步完成，看是否能将 310ms 藏进 `sdl_open` / 并行阶段）；
+     - **B. 检查 EGL/Mali `dma-buf` / `EGLImage` 零拷贝路径**，或将 `handoff` crossfade 阶段暂缓/跳过 Mali 上传（直接 fbdev/DRM plane blend 交接，顺带解决 `bootlogo → UI` 黑闪）。
+2. **排查热重启掉回内置 eMMC 的复现概率**：
+   - 本次 Run #370 **OTA 热重启掉回内置 eMMC，且前 2 次手动重启仍进 eMMC，第 3 次才进 TF 卡**（而冷启动 3/3 次全部正常进 Slot A），建议重点核对 `mmc1` 上电/U-Boot 热重启检测时序（本次 `cmdline` 中可见 `uboot.charge=...fast_skip:49280... baseos.uboot_sd_uhs=sdr104,198,6`，冷启动则为 `fast_skip:33408... sdr104,198,3~4`）。
+
+---
+
+<details>
+<summary>历史归档：FluxOS Run #368 实机验收回传交接单（2026-12-27）</summary>
+
 # FluxOS Run #368 实机验收回传交接单（Slot A→B OTA 反向闭环 + PR #127 `draw_argb[clr/up/quad]` 耗时定性）
 
 - **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
@@ -171,6 +338,8 @@
    - 同时核对 `mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation` 是否与纹理 backing memory 属性有关。
    - 若成功压掉 `up` 的 ~310ms，冷启动有望从 **`1.81s` 直接进入 `~1.5s`**，并验证 `bootlogo → UI` 黑闪是否同步缓解。
 2. **PR #113 双向闭环已完成**：`B → A`（Run #365）与 `A → B`（Run #368）均已实机验证 `p1/uImage.lz4` 自动更新与 `.prev` 备份完全正常。
+
+</details>
 
 ---
 
