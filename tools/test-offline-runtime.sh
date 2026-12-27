@@ -138,7 +138,7 @@ BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/n
 ! BASEOS_CMDLINE_FILE="$TMP/fake-cmdline-normal" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
 echo "baseos-usb-storage tests OK"
 
-echo "=== 7. Verify unified FluxUI staging & direct-boot wiring ==="
+echo "=== 7. Verify unified single-OS FluxUI staging & direct-boot wiring ==="
 FETCH_FLUXUI="$HERE/tools/fetch-fluxui.sh"
 chmod +x "$FETCH_FLUXUI"
 MOCK_FLUX="$TMP/mock-fluxui"
@@ -153,4 +153,11 @@ test -x "$MOCK_WORK/pocket-ais/fluxui/bin/fluxui"
 grep -q '/opt/fluxui/launch.sh' "$HERE/overlay/usr/sbin/frontend-session"
 grep -q '/data/fluxui-override/fluxui' "$HERE/overlay/usr/sbin/frontend-session"
 grep -q 'BASEOS_UNIFIED_FLUXUI' "$HERE/build-rootfs.sh"
-echo "unified FluxUI staging & direct-boot wiring OK"
+for legacy in baseos-frontend-discovery baseos-frontend-manager baseos-frontend-compat baseos-frontend-paths boot-selector-held; do
+  if grep -q "$legacy" "$HERE/overlay/usr/sbin/frontend-session"; then
+    echo "frontend-session still references retired multi-frontend script: $legacy" >&2
+    exit 1
+  fi
+  grep -q "$legacy" "$HERE/build-rootfs.sh"
+done
+echo "unified single-OS FluxUI staging & direct-boot wiring OK"

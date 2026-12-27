@@ -56,6 +56,15 @@ ln -sfn /mnt/sdcard "$STAGE/mnt/SDCARD"
 # Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
 cp -a "$HERE/overlay/." "$STAGE/"
 
+# Single-OS architecture (PaperPlaneOS-style): strip retired multi-frontend
+# discovery/selector/compat scripts from the staged rootfs.
+rm -f \
+  "$STAGE/usr/sbin/baseos-frontend-discovery" \
+  "$STAGE/usr/sbin/baseos-frontend-manager" \
+  "$STAGE/usr/sbin/baseos-frontend-compat" \
+  "$STAGE/usr/sbin/baseos-frontend-paths" \
+  "$STAGE/usr/sbin/boot-selector-held"
+
 # Install compiled static aarch64 binaries and UI fonts.
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
 ln -sf /bin/busybox "$STAGE/usr/bin/busybox"
