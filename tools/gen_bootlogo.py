@@ -17,17 +17,14 @@ import argparse
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-# FluxOS Editorial Dark Palette (aligned with tools/gen_charge_bmp.py)
+# FluxOS Editorial Dark Palette (flat solid colors, aligned with tools/gen_charge_bmp.py)
 BLACK = (0, 0, 0)              # Seamless U-Boot DRM & fb0 outer matte
 SURFACE = (14, 18, 24)         # #0E1218 subtle card surface
 BORDER = (58, 69, 86)          # #3A4556 hairline border
 TEXT_PRIMARY = (238, 243, 249) # #EEF3F9 crisp headline
 TEXT_SUBTLE = (155, 165, 183)  # #9BA5B7 secondary text
 TEXT_MUTED = (122, 134, 154)   # #7A869A muted metadata
-ACCENT_CYAN = (56, 189, 248)   # #38BDF8 FluxOS cyan
-ACCENT_INDIGO = (99, 102, 241) # #6366F1 mid-fold indigo
-ACCENT_VIOLET = (139, 92, 246) # #8B5CF6 FluxOS violet
-ACCENT_DIM = (24, 62, 84)      # #183E54 soft accent backing
+ACCENT_CYAN = (56, 189, 248)   # #38BDF8 FluxOS solid sky-blue accent
 
 S = 4  # 4x supersampling for crisp anti-aliased geometry & typography
 
@@ -87,29 +84,6 @@ def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-def lerp_rgb(c0: tuple[int, int, int], c1: tuple[int, int, int], t: float) -> tuple[int, int, int]:
-    t = max(0.0, min(1.0, t))
-    return (
-        int(round(c0[0] + (c1[0] - c0[0]) * t)),
-        int(round(c0[1] + (c1[1] - c0[1]) * t)),
-        int(round(c0[2] + (c1[2] - c0[2]) * t)),
-    )
-
-
-def make_cyan_violet_gradient(w: int, h: int) -> Image.Image:
-    grad = Image.new("RGB", (max(1, w), max(1, h)), ACCENT_CYAN)
-    gdraw = ImageDraw.Draw(grad)
-    span = max(1, w - 1)
-    for x in range(w):
-        t = x / span
-        if t < 0.5:
-            col = lerp_rgb(ACCENT_CYAN, ACCENT_INDIGO, t * 2.0)
-        else:
-            col = lerp_rgb(ACCENT_INDIGO, ACCENT_VIOLET, (t - 0.5) * 2.0)
-        gdraw.line((x, 0, x, h), fill=col)
-    return grad
-
-
 def draw_tracked_text(
     draw: ImageDraw.ImageDraw,
     cx: float,
@@ -131,48 +105,6 @@ def draw_tracked_text(
     return total_w
 
 
-def draw_fluxos_emblem(img: Image.Image, left: float, top: float, size: float) -> None:
-    """Draw the folded geometric F-ribbon FluxOS emblem (white spine + cyan-violet fold)."""
-    draw = ImageDraw.Draw(img)
-    u = size / 100.0  # Normalized 0..100 emblem coordinate space
-
-    # 1. White vertical spine + top bar (beveled architectural F silhouette)
-    stem_top = [
-        (left + 14 * u, top + 6 * u),
-        (left + 90 * u, top + 6 * u),
-        (left + 80 * u, top + 25 * u),
-        (left + 35 * u, top + 25 * u),
-        (left + 35 * u, top + 94 * u),
-        (left + 14 * u, top + 94 * u),
-    ]
-    draw.polygon(stem_top, fill=TEXT_PRIMARY)
-
-    # 2. Folded diagonal mid-ribbon filled with smooth cyan -> indigo -> violet gradient
-    ribbon_pts = [
-        (left + 26 * u, top + 43 * u),
-        (left + 77 * u, top + 43 * u),
-        (left + 66 * u, top + 63 * u),
-        (left + 15 * u, top + 63 * u),
-    ]
-    mask = Image.new("L", img.size, 0)
-    mdraw = ImageDraw.Draw(mask)
-    mdraw.polygon(ribbon_pts, fill=255)
-
-    rx0 = int(left + 14 * u)
-    ry0 = int(top + 42 * u)
-    rx1 = int(left + 79 * u) + 1
-    ry1 = int(top + 64 * u) + 1
-    grad = make_cyan_violet_gradient(rx1 - rx0, ry1 - ry0)
-    img.paste(grad, (rx0, ry0), mask.crop((rx0, ry0, rx1, ry1)))
-
-    # 3. Subtle dark crease highlight where the ribbon wraps across the white spine
-    draw.line(
-        [(left + 35 * u, top + 43 * u), (left + 29 * u, top + 63 * u)],
-        fill=(18, 28, 42),
-        width=max(2, int(2.2 * u)),
-    )
-
-
 def render_bootlogo() -> Image.Image:
     w, h = 520, 220
     cw, ch = w * S, h * S
@@ -182,65 +114,34 @@ def render_bootlogo() -> Image.Image:
     cx = cw / 2.0
     cy = ch / 2.0
 
-    # 1. FluxOS emblem + wordmark ("Flux" white + "OS" cyan-to-violet gradient)
-    title_font = load_font(54 * S, bold=True)
+    # Pure minimalist two-tone wordmark ("Flux" solid white + "OS" solid sky blue)
+    title_font = load_font(96 * S, bold=True)
     flux_text = "Flux"
     os_text = "OS"
-    title_tracking = 1.6 * S
+    title_tracking = 2.4 * S
 
     flux_advs = [draw.textlength(char, font=title_font) for char in flux_text]
     os_advs = [draw.textlength(char, font=title_font) for char in os_text]
     flux_w = sum(flux_advs) + title_tracking * max(0, len(flux_text) - 1)
     os_w = sum(os_advs) + title_tracking * max(0, len(os_text) - 1)
-    word_gap = 2.5 * S
+    word_gap = 4.0 * S
 
-    emblem_size = 54 * S
-    emblem_gap = 18 * S
-    total_w = emblem_size + emblem_gap + flux_w + word_gap + os_w
-    start_x = cx - total_w / 2.0
-    title_y = cy - 20 * S
+    total_w = flux_w + word_gap + os_w
+    tx = cx - total_w / 2.0
 
-    draw_fluxos_emblem(img, start_x, title_y - emblem_size / 2.0, emblem_size)
-
-    bbox = draw.textbbox((0, 0), "Ag", font=title_font)
+    # Optical vertical centering based on actual uppercase/lowercase glyph bounds of "FluxOS"
+    bbox = draw.textbbox((0, 0), "FluxOS", font=title_font)
     th = bbox[3] - bbox[1]
-    tx = start_x + emblem_size + emblem_gap
-    ty = title_y - th / 2.0 - bbox[1]
+    ty = cy - th / 2.0 - bbox[1]
+
     for char, adv in zip(flux_text, flux_advs):
         draw.text((tx, ty), char, font=title_font, fill=TEXT_PRIMARY)
         tx += adv + title_tracking
 
-    # Gradient-filled "OS" suffix
-    os_x0 = tx + word_gap - title_tracking
-    os_mask = Image.new("L", (cw, ch), 0)
-    os_mdraw = ImageDraw.Draw(os_mask)
-    ox = os_x0
+    ox = tx + word_gap - title_tracking
     for char, adv in zip(os_text, os_advs):
-        os_mdraw.text((ox, ty), char, font=title_font, fill=255)
+        draw.text((ox, ty), char, font=title_font, fill=ACCENT_CYAN)
         ox += adv + title_tracking
-    gx0 = max(0, int(os_x0) - 2)
-    gy0 = max(0, int(title_y - th / 2.0) - 6 * S)
-    gx1 = min(cw, int(ox) + 4 * S)
-    gy1 = min(ch, int(title_y + th / 2.0) + 6 * S)
-    os_grad = make_cyan_violet_gradient(gx1 - gx0, gy1 - gy0)
-    img.paste(os_grad, (gx0, gy0), os_mask.crop((gx0, gy0, gx1, gy1)))
-
-    # 2. Subtle hairline divider
-    line_y = cy + 28 * S
-    line_half = 52 * S
-    draw.line((cx - line_half, line_y, cx + line_half, line_y), fill=BORDER, width=int(1.6 * S))
-
-    # 3. Quiet editorial subtitle
-    sub_font = load_font(13 * S, bold=False)
-    draw_tracked_text(
-        draw,
-        cx,
-        cy + 52 * S,
-        "POCKET AIS",
-        sub_font,
-        TEXT_MUTED,
-        tracking=5.5 * S,
-    )
 
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
