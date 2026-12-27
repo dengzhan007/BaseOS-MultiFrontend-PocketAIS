@@ -70,6 +70,183 @@
 
 ---
 
-## 4. Antigravity 实机验收结果（待填写）
+## 4. Antigravity 实机验收结果（2026-12-27）
 
-> _Antigravity 请在此处填写实测总表、原始日志摘录与最终结论。_
+### 4.1 实测总表
+
+| 验收项 | 结果 | 关键实测数值与说明 |
+|---|---|---|
+| **1. A/B OTA 升级、槽位确认与 eMMC 零写入** | **PASS** | Slot `B` (`c4d0c1ad`) → Slot `A` (`472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a`)，`trial: none (committed)`；升级前后及多次冷启后 `mmcblk0*` 写入次数/扇区严格为 `0`；`/etc/baseos-release` 含 `PRETTY_NAME="FluxOS 0.1.0-rk3562-alpha (AISLPC Pocket AIS)"`（较交接单 `(Pocket AIS)` 多出 `AISLPC ` 前缀），`BASEOS_*` 全保留 |
+| **2. 新版极简纯色 `FluxOS` Bootlogo & USB 存储画面** | **FAIL（架构冲突/待拍板）** | `.aisupd` 未覆盖 `p1/logo.bmp`（旧 `1f6532bb...`），已备份至 `/mnt/sdcard/backup-bootlogo-run330/logo.bmp.bak` 并同步 Run #330 新版 `logo.bmp`（`520×220` 24-bit，`#000000`/`#EEF3F9`/`#38BDF8`，`1bc45229...`）至 `mmcblk1p1`。**Bootlogo 实机未显示**：`uboot/patches/0010-pocket-ais-fast-cold-boot.patch` 以 `#if 0` 屏蔽了 `rockchip_show_logo()`（`baseos.uboot_ts` 证实 logo 耗时 `0 ms`，`dmesg` 报 `drm-logo@00000000` 未保留内存）。**USB 存储画面正常**（`560×340` `c39fda3c...`，`• FluxOS` / `USB STORAGE` / `FLUXOS · TF CARD`）；**PC 端卷标显示为 `BASEOS-AIS`**（来源于 `mmcblk1p4` FAT32 `LABEL="BASEOS-AIS"`），ConfigFS `manufacturer="AISLPC"`、`product="Pocket AIS FluxOS"`、`serialnumber="FluxOS-PocketAIS"` |
+| **3. 霍尔线性扳机实时测试 & 数字扳机模式** | **PASS** | `rk3562-joystick` `ABS=3f`（含 `ABS_Z`/`ABS_RZ`）；`GET /api/system/hardware` 返回 `trigger_digital: false`，`POST` 切换 `true` 并读回一致（已还原为 `false`）；用户实机确认扳机测试弹窗响应与模式切换/持久化正常 |
+| **4. eMMC 只读桥接状态、遗留配置清理与首帧对齐** | **PASS** | `/run/emmc-bridge.state` = `ready:/run/emmc-boot/SYSTEM`，`/run/emmc-sys` 只读挂载正常；用户确认 `EmmcRomsHook` 弹窗正常；`baseos-config` 静默忽略 `frontend_id`/`selector_key` 且 `/run/baseos.conf` 无遗留键；关闭 BIOS 动画后稳态冷启 `/run/boot-first-frame` = **`2.70`**，`Startup:` 日志由 Run #322 的 `6.89–7.00s`（`MISSING`）降至 **`4.88–4.90s`**（总启动耗时 `2.00–2.04s`） |
+| **5. 全链路 `FluxOS` 品牌统一与基础回归** | **PASS（含 3 处轻微残留）** | FTP `220 FluxOS FTP Server ready`；Web UI 标题 `FluxOS 管理台 · Pocket AIS`；Dropbear SSH 运行中；用户实机确认设置文案、游戏列表/进退、`Back` 键切 eMMC 全部正常无回归（轻微残留 `FluxUI` 见 §4.4） |
+
+### 4.2 原始日志摘录
+
+#### A. 升级前基线（Slot B）与升级后确认（Slot A）
+
+```text
+# 升级前
+version: 0.1.0-rk3562-alpha (c4d0c1adee0f6d731901d82d134259b64f0dcfc9)
+slot:    B (active LBA 819200, inactive LBA 294912, 524288 sectors)
+trial:   none (committed)
+payload: none on the card
+/run/boot-first-frame: MISSING
+
+# Run #330 .aisupd 校验
+sha256: 624e33ae0507dd4ca488e1026e4b31f4901704d89ddfd43f9ac353850313d6e1 (114923520 bytes)
+manifest: build=472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a, image-sha256=ccbe001bb7e0ced3a6b4748ebc52bae2a5c22049484e881331d3ba68c5f9c1f7
+
+# 升级后
+version: 0.1.0-rk3562-alpha (472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a)
+slot:    A (active LBA 294912, inactive LBA 819200, 524288 sectors)
+trial:   none (committed)
+payload: none on the card
+```
+
+#### B. `/etc/baseos-release`
+
+```text
+PRETTY_NAME="FluxOS 0.1.0-rk3562-alpha (AISLPC Pocket AIS)"
+BASEOS_VERSION=0.1.0-rk3562-alpha
+BASEOS_BUILD=472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a
+BASEOS_TARGET=pocket-ais
+BASEOS_MODEL="AISLPC Pocket AIS"
+BASEOS_MODEL_STRING=PocketAIS
+BASEOS_SOC=rk3562
+BASEOS_DTB=rk3562-ais.dtb
+BASEOS_TF_DEVICE=/dev/mmcblk1
+BASEOS_EMMC_DEVICE=/dev/mmcblk0
+BASEOS_BOOTLOGO_WIDTH=1024
+BASEOS_BOOTLOGO_HEIGHT=768
+BASEOS_PANEL_ROTATION_CCW=0
+BASEOS_WIFI=1
+BASEOS_FAN=1
+BASEOS_HDMI=0
+BASEOS_UNIFIED_FLUXUI=1
+```
+
+#### C. 内部 eMMC `/dev/mmcblk0` 零写入证明
+
+```text
+# 升级前 /sys/block/mmcblk0/stat
+    4220      112    57784      824        0        0        0        0        0     1207      824        0        0        0        0        0        0
+
+# 升级后 /sys/block/mmcblk0/stat
+    4274      132    60002      851        0        0        0        0        0     1204      851        0        0        0        0        0        0
+
+# 全量实测及多次冷启后最终 /sys/block/mmcblk0/stat & /proc/diskstats
+    5116      372   193958     1711        0        0        0        0        0     2697     1711        0        0        0        0        0        0
+ 179       0 mmcblk0 5116 372 193958 1711 0 0 0 0 0 2697 1711 0 0 0 0 0 0
+ 179       1 mmcblk0p1 36 0 2938 21 0 0 0 0 0 47 21 0 0 0 0 0 0
+ 179       2 mmcblk0p2 36 0 2938 21 0 0 0 0 0 47 21 0 0 0 0 0 0
+ 179       3 mmcblk0p3 4913 135 178992 1595 0 0 0 0 0 2544 1595 0 0 0 0 0 0
+ 179       4 mmcblk0p4 84 233 6060 49 0 0 0 0 0 97 49 0 0 0 0 0 0
+ 179       5 mmcblk0p5 33 4 2470 18 0 0 0 0 0 44 18 0 0 0 0 0 0
+ 179      64 mmcblk0boot1 5 0 488 2 0 0 0 0 0 7 2 0 0 0 0 0 0
+ 179      32 mmcblk0boot0 5 0 488 3 0 0 0 0 0 7 3 0 0 0 0 0 0
+```
+
+全部 `mmcblk0*` 节点第 5 列（写入次数）与第 7 列（写入扇区）增量严格为 **`0`**。
+
+#### D. Bootlogo、U-Boot 时序与 USB 存储核查
+
+```text
+# p1 (mmcblk1p1) logo.bmp 同步前后（已备份至 /mnt/sdcard/backup-bootlogo-run330/logo.bmp.bak）
+OLD: 1f6532bbedd7760fcf9ce4149f9a799b440f558951f397afac724945d1825c9b  logo.bmp (343254 bytes)
+NEW: 1bc452298ce7729f23e67e6f521df742c3101a184655d8e710a0c5fe4a4bcdd9  logo.bmp (343254 bytes, 520x220 24-bit, #000000/#EEF3F9/#38BDF8)
+
+# /usr/share/baseos/usb_storage.bmp
+c39fda3c7999da4e29da64b723c41c60f6d142455723e0431755b73317170554  usb_storage.bmp (571254 bytes, 560x340 24-bit)
+
+# /proc/cmdline（关键字段）
+androidboot.fwver=...,uboot-698ce1a-di-12/25/2026
+uboot.charge=v4-pmic,enabled:1,auto-exit:0,...,display:0,battery:1,lowpower:0,mode:0,return:0
+baseos.uboot_ts=0,52,84,169,169,511,511,556,563
+
+# dmesg（DRM loader memory）
+[    1.028620] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    1.309136] rockchip-drm display-subsystem: failed to parse loader memory
+
+# blkid
+/dev/mmcblk1p4: LABEL="BASEOS-AIS" UUID="6B22-8131" TYPE="vfat"
+/dev/mmcblk1p1: LABEL="BASEOS_BOOT" UUID="FA10-A0D9" TYPE="vfat"
+
+# /usr/sbin/baseos-usb-storage
+106:    echo "PRODUCT=Pocket AIS FluxOS"
+178:  echo "FluxOS-PocketAIS" > "$GADGET/strings/0x409/serialnumber"
+179:  echo "AISLPC" > "$GADGET/strings/0x409/manufacturer"
+180:  echo "Pocket AIS FluxOS" > "$GADGET/strings/0x409/product"
+```
+
+#### E. `/run/boot-first-frame`、稳态冷启动日志与 `baseos-config`
+
+```text
+# /mnt/sdcard/baseos-boot.log 尾段（含 Run #322 基线 → OTA → 开/关 BIOS 动画对比）
+6.89 Startup: 1.14 s before Linux, 0.86 s Linux to menu, 2.00 s total (FluxUI)
+6.89 Startup: 1.15 s before Linux, 0.86 s Linux to menu, 2.00 s total (FluxUI)
+6.93 Startup: 1.15 s before Linux, 0.90 s Linux to menu, 2.05 s total (FluxUI)
+1.03 update: installing 0.1.0-rk3562-alpha (472c75ede3859b7a7b4e3cb2bfa6be6e5d477b1a) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+38.01 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+0.90 update: update to 0.1.0-rk3562-alpha confirmed
+7.00 Startup: 1.17 s before Linux, 0.98 s Linux to menu, 2.14 s total (FluxUI)   # 启用不可跳过 gba_1798303526 时首帧 7.19
+0.86 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+7.79 Startup: 1.13 s before Linux, 1.76 s Linux to menu, 2.88 s total (FluxUI)
+4.88 Startup: 1.12 s before Linux, 0.87 s Linux to menu, 2.00 s total (FluxUI)   # 关闭 BIOS 动画后稳态冷启
+4.89 Startup: 1.15 s before Linux, 0.88 s Linux to menu, 2.02 s total (FluxUI)
+4.90 Startup: 1.15 s before Linux, 0.89 s Linux to menu, 2.04 s total (FluxUI)
+
+# 稳态冷启 /run/boot*（active_id: null）
+boot-clock-handoff: 0.88 1.147 0.888 2.035
+boot-frontend-exec: 0.88
+boot-first-frame:   2.70
+
+# /run/emmc-bridge.state & /run/baseos.conf
+ready:/run/emmc-boot/SYSTEM
+hostname=pocket-ais
+mdns=true
+headphone_pop_fix=false
+
+# 模拟旧配置（含 frontend_id=es-de, selector_key=R1）测试 baseos-config
+RC: 0
+hostname=test-box
+mdns=false
+headphone_pop_fix=false
+```
+
+#### F. `/api/system/hardware` 与品牌检查
+
+```text
+GET http://127.0.0.1:8080/api/system/hardware
+{"auto_load_state":true,"auto_save_state":true,"bgm_enabled":true,"bgm_volume":0,"brightness_pct":80,"cpu_freq_mhz":1008,"cpu_governor":"schedutil","dpad_debounce":"off","fast_forward_speed":4,"fast_resume":true,"gpu_freq_mhz":300,"gpu_governor":"simple_ondemand","led_boot_cycle_default_ms":4250,"led_boot_cycle_max_ms":4800,"led_boot_cycle_min_ms":3800,"led_boot_cycle_ms":4225,"led_brightness":4,"led_effect":"breath","led_enabled":true,"led_off_in_game":false,"perf_profile":"auto","platform_perf":{"gba":"balanced","psp":"performance"},"rewind_buffer_mb":48,"rewind_mode":"auto","sleep_timeout_secs":60,"trigger_digital":false}
+
+POST {"trigger_digital":true} -> 读回 "trigger_digital":true
+POST {"trigger_digital":false} -> 读回 "trigger_digital":false
+
+FTP: 220 FluxOS FTP Server ready
+Web UI <title>: FluxOS 管理台 · Pocket AIS
+rk3562-joystick: B: ABS=3f (含 ABS_Z / ABS_RZ)
+```
+
+### 4.3 用户实机目视与手感确认结论
+
+- 用户反馈原话：「我关了bios动画，没看到bootlogo，存储模式设备名称是BASEOS-AIS，其他正常」。
+- 即：霍尔扳机测试与数字模式切换/持久化、`EmmcRomsHook` 弹窗只读桥接状态、USB 存储屏幕画面、掌机设置 `FluxOS` 品牌文案、TF 卡游戏列表与进退游戏、`Back` 键切 eMMC 均通过实机验证。
+
+### 4.4 发现问题与非阻塞跟进项（供 `Gemini-Web` 拍板）
+
+1. **【阻塞验收项 2】冷启动未显示新版 `logo.bmp`**：
+   - 根因：`uboot/patches/0010-pocket-ais-fast-cold-boot.patch` 中 `#if 0` 主动屏蔽了 `rockchip_show_logo()`（节省 ~648 ms 冷启耗时），导致即便 `p1/logo.bmp` 已更新为 Run #330 新版，正常冷启也完全不会渲染（`baseos.uboot_ts` `169→169`）。
+   - 需拍板：是否移除 `#if 0` 恢复 U-Boot `logo.bmp` 显示（接受 +~648 ms 冷启），还是维持 `2.0s` 极速冷启并修订文档/验收口径（仅在 Linux 早期或充电界面使用）。
+2. **【品牌口径差异】USB 存储 PC 端显示名称为 `BASEOS-AIS`**：
+   - 根因：`mmcblk1p4` FAT32 卷标为 `BASEOS-AIS`，Windows 资源管理器显示的是分区卷标而非 ConfigFS `product` 字符串（且 `emmc-rocknix-autostart.sh`、`baseos-emmc-roms-hook`、`frontend-session` 均强依赖 `LABEL=BASEOS-AIS`）。
+   - 需拍板：是否保留 `BASEOS-AIS` 卷标作为兼容标识并更新文档说明，或规划同步迁移卷标与匹配逻辑。
+3. **【非阻塞】3 处轻微残留 `FluxUI` 与 2 处文档/字符串细微差异**：
+   - `/tmp/fluxui-smb/smb.conf` 运行时配置：`server string = FluxUI Pocket AIS`、`[FluxUI]`、`comment = FluxUI ROMs`、`comment = FluxUI Saves`。
+   - Web UI 云存档输入框（HTML 第 548 行）：`placeholder="FluxUI/Saves"`。
+   - `overlay/usr/sbin/frontend-session`（第 243/246 行）：`Startup:` 日志末尾仍输出 `(FluxUI)`。
+   - `/etc/baseos-release` 实际为 `PRETTY_NAME="FluxOS 0.1.0-rk3562-alpha (AISLPC Pocket AIS)"`（交接单描述为 `(Pocket AIS)`）。
+   - `overlay/usr/sbin/baseos-usb-storage` 中实际为 `manufacturer="AISLPC"`、`product="Pocket AIS FluxOS"`、`serialnumber="FluxOS-PocketAIS"`（交接单描述将厂商/产品写为 `Pocket AIS FluxOS` / `FluxOS-PocketAIS`）。
+4. **【非阻塞】`.aisupd` OTA 不覆盖 `p1/logo.bmp`**：
+   - `.aisupd` 仅更新 rootfs 槽位 A/B；本次已手动备份旧图并同步 `p1/logo.bmp`。若后续希望 OTA 自动带新 Bootlogo，需评估是否由更新器同步更新 `p1`。
