@@ -690,21 +690,16 @@ static void mount_tf_p4(void)
 
 static void spawn_hw_prep(void)
 {
+	/* Only audio routing runs pre-first-frame so BIOS boot animation has
+	 * sound immediately; PMIC poweroff-prep and fan policy are deferred
+	 * until after /run/boot-first-frame in spawn_deferred_services(). */
 	pid_t pid = fork();
 	if (pid != 0)
 		return;
-	const char *const pmic_argv[] = {
-		"/usr/sbin/baseos-rk817-poweroff-prep", "--clear-only", NULL
-	};
 	const char *const audio_argv[] = {
 		"/usr/sbin/baseos-rk817-audio", "apply", NULL
 	};
-	const char *const fan_argv[] = {
-		"/usr/sbin/baseos-fan", "apply", NULL
-	};
-	run_cmd(pmic_argv, false, true);
 	run_cmd(audio_argv, false, true);
-	run_cmd(fan_argv, false, true);
 	_exit(0);
 }
 
@@ -727,6 +722,16 @@ static void spawn_deferred_services(void)
 		struct timespec ts = { .tv_sec = 0, .tv_nsec = 100000000L };
 		nanosleep(&ts, NULL);
 	}
+
+	/* Deferred hardware housekeeping (moved out of pre-first-frame spawn_hw_prep). */
+	const char *const pmic_argv[] = {
+		"/usr/sbin/baseos-rk817-poweroff-prep", "--clear-only", NULL
+	};
+	const char *const fan_argv[] = {
+		"/usr/sbin/baseos-fan", "apply", NULL
+	};
+	run_cmd(pmic_argv, false, false);
+	run_cmd(fan_argv, false, false);
 
 	/* Setup 512 MiB LZ4 ZRAM after first frame so mkswap never competes with boot. */
 	if (access("/sys/block/zram0/comp_algorithm", F_OK) == 0) {
