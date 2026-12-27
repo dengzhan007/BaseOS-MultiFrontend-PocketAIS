@@ -28,8 +28,9 @@ mHz sysfs ABI:
  rockchipdrm-$(CONFIG_ROCKCHIP_DRM_DEBUG) += rockchip_drm_debugfs.o
 --- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
 +++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
-@@ -8390,6 +8390,8 @@ static void vop2_crtc_atomic_exit_psr(struct drm_crtc *crtc,
- 	vop2_unlock(vop2);
+@@ -8389,7 +8389,9 @@ static void vop2_setup_layer_mixer(struct drm_crtc *crtc)
+ 		VOP_CTRL_SET(vop2, win_dly[win->phys_id], dly);
+ 	}
  }
  
 +extern void baseos_panel_refresh_bind(struct clk *dclk, u16 htotal, u16 vtotal);
