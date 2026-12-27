@@ -1,3 +1,736 @@
+# FluxOS Run #372 实机验收回传交接单（Slot A→B OTA + FluxUI PR #129 DRM 显示时间线黑闪定位）
+
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
+- **目标构建**：FluxOS `main` Run #372（[Workflow Run #372](https://github.com/dengzhan007/FluxOS/actions/runs/52132165011)，`success`）
+- **FluxOS SHA**：`85443f6702e2e9c0b323e815e260b415aeedf663`（已合入 Run #370 交接单 [FluxOS PR #117](https://github.com/dengzhan007/FluxOS/pull/117)）
+- **FluxUI SHA**：`585d2ed8646ef33725f55722488312eaca928a21`（已合入 FluxUI PR #129：DRM 显示管线单调时钟时间线日志 `disp_trace`）
+- **目标设备**：Pocket AIS（RK3562，TF 卡系统盘 `/dev/mmcblk1`）
+- **验收日期**：`2026-12-27`
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`（`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml`）
+- **`debugfs` 状态**：**已挂载**（`debugfs /sys/kernel/debug debugfs rw,nosuid,nodev,noexec,relatime 0 0`），`/sys/kernel/debug/dri/0` 与 `128` 均存在且可读，**未出现 `dri=unmounted`**（另注：`/sys/class/graphics/fb0/blank` 文件本身为 0 字节，故每条 `disp_trace` 中均显示 `fb0_blank=`）。
+
+---
+
+## 硬性红线核验
+- 全程**严禁且未触碰/写入内置 eMMC `/dev/mmcblk0*`**（未挂载可写、未手动刷写 `p1/uImage.lz4`）。
+- 全程 **8 次**采样 `/sys/block/mmcblk0/stat`（OTA 前基线、OTA 前 `p1` 只读复核、推送 `.aisupd` 后、OTA 后首进 Slot B、OTA 后 `p1` 只读复核、冷启动 #1/#2/#3），第 5–8 列（写请求 / 合并 / 扇区 / 耗时）始终严格为 **`0 / 0`**。
+
+---
+
+## 整体结论汇总
+
+| 验收项 | 结论 | 核心发现 |
+| :--- | :--- | :--- |
+| 1. Slot A → Slot B OTA 升级至 Run #372 | **`PASS`** | OTA 热重启（`23:51:18` → `23:52:18`，约 **60s**）**一次性直进 Slot B，0 次掉回内置 eMMC**；`BASEOS_BUILD=85443f6702e2e9c0b323e815e260b415aeedf663`、`trial: none (committed)`、`p1/uImage.lz4` 自动更新并完成 `.prev` 备份。 |
+| 2. 3 次完全断电冷启动与 `disp_trace` 时间线采样 | **`PASS`**（定位完成） | 3/3 次冷启动全部直进 **Slot B**（无 eMMC 回落）；3/3 次肉眼观察 `bootlogo → UI` **仍有黑闪**。所有 4 次启动×13 个打点（**52/52 快照**）均**未出现 `planes=[NONE]`**，`crtc=en=1,act=1,mode=1024x768`、`DSI-1:en=enabled,dpms=On`、`bl=200→204/pwr=0` 始终正常；`fb0` 捕获**非全黑**（`non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000`）；`fb`/`owner` 仅在 `after_handoff_swap` 从 `fb=129[owner=fbcon]` 切为 `fb=131[owner=fluxui]`。 |
+| 3. eMMC 零写入红线 | **`PASS`** | 全程 8 次 `/sys/block/mmcblk0/stat` 采样写操作数与写扇区数始终严格为 **`0 / 0`**。 |
+| 4. `dmesg` 回归与关键修正 | **`PASS`** | 无 DRM/DSI 报错、无 `WARN_ON`、无死锁 / oops / panic。**重要新发现**：`mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation` 实际发生在 **`after_gl_context` 与 `after_gles_init` 之间**（冷启动 `2.949–2.966s`），**并非** `before_handoff_swap` 的 `tex_ms=309–323ms` 上传阶段。 |
+
+---
+
+## 1. Slot A → Slot B OTA 升级至 Run #372 — **`PASS`**
+
+### 1.1 更新包与 `manifest` 校验
+- 下载产物：`baseos-pocket-ais-update-372` → `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`
+  - 文件大小：`122603520` bytes
+  - 文件 SHA-256（本地与设备端一致）：`a69ad77d5d089c69d8a8fcd79f529ed47bdfd5d29853e1b19e5f0dc93657e236`
+- tar 成员：`manifest` (`333` B)、`rootfs.img.gz` (`114958948` B)、`uImage.lz4` (`7633828` B)
+- `manifest` 全文：
+  ```ini
+  format=baseos-update/1
+  target=pocket-ais
+  version=0.1.0-rk3562-alpha
+  build=85443f6702e2e9c0b323e815e260b415aeedf663
+  slot-sectors=524288
+  image-size=268435456
+  image-sha256=a851caa3725c0e99d76dca5cae824336c9ab81f865d3c8a186e32afc05037ffc
+  uimage-size=7633828
+  uimage-sha256=b11aae90a7ea1db5bd0a6df342f337cadb17298d1c85e4c2774282c29cc46cda
+  ```
+
+### 1.2 OTA 前基线（Slot A）
+- `BASEOS_VERSION=0.1.0-rk3562-alpha`
+- `BASEOS_BUILD=5d62b818f86bfadb852ec490a631236ffab3bc6d`
+- `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`、`trial: none (committed)`、`payload: none on the card`
+- `/proc/cmdline`：
+  ```text
+  root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:33408,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,51,83,107,107,260,260,305,312 baseos.uboot_abs_bi=1947107908 baseos.uboot_kdtb_ts=39,12 baseos.uboot_sd_uhs=sdr104,198,3
+  ```
+- `/sys/block/mmcblk0/stat`：
+  ```text
+      4262      144    60002      854        0        0        0        0        0     1220      854        0        0        0        0        0        0
+  ```
+- 推送后 `baseos-update status` 正确识别：`WILL APPLY on the next boot`（`pocket-ais 0.1.0-rk3562-alpha (85443f6702e2e9c0b323e815e260b415aeedf663)`）。
+
+### 1.3 热重启与切换结果（Slot A → Slot B）
+- `23:51:18` 执行 `sync && reboot` 触发 OTA。
+- **`23:52:18`（约 60s）直接以 `pocket-ais-baseos` 上线进入 Slot B，无内置 eMMC 回落（0 次重试）**。
+- 升级后 `baseos-update status`：
+  - `version: 0.1.0-rk3562-alpha (85443f6702e2e9c0b323e815e260b415aeedf663)`
+  - `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+- `/data/update/history` 末尾记录：
+  `a851caa3725c0e99d76dca5cae824336c9ab81f865d3c8a186e32afc05037ffc 0.1.0-rk3562-alpha 85443f6702e2e9c0b323e815e260b415aeedf663`
+- `/mnt/sdcard/baseos-boot.log` 升级日志摘录：
+  ```text
+  1831:0.99 update: installing 0.1.0-rk3562-alpha (85443f6702e2e9c0b323e815e260b415aeedf663) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+  1832:37.06 update: staged and verified uImage.lz4 (7633828 bytes)
+  1833:37.26 update: committed new uImage.lz4 on /dev/mmcblk1p1
+  1834:41.67 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+  1835:3.63 update: update to 0.1.0-rk3562-alpha confirmed
+  1837:1.01 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+  ```
+- **OTA 首启（Slot B 热重启）`/proc/cmdline`**（重点关注 `uboot.charge` 与 `baseos.uboot_sd_uhs`）：
+  ```text
+  root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:49280,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,51,84,107,107,426,426,470,477 baseos.uboot_abs_bi=436 baseos.uboot_kdtb_ts=39,12 baseos.uboot_sd_uhs=sdr104,198,4
+  ```
+  - 对比冷启动 `uboot.charge` 为 `fast_skip:33408`、`baseos.uboot_sd_uhs=sdr104,198,3~4`；本次热重启为 `fast_skip:49280`、`baseos.uboot_sd_uhs=sdr104,198,4`（成功从 TF 启动，未再复现 Run #370 的 `sdr104,198,6` 掉回 eMMC）。
+
+### 1.4 TF `p1/uImage.lz4` 与备份只读核验（A → B）
+
+| 对象 | 大小 (bytes) | SHA-256 | 校验结论 |
+| :--- | ---: | :--- | :--- |
+| `.aisupd` `manifest` (`uimage-size` / `uimage-sha256`) | `7633828` | `b11aae90a7ea1db5bd0a6df342f337cadb17298d1c85e4c2774282c29cc46cda` | 基线声明 |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb` | 与 Run #370 报告一致 |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `e882789f6cce701dfcc9e4f8f7a90970557001970e65d18123a55b02c4c549d1` | 与 Run #370 报告一致 |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `b11aae90a7ea1db5bd0a6df342f337cadb17298d1c85e4c2774282c29cc46cda` | **自动更新并与 `manifest` 完全一致** |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb` | **与 OTA 前 Slot A `uImage.lz4` 完全一致** |
+| `/dev/mmcblk1p1/uImage.lz4.bak`（OTA 前/后） | `16499498` | `c982637d28920558b670feda8f707062bb6fe7932e60d8ff5143c1438841da3a` | **完好保留，未被误删或篡改** |
+
+---
+
+## 2. 关键时间轴对比与黑闪定位分析（FluxUI PR #129）
+
+### 2.1 四次启动核心指标对比（OTA 首启 + 3 次完全断电冷启动）
+
+| 轮次 | 槽位 / 掉 eMMC | 黑闪（肉眼） | `Startup` (`handoff`) | FluxUI `total` | `tex` / `draw` / `swap` | `fb=<id>` / `owner` 切换时刻 | `planes=[NONE]` | `after_fb0_capture` 像素统计 | `after_first_render` 像素统计 | `bl` 变化 |
+| :--- | :--- | :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- | :--- |
+| OTA 首启（热重启参考） | Slot B / 无 | 未单独肉眼观察 | `4.756s` (`3.69 1.061 3.695 4.756`) | `1946ms` | `309 / 312 / 21ms` | `after_handoff_swap` (`t=5.139s`): `fb=129[fbcon] → fb=131[fluxui]` | **未出现** | `non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000` | `non_black=91.0% luma=24 ctr=#161d2c tl=#06090e` | `200→204` (`pwr=0`) |
+| **冷启动 #1** | Slot B / 无 | **有黑闪** | **`1.818s`** (`0.85 0.962 0.855 1.818`) | `1936ms` | `309 / 311 / 23ms` | `after_handoff_swap` (`t=2.339s`): `fb=129[fbcon] → fb=131[fluxui]` | **未出现** | `non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000` | `non_black=91.0% luma=24 ctr=#161d2c tl=#06090e` | `200→204` (`pwr=0`) |
+| **冷启动 #2** | Slot B / 无 | **有黑闪** | **`1.820s`** (`0.86 0.956 0.864 1.820`) | `1946ms` | `323 / 325 / 30ms` | `after_handoff_swap` (`t=2.373s`): `fb=129[fbcon] → fb=131[fluxui]` | **未出现** | `non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000` | `non_black=91.0% luma=24 ctr=#161d2c tl=#06090e` | `200→204` (`pwr=0`) |
+| **冷启动 #3** | Slot B / 无 | **有黑闪** | **`1.798s`** (`0.84 0.956 0.842 1.798`) | `1940ms` | `317 / 320 / 19ms` | `after_handoff_swap` (`t=2.339s`): `fb=129[fbcon] → fb=131[fluxui]` | **未出现** | `non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000` | `non_black=91.0% luma=24 ctr=#161d2c tl=#06090e` | `200→204` (`pwr=0`) |
+
+### 2.2 逐阶段硬件扫描输出变化时间轴（冷启动 #1–#3 完全一致）
+
+| 阶段 (`stage`) | 冷启动 `dmesg` 时间戳 | 冷启动 `t`（FluxUI 单调时钟） | `planes` (`fb=<id>` / `owner`) | `crtc` / `conn` / `bl` | 关键事件 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 内核早期 | `0.838–0.845s` | — | — | — | `failed to reserve memory for node 'drm-logo@00000000': size 0 MiB` |
+| VOP2 / fb0 probe | `1.120–1.131s` | — | — | — | `failed to parse loader memory` → `vop2_crtc_atomic_enable` (`1024x768p60`) → `fb0: rockchipdrmfb` |
+| DSI enable | `1.599–1.606s` | — | — | — | `dw_mipi_dsi_bridge_atomic_enable` (`408 x 4 Mbps`) |
+| `run_ui_start` | `1.929–1.955s` | `0.972–0.998s` | `fb=129[owner=fbcon]` | `en=1,act=1` / `enabled,dpms=On` / `200/pwr=0` | `fbcon` 持续扫描输出 |
+| `after_fb0_capture` | `1.964–1.988s` | `1.008–1.032s` | `fb=129[owner=fbcon]` | 同上 | **`fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000)`**（非全黑） |
+| `before_sdl_init` | `2.714–2.735s` | `1.758–1.779s` | `fb=129[owner=fbcon]` | 同上 | — |
+| `after_sdl_init` | `2.844–2.860s` | `1.888–1.904s` | `fb=129[owner=fbcon]` | 同上 | `SDL_Init` 未切换 `fb` / 未清空 plane |
+| `after_create_window` | `2.926–2.942s` | `1.970–1.986s` | `fb=129[owner=fbcon]` | 同上 | `SDL_CreateWindow` 未切换 `fb` / 未清空 plane |
+| `after_gl_context` | `2.941–2.956s` | `1.984–2.000s` | `fb=129[owner=fbcon]` | 同上 | `SDL_GL_CreateContext` 未切换 `fb` / 未清空 plane |
+| *(内核 Mali 日志)* | `2.949–2.966s` | — | — | — | **`mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation`** |
+| `after_gles_init` | `2.953–2.970s` | `1.997–2.013s` | `fb=129[owner=fbcon]` | 同上 | GLES init 完成，仍为 `fb=129[fbcon]` |
+| `before_handoff_swap` | `3.276–3.298s` | `2.315–2.342s` | `fb=129[owner=fbcon]` | 同上 | `draw_ms=311–325, tex_ms=309–323`（此处**无** MMA 日志） |
+| **`after_handoff_swap`** | **`3.295–3.329s`** | **`2.339–2.373s`** | **`fb=131[owner=fluxui]`** | 同上 | **首次切换 `fb=129[fbcon] → fb=131[fluxui]`**（`swap_ms=19–30ms`） |
+| `after_first_render` | `3.504–3.536s` | `2.548–2.580s` | `fb=131[owner=fluxui]` | `bl=204/pwr=0` | **`ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e`**；背光 `200→204` |
+| `before_crossfade_first_swap` | `3.529–3.561s` | `2.573–2.605s` | `fb=131[owner=fluxui]` | `bl=204/pwr=0` | — |
+| **`after_crossfade_first_swap`** | `3.530–3.562s` | `2.574–2.606s` | **`fb=132[owner=fluxui]`** | `bl=204/pwr=0` | 三缓冲切至 `fb=132` |
+| **`after_crossfade_or_present`** | `3.852–3.885s` | `2.895–2.929s` | **`fb=133[owner=fluxui]`** | `bl=204/pwr=0` | `crossfade_ms=320 from_boot_anim=false`；切至 `fb=133` |
+| `after_clear_fb0` | `3.857–3.889s` | `2.899–2.933s` | `fb=133[owner=fluxui]` | `bl=204/pwr=0` | `fb0` 清屏完成（此时显示端已在 `fb=133`） |
+
+### 2.3 定性结论（已排除项 vs 待排查项）
+
+**本次实测已明确排除**：
+1. **不是 `fb0` 捕获全黑**：4/4 次启动 `after_fb0_capture` 均稳定为 `fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000)`，说明 `logo.bmp` 的浅色中心像素已被正确读入（`logo.bmp` 文件 `343254` B，背景为 `#000000`，小图标占 1.4%）。
+2. **不是 `SDL_Init` / `SDL_CreateWindow` / `SDL_GL_CreateContext` 触发的 modeset 清屏**：整个 `SDL` / `GL` 初始化期间 `fb=129[owner=fbcon]`、`crtc=en=1,act=1`、`DSI-1:dpms=On`、`bl=200/pwr=0` 均未变化。
+3. **不是静态打点下的 `planes=[NONE]`、CRTC 掉电、DSI DPMS 熄灭或背光关断**：52/52 个快照均正常。
+4. **修正 Run #370 关联误判**：`Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation` **每次均精确落在 `after_gl_context` 与 `after_gles_init` 之间**，早于 `before_handoff_swap` 约 `310ms`；它**不是** `tex_ms=309–323ms` 阻塞时刻触发的。
+
+**结合时间轴，黑闪仅剩以下 2 个未覆盖区间**：
+1. **U-Boot → Kernel 交接窗口（`0.838s–1.929s`）**：内核 `dmesg` 显示 `drm-logo@00000000` 保留内存失败（`size 0 MiB`）且 `rockchip-drm: failed to parse loader memory`，`vop2_crtc_atomic_enable` 在 `1.120s`、`dw_mipi_dsi_bridge_atomic_enable` 在 `1.599s` 重新使能显示管线（若肉眼看到的黑闪在 `bootlogo` 刚出现之前/重刷时）。
+2. **`before_handoff_swap` ↔ `after_handoff_swap` 的 `swap` 内容或 `handoff_present` 首帧像素（`2.315–2.549s`）**：`fb=129[fbcon] → fb=131[fluxui]` 切换本身发生在 `handoff_swap`（`19–30ms`）内；若肉眼黑闪位于 `bootlogo → UI` 交接瞬间，需重点核查 **handoff swap 上传的 `fb=131` 实际像素/alpha/XR24 通道/纹理方向**（`draw_argb` 渲染结果目前未做像素采样统计，只采样了 `after_fb0_capture` 和 `after_first_render`），以及 `after_handoff_swap` 与 `after_first_render` 之间的 **~210ms** 窗口（`2.339s → 2.549s`）显示内容是否正确。
+
+---
+
+## 3. 3 次完全断电冷启动原始实测数据（原样贴出）
+
+### 冷启动 #1
+
+- **人工观察**：启动正常（直进 Slot B，无 eMMC 回落），`bootlogo → UI` **有黑闪**
+- **目标槽位 / 版本**：`slot: B`（`BASEOS_BUILD=85443f6702e2e9c0b323e815e260b415aeedf663`，无 eMMC 回落）
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`
+- **启动计时文件**：
+```text
+handoff: 0.85 0.962 0.855 1.818
+first_frame: 2.89
+frontend_exec: 0.85
+```
+
+**a) `dmesg | grep -E "disp_trace|drm|vop|mali|mmc|FAT-fs"` 原样输出**：
+```text
+[    0.844827] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    0.844855] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-cubic-lut@00000000': base 0x0000000000000000, size 0 MiB
+[    1.115303] rockchip-vop2 ff400000.vop: Adding to iommu group 2
+[    1.121500] mali ff320000.gpu: Kernel DDK version g25p0-00eac0
+[    1.121888] rockchip-vop2 ff400000.vop: [drm:vop2_bind] vp0 assign plane mask: 0x30c, primary plane phy id: 2
+[    1.122160] rockchip-drm display-subsystem: bound ff400000.vop (ops 0xffffffc0089bb308)
+[    1.122194] mali ff320000.gpu: bin=0
+[    1.122250] rockchip-drm display-subsystem: bound ffb10000.dsi (ops 0xffffffc0089c8ce0)
+[    1.122262] mali ff320000.gpu: leakage=10
+[    1.122295] mali ff320000.gpu: pvtm = 885, get from otp
+[    1.122307] mali ff320000.gpu: pvtm-volt-sel=3
+[    1.122322] mali ff320000.gpu: soc version=0, speed=3
+[    1.122603] rockchip-drm display-subsystem: failed to parse loader memory
+[    1.122909] mali ff320000.gpu: avs=0
+[    1.122923] mali ff320000.gpu: dev_pm_opp_of_add_table returned 0
+[    1.122963] W : [File] : drivers/gpu/arm/bifrost/platform/rk/mali_kbase_config_rk.c; [Line] : 143; [Func] : kbase_platform_rk_init(); power-off-delay-ms not available.
+[    1.123287] mali ff320000.gpu: Register LUT 00070200 initialized for GPU arch 0x00070400
+[    1.123334] mali ff320000.gpu: GPU identified as 0x2 arch 7.4.0 r1p0 status 0
+[    1.123525] mali ff320000.gpu: No priority control manager is configured
+[    1.123533] mali ff320000.gpu: Large page allocation set to false after hardware feature check
+[    1.123767] mali ff320000.gpu: No memory group manager is configured
+[    1.124970] mali ff320000.gpu: l=10000 h=2147483647 hyst=5000 l_limit=0 h_limit=0 h_table=0
+[    1.125587] mali ff320000.gpu: Probed as mali0
+[    1.125667] rockchip-vop2 ff400000.vop: [drm:vop2_crtc_atomic_enable] Update mode to 1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000
+[    1.126859] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.127328] [drm] Initialized rockchip 3.0.0 20140818 for display-subsystem on minor 0
+[    1.127486] rockchip-drm display-subsystem: [drm] run display error_event monitor
+[    1.233544] dwmmc_rockchip ff890000.mmc: No normal pinctrl state
+[    1.233547] dwmmc_rockchip ff880000.mmc: No normal pinctrl state
+[    1.233551] dwmmc_rockchip ff880000.mmc: No idle pinctrl state
+[    1.233554] dwmmc_rockchip ff890000.mmc: No idle pinctrl state
+[    1.233648] dwmmc_rockchip ff890000.mmc: IDMAC supports 32-bit address mode.
+[    1.233650] dwmmc_rockchip ff880000.mmc: IDMAC supports 32-bit address mode.
+[    1.233669] dwmmc_rockchip ff880000.mmc: Using internal DMA controller.
+[    1.233671] dwmmc_rockchip ff890000.mmc: Using internal DMA controller.
+[    1.233679] dwmmc_rockchip ff880000.mmc: Version ID is 270a
+[    1.233692] dwmmc_rockchip ff890000.mmc: Version ID is 270a
+[    1.233726] dwmmc_rockchip ff890000.mmc: DW MMC controller at irq 47,32 bit host data width,256 deep fifo
+[    1.233734] dwmmc_rockchip ff880000.mmc: DW MMC controller at irq 46,32 bit host data width,256 deep fifo
+[    1.234156] dwmmc_rockchip ff890000.mmc: allocated mmc-pwrseq
+[    1.234167] mmc_host mmc2: card is polling.
+[    1.235055] mmc_host mmc2: card is polling.
+[    1.249220] mmc_host mmc1: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.265151] mmc0: SDHCI controller on ff870000.mmc [ff870000.mmc] using ADMA
+[    1.307760] mmc_host mmc1: Bus speed (slot 0) = 198000000Hz (slot req 200000000Hz, actual 198000000HZ div = 0)
+[    1.309811] mmc0: Host Software Queue enabled
+[    1.309828] mmc0: new HS200 MMC card at address 0001
+[    1.310474] mmcblk0: mmc0:0001 004G90 3.69 GiB 
+[    1.310643] mmcblk0boot0: mmc0:0001 004G90 partition 1 2.00 MiB
+[    1.310808] mmcblk0boot1: mmc0:0001 004G90 partition 2 2.00 MiB
+[    1.311015] mmcblk0rpmb: mmc0:0001 004G90 partition 3 512 KiB, chardev (240:0)
+[    1.314085]  mmcblk0: p1 p2 p3 p4 p5
+[    1.417083] dwmmc_rockchip ff880000.mmc: Successfully tuned phase to 97
+[    1.417129] mmc1: new ultra high speed SDR104 SDHC card at address 1234
+[    1.418706] mmcblk1: mmc1:1234 SA16G 14.5 GiB 
+[    1.423402]  mmcblk1: p1 p2 p3 p4
+[    1.449290] mmc_host mmc2: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.464450] rockchip-dmc dmc: failed to get vop bandwidth to dmc rate
+[    1.464457] rockchip-dmc dmc: failed to get vop pn to msch rl
+[    1.499835] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+[    1.606015] dw-mipi-dsi-rockchip ffb10000.dsi: [drm:dw_mipi_dsi_bridge_atomic_enable] final DSI-Link bandwidth: 408 x 4 Mbps
+[    1.643434] EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode. Opts: (null)
+[    1.690065] FAT-fs (mmcblk1p4): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    1.692735] mmc_host mmc2: Bus speed (slot 0) = 300000Hz (slot req 300000Hz, actual 300000HZ div = 0)
+[    1.717352] FAT-fs (mmcblk1p4): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+[    1.935931] mmc_host mmc2: Bus speed (slot 0) = 200000Hz (slot req 200000Hz, actual 200000HZ div = 0)
+[    1.939121] FluxUI disp_trace [t=0.975s pid=218 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    1.973679] FluxUI disp_trace [t=1.011s pid=218 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.182580] mmc_host mmc2: Bus speed (slot 0) = 100000Hz (slot req 100000Hz, actual 100000HZ div = 0)
+[    2.722850] FluxUI disp_trace [t=1.760s pid=218 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.851280] FluxUI disp_trace [t=1.888s pid=218 stage=after_sdl_init] sdl_init_ms=128 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.937782] FluxUI disp_trace [t=1.975s pid=218 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.953045] FluxUI disp_trace [t=1.990s pid=218 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.960353] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+[    2.964054] FluxUI disp_trace [t=2.001s pid=218 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.278627] FluxUI disp_trace [t=2.315s pid=218 stage=before_handoff_swap] draw_ms=311 tex_ms=309 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.302351] FluxUI disp_trace [t=2.339s pid=218 stage=after_handoff_swap] swap_ms=23 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.480764] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.494017] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.505216] FAT-fs (mmcblk0p3): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.511835] FluxUI disp_trace [t=2.549s pid=218 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.537314] FluxUI disp_trace [t=2.574s pid=218 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.538359] FluxUI disp_trace [t=2.575s pid=218 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.595925] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    3.608702] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.621442] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.646408] EXT4-fs (mmcblk0p4): mounted filesystem without journal. Opts: noload
+[    3.658646] EXT4-fs (mmcblk0p5): mounted filesystem without journal. Opts: noload
+[    3.858401] FluxUI disp_trace [t=2.895s pid=218 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.862270] FluxUI disp_trace [t=2.899s pid=218 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.945959] mmc2:mmc host rescan start!
+[    4.084174] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
+[    4.180003] dwmmc_rockchip ff890000.mmc: Successfully tuned phase to 270
+[    4.182340] mmc2: new ultra high speed SDR104 SDIO card at address 6721
+```
+
+**b) FluxUI 启动日志全部 `FluxUI disp_trace` / `FluxUI boot_timing` / `FluxUI boot_timing_detail` 原样输出**：
+```text
+FluxUI disp_trace [t=0.975s pid=218 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.011s pid=218 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.760s pid=218 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.888s pid=218 stage=after_sdl_init] sdl_init_ms=128 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.975s pid=218 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.990s pid=218 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.001s pid=218 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.315s pid=218 stage=before_handoff_swap] draw_ms=311 tex_ms=309 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.339s pid=218 stage=after_handoff_swap] swap_ms=23 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.549s pid=218 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.574s pid=218 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.575s pid=218 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.895s pid=218 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=960ms uptime_ui=2890ms total=1936ms (pre_ui=15ms fb0=35ms sdl=1329ms canvas=153ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=51ms crossfade=346ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1328ms (dlopen=747ms sdl_init=128ms win_ctx=101ms gles_dlopen=0ms ui_shader=4ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=337ms(draw=311ms[clr=1ms prog=0ms tex=309ms quad=0ms] finish=1ms swap=23ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+FluxUI disp_trace [t=2.899s pid=218 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+```
+
+**c) `/proc/cmdline` 与 `/sys/block/mmcblk0/stat` 原样输出**：
+```text
+# /proc/cmdline
+root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:33408,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,51,84,107,107,253,253,298,305 baseos.uboot_abs_bi=1947057583 baseos.uboot_kdtb_ts=39,12 baseos.uboot_sd_uhs=sdr104,198,3
+
+# /sys/block/mmcblk0/stat
+4256      150    60002      865        0        0        0        0        0     1220      865        0        0        0        0        0        0
+```
+
+### 冷启动 #2
+
+- **人工观察**：启动正常（直进 Slot B，无 eMMC 回落），`bootlogo → UI` **有黑闪**
+- **目标槽位 / 版本**：`slot: B`（`BASEOS_BUILD=85443f6702e2e9c0b323e815e260b415aeedf663`，无 eMMC 回落）
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`
+- **启动计时文件**：
+```text
+handoff: 0.86 0.956 0.864 1.820
+first_frame: 2.92
+frontend_exec: 0.86
+```
+
+**a) `dmesg | grep -E "disp_trace|drm|vop|mali|mmc|FAT-fs"` 原样输出**：
+```text
+[    0.838312] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    0.838340] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-cubic-lut@00000000': base 0x0000000000000000, size 0 MiB
+[    1.110295] rockchip-vop2 ff400000.vop: Adding to iommu group 2
+[    1.116414] mali ff320000.gpu: Kernel DDK version g25p0-00eac0
+[    1.116899] rockchip-vop2 ff400000.vop: [drm:vop2_bind] vp0 assign plane mask: 0x30c, primary plane phy id: 2
+[    1.117112] mali ff320000.gpu: bin=0
+[    1.117160] mali ff320000.gpu: leakage=10
+[    1.117189] rockchip-drm display-subsystem: bound ff400000.vop (ops 0xffffffc0089bb308)
+[    1.117207] mali ff320000.gpu: pvtm = 885, get from otp
+[    1.117219] mali ff320000.gpu: pvtm-volt-sel=3
+[    1.117232] mali ff320000.gpu: soc version=0, speed=3
+[    1.117275] rockchip-drm display-subsystem: bound ffb10000.dsi (ops 0xffffffc0089c8ce0)
+[    1.117618] rockchip-drm display-subsystem: failed to parse loader memory
+[    1.117774] mali ff320000.gpu: avs=0
+[    1.117787] mali ff320000.gpu: dev_pm_opp_of_add_table returned 0
+[    1.117825] W : [File] : drivers/gpu/arm/bifrost/platform/rk/mali_kbase_config_rk.c; [Line] : 143; [Func] : kbase_platform_rk_init(); power-off-delay-ms not available.
+[    1.118129] mali ff320000.gpu: Register LUT 00070200 initialized for GPU arch 0x00070400
+[    1.118173] mali ff320000.gpu: GPU identified as 0x2 arch 7.4.0 r1p0 status 0
+[    1.118367] mali ff320000.gpu: No priority control manager is configured
+[    1.118375] mali ff320000.gpu: Large page allocation set to false after hardware feature check
+[    1.118612] mali ff320000.gpu: No memory group manager is configured
+[    1.119870] mali ff320000.gpu: l=10000 h=2147483647 hyst=5000 l_limit=0 h_limit=0 h_table=0
+[    1.120747] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.120864] rockchip-vop2 ff400000.vop: [drm:vop2_crtc_atomic_enable] Update mode to 1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000
+[    1.121261] [drm] Initialized rockchip 3.0.0 20140818 for display-subsystem on minor 0
+[    1.121415] rockchip-drm display-subsystem: [drm] run display error_event monitor
+[    1.121945] mali ff320000.gpu: Probed as mali0
+[    1.229972] dwmmc_rockchip ff890000.mmc: No normal pinctrl state
+[    1.229976] dwmmc_rockchip ff880000.mmc: No normal pinctrl state
+[    1.229980] dwmmc_rockchip ff880000.mmc: No idle pinctrl state
+[    1.229985] dwmmc_rockchip ff890000.mmc: No idle pinctrl state
+[    1.230080] dwmmc_rockchip ff880000.mmc: IDMAC supports 32-bit address mode.
+[    1.230085] dwmmc_rockchip ff890000.mmc: IDMAC supports 32-bit address mode.
+[    1.230105] dwmmc_rockchip ff880000.mmc: Using internal DMA controller.
+[    1.230107] dwmmc_rockchip ff890000.mmc: Using internal DMA controller.
+[    1.230117] dwmmc_rockchip ff880000.mmc: Version ID is 270a
+[    1.230120] dwmmc_rockchip ff890000.mmc: Version ID is 270a
+[    1.230173] dwmmc_rockchip ff880000.mmc: DW MMC controller at irq 46,32 bit host data width,256 deep fifo
+[    1.230188] dwmmc_rockchip ff890000.mmc: DW MMC controller at irq 47,32 bit host data width,256 deep fifo
+[    1.230721] dwmmc_rockchip ff890000.mmc: allocated mmc-pwrseq
+[    1.230734] mmc_host mmc2: card is polling.
+[    1.231277] mmc_host mmc2: card is polling.
+[    1.245347] mmc_host mmc1: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.261807] mmc0: SDHCI controller on ff870000.mmc [ff870000.mmc] using ADMA
+[    1.301364] mmc_host mmc1: Bus speed (slot 0) = 198000000Hz (slot req 200000000Hz, actual 198000000HZ div = 0)
+[    1.307424] mmc0: Host Software Queue enabled
+[    1.307440] mmc0: new HS200 MMC card at address 0001
+[    1.308022] mmcblk0: mmc0:0001 004G90 3.69 GiB 
+[    1.308193] mmcblk0boot0: mmc0:0001 004G90 partition 1 2.00 MiB
+[    1.308357] mmcblk0boot1: mmc0:0001 004G90 partition 2 2.00 MiB
+[    1.308553] mmcblk0rpmb: mmc0:0001 004G90 partition 3 512 KiB, chardev (240:0)
+[    1.311814]  mmcblk0: p1 p2 p3 p4 p5
+[    1.410158] dwmmc_rockchip ff880000.mmc: Successfully tuned phase to 95
+[    1.410183] mmc1: new ultra high speed SDR104 SDHC card at address 1234
+[    1.411018] mmcblk1: mmc1:1234 SA16G 14.5 GiB 
+[    1.413731]  mmcblk1: p1 p2 p3 p4
+[    1.446053] mmc_host mmc2: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.462135] rockchip-dmc dmc: failed to get vop bandwidth to dmc rate
+[    1.462146] rockchip-dmc dmc: failed to get vop pn to msch rl
+[    1.498553] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+[    1.599395] dw-mipi-dsi-rockchip ffb10000.dsi: [drm:dw_mipi_dsi_bridge_atomic_enable] final DSI-Link bandwidth: 408 x 4 Mbps
+[    1.646387] EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode. Opts: (null)
+[    1.689598] mmc_host mmc2: Bus speed (slot 0) = 300000Hz (slot req 300000Hz, actual 300000HZ div = 0)
+[    1.692714] FAT-fs (mmcblk1p4): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    1.718412] FAT-fs (mmcblk1p4): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+[    1.932653] mmc_host mmc2: Bus speed (slot 0) = 200000Hz (slot req 200000Hz, actual 200000HZ div = 0)
+[    1.955126] FluxUI disp_trace [t=0.998s pid=214 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    1.988163] FluxUI disp_trace [t=1.032s pid=214 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.179372] mmc_host mmc2: Bus speed (slot 0) = 100000Hz (slot req 100000Hz, actual 100000HZ div = 0)
+[    2.735565] FluxUI disp_trace [t=1.779s pid=214 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.860629] FluxUI disp_trace [t=1.904s pid=214 stage=after_sdl_init] sdl_init_ms=125 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.942483] FluxUI disp_trace [t=1.986s pid=214 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.956819] FluxUI disp_trace [t=2.000s pid=214 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.966145] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+[    2.970017] FluxUI disp_trace [t=2.013s pid=214 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.298319] FluxUI disp_trace [t=2.342s pid=214 stage=before_handoff_swap] draw_ms=325 tex_ms=323 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.329081] FluxUI disp_trace [t=2.373s pid=214 stage=after_handoff_swap] swap_ms=30 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.505591] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.519768] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.531232] FAT-fs (mmcblk0p3): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.536869] FluxUI disp_trace [t=2.580s pid=214 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.561932] FluxUI disp_trace [t=2.605s pid=214 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.562912] FluxUI disp_trace [t=2.606s pid=214 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.602759] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    3.619500] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.639886] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.669639] EXT4-fs (mmcblk0p4): mounted filesystem without journal. Opts: noload
+[    3.681240] EXT4-fs (mmcblk0p5): mounted filesystem without journal. Opts: noload
+[    3.885185] FluxUI disp_trace [t=2.929s pid=214 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.889153] FluxUI disp_trace [t=2.933s pid=214 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.955950] mmc2:mmc host rescan start!
+[    4.093304] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
+[    4.293130] dwmmc_rockchip ff890000.mmc: Successfully tuned phase to 270
+[    4.296444] mmc2: new ultra high speed SDR104 SDIO card at address 6721
+```
+
+**b) FluxUI 启动日志全部 `FluxUI disp_trace` / `FluxUI boot_timing` / `FluxUI boot_timing_detail` 原样输出**：
+```text
+FluxUI disp_trace [t=0.998s pid=214 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.032s pid=214 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.779s pid=214 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.904s pid=214 stage=after_sdl_init] sdl_init_ms=125 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.986s pid=214 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.000s pid=214 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.013s pid=214 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.342s pid=214 stage=before_handoff_swap] draw_ms=325 tex_ms=323 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.373s pid=214 stage=after_handoff_swap] swap_ms=30 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.580s pid=214 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.605s pid=214 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.606s pid=214 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.929s pid=214 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=990ms uptime_ui=2920ms total=1946ms (pre_ui=15ms fb0=33ms sdl=1342ms canvas=152ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=348ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1341ms (dlopen=746ms sdl_init=125ms win_ctx=96ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=358ms(draw=325ms[clr=1ms prog=0ms tex=323ms quad=0ms] finish=1ms swap=30ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+FluxUI disp_trace [t=2.933s pid=214 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+```
+
+**c) `/proc/cmdline` 与 `/sys/block/mmcblk0/stat` 原样输出**：
+```text
+# /proc/cmdline
+root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:33408,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,52,84,108,108,254,254,298,306 baseos.uboot_abs_bi=1947102315 baseos.uboot_kdtb_ts=40,12 baseos.uboot_sd_uhs=sdr104,198,4
+
+# /sys/block/mmcblk0/stat
+4258      148    60002      847        0        0        0        0        0     1220      847        0        0        0        0        0        0
+```
+
+### 冷启动 #3
+
+- **人工观察**：启动正常（直进 Slot B，无 eMMC 回落），`bootlogo → UI` **有黑闪**
+- **目标槽位 / 版本**：`slot: B`（`BASEOS_BUILD=85443f6702e2e9c0b323e815e260b415aeedf663`，无 eMMC 回落）
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`
+- **启动计时文件**：
+```text
+handoff: 0.84 0.956 0.842 1.798
+first_frame: 2.89
+frontend_exec: 0.84
+```
+
+**a) `dmesg | grep -E "disp_trace|drm|vop|mali|mmc|FAT-fs"` 原样输出**：
+```text
+[    0.838132] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    0.838160] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-cubic-lut@00000000': base 0x0000000000000000, size 0 MiB
+[    1.109719] rockchip-vop2 ff400000.vop: Adding to iommu group 2
+[    1.115852] mali ff320000.gpu: Kernel DDK version g25p0-00eac0
+[    1.116339] rockchip-vop2 ff400000.vop: [drm:vop2_bind] vp0 assign plane mask: 0x30c, primary plane phy id: 2
+[    1.116552] mali ff320000.gpu: bin=0
+[    1.116599] mali ff320000.gpu: leakage=10
+[    1.116605] rockchip-drm display-subsystem: bound ff400000.vop (ops 0xffffffc0089bb308)
+[    1.116638] mali ff320000.gpu: pvtm = 885, get from otp
+[    1.116659] mali ff320000.gpu: pvtm-volt-sel=3
+[    1.116676] mali ff320000.gpu: soc version=0, speed=3
+[    1.116687] rockchip-drm display-subsystem: bound ffb10000.dsi (ops 0xffffffc0089c8ce0)
+[    1.117025] rockchip-drm display-subsystem: failed to parse loader memory
+[    1.117219] mali ff320000.gpu: avs=0
+[    1.117234] mali ff320000.gpu: dev_pm_opp_of_add_table returned 0
+[    1.117272] W : [File] : drivers/gpu/arm/bifrost/platform/rk/mali_kbase_config_rk.c; [Line] : 143; [Func] : kbase_platform_rk_init(); power-off-delay-ms not available.
+[    1.117575] mali ff320000.gpu: Register LUT 00070200 initialized for GPU arch 0x00070400
+[    1.117623] mali ff320000.gpu: GPU identified as 0x2 arch 7.4.0 r1p0 status 0
+[    1.117804] mali ff320000.gpu: No priority control manager is configured
+[    1.117812] mali ff320000.gpu: Large page allocation set to false after hardware feature check
+[    1.118040] mali ff320000.gpu: No memory group manager is configured
+[    1.119241] mali ff320000.gpu: l=10000 h=2147483647 hyst=5000 l_limit=0 h_limit=0 h_table=0
+[    1.119909] mali ff320000.gpu: Probed as mali0
+[    1.120282] rockchip-vop2 ff400000.vop: [drm:vop2_crtc_atomic_enable] Update mode to 1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000
+[    1.131121] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.131593] [drm] Initialized rockchip 3.0.0 20140818 for display-subsystem on minor 0
+[    1.131747] rockchip-drm display-subsystem: [drm] run display error_event monitor
+[    1.228261] dwmmc_rockchip ff890000.mmc: No normal pinctrl state
+[    1.228263] dwmmc_rockchip ff880000.mmc: No normal pinctrl state
+[    1.228266] dwmmc_rockchip ff880000.mmc: No idle pinctrl state
+[    1.228270] dwmmc_rockchip ff890000.mmc: No idle pinctrl state
+[    1.228373] dwmmc_rockchip ff890000.mmc: IDMAC supports 32-bit address mode.
+[    1.228376] dwmmc_rockchip ff880000.mmc: IDMAC supports 32-bit address mode.
+[    1.228395] dwmmc_rockchip ff880000.mmc: Using internal DMA controller.
+[    1.228397] dwmmc_rockchip ff890000.mmc: Using internal DMA controller.
+[    1.228404] dwmmc_rockchip ff890000.mmc: Version ID is 270a
+[    1.228407] dwmmc_rockchip ff880000.mmc: Version ID is 270a
+[    1.228452] dwmmc_rockchip ff880000.mmc: DW MMC controller at irq 46,32 bit host data width,256 deep fifo
+[    1.228464] dwmmc_rockchip ff890000.mmc: DW MMC controller at irq 47,32 bit host data width,256 deep fifo
+[    1.228901] dwmmc_rockchip ff890000.mmc: allocated mmc-pwrseq
+[    1.228913] mmc_host mmc2: card is polling.
+[    1.229433] mmc_host mmc2: card is polling.
+[    1.242809] mmc_host mmc1: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.259296] mmc0: SDHCI controller on ff870000.mmc [ff870000.mmc] using ADMA
+[    1.301201] mmc_host mmc1: Bus speed (slot 0) = 198000000Hz (slot req 200000000Hz, actual 198000000HZ div = 0)
+[    1.304816] mmc0: Host Software Queue enabled
+[    1.304831] mmc0: new HS200 MMC card at address 0001
+[    1.305436] mmcblk0: mmc0:0001 004G90 3.69 GiB 
+[    1.305590] mmcblk0boot0: mmc0:0001 004G90 partition 1 2.00 MiB
+[    1.305737] mmcblk0boot1: mmc0:0001 004G90 partition 2 2.00 MiB
+[    1.305963] mmcblk0rpmb: mmc0:0001 004G90 partition 3 512 KiB, chardev (240:0)
+[    1.308658]  mmcblk0: p1 p2 p3 p4 p5
+[    1.410662] dwmmc_rockchip ff880000.mmc: Successfully tuned phase to 95
+[    1.410707] mmc1: new ultra high speed SDR104 SDHC card at address 1234
+[    1.412300] mmcblk1: mmc1:1234 SA16G 14.5 GiB 
+[    1.415121]  mmcblk1: p1 p2 p3 p4
+[    1.446106] mmc_host mmc2: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.460817] rockchip-dmc dmc: failed to get vop bandwidth to dmc rate
+[    1.460823] rockchip-dmc dmc: failed to get vop pn to msch rl
+[    1.497094] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+[    1.599485] dw-mipi-dsi-rockchip ffb10000.dsi: [drm:dw_mipi_dsi_bridge_atomic_enable] final DSI-Link bandwidth: 408 x 4 Mbps
+[    1.625058] EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode. Opts: (null)
+[    1.669089] FAT-fs (mmcblk1p4): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    1.692865] mmc_host mmc2: Bus speed (slot 0) = 300000Hz (slot req 300000Hz, actual 300000HZ div = 0)
+[    1.698323] FAT-fs (mmcblk1p4): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+[    1.929524] FluxUI disp_trace [t=0.972s pid=215 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    1.932840] mmc_host mmc2: Bus speed (slot 0) = 200000Hz (slot req 200000Hz, actual 200000HZ div = 0)
+[    1.964707] FluxUI disp_trace [t=1.008s pid=215 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.179406] mmc_host mmc2: Bus speed (slot 0) = 100000Hz (slot req 100000Hz, actual 100000HZ div = 0)
+[    2.714588] FluxUI disp_trace [t=1.758s pid=215 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.844319] FluxUI disp_trace [t=1.888s pid=215 stage=after_sdl_init] sdl_init_ms=129 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.926853] FluxUI disp_trace [t=1.970s pid=215 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.941034] FluxUI disp_trace [t=1.984s pid=215 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    2.949620] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+[    2.953248] FluxUI disp_trace [t=1.997s pid=215 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.276158] FluxUI disp_trace [t=2.319s pid=215 stage=before_handoff_swap] draw_ms=320 tex_ms=317 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.295892] FluxUI disp_trace [t=2.339s pid=215 stage=after_handoff_swap] swap_ms=19 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.473639] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.487092] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.497794] FAT-fs (mmcblk0p3): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.504564] FluxUI disp_trace [t=2.548s pid=215 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.529883] FluxUI disp_trace [t=2.573s pid=215 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.530814] FluxUI disp_trace [t=2.574s pid=215 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.566655] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    3.580125] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.601576] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    3.626427] EXT4-fs (mmcblk0p4): mounted filesystem without journal. Opts: noload
+[    3.638463] EXT4-fs (mmcblk0p5): mounted filesystem without journal. Opts: noload
+[    3.852565] FluxUI disp_trace [t=2.896s pid=215 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.857375] FluxUI disp_trace [t=2.901s pid=215 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    3.909333] mmc2:mmc host rescan start!
+[    4.074954] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
+[    4.167322] dwmmc_rockchip ff890000.mmc: Successfully tuned phase to 270
+[    4.169746] mmc2: new ultra high speed SDR104 SDIO card at address 6721
+```
+
+**b) FluxUI 启动日志全部 `FluxUI disp_trace` / `FluxUI boot_timing` / `FluxUI boot_timing_detail` 原样输出**：
+```text
+FluxUI disp_trace [t=0.972s pid=215 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.008s pid=215 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.758s pid=215 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.888s pid=215 stage=after_sdl_init] sdl_init_ms=129 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.970s pid=215 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.984s pid=215 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.997s pid=215 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.319s pid=215 stage=before_handoff_swap] draw_ms=320 tex_ms=317 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.339s pid=215 stage=after_handoff_swap] swap_ms=19 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.548s pid=215 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.573s pid=215 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.574s pid=215 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.896s pid=215 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=960ms uptime_ui=2890ms total=1940ms (pre_ui=16ms fb0=35ms sdl=1332ms canvas=153ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=347ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1331ms (dlopen=748ms sdl_init=129ms win_ctx=96ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=341ms(draw=320ms[clr=1ms prog=0ms tex=317ms quad=0ms] finish=1ms swap=19ms) first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+FluxUI disp_trace [t=2.901s pid=215 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+```
+
+**c) `/proc/cmdline` 与 `/sys/block/mmcblk0/stat` 原样输出**：
+```text
+# /proc/cmdline
+root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:33408,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,52,84,108,108,254,254,298,306 baseos.uboot_abs_bi=3275678865 baseos.uboot_kdtb_ts=40,12 baseos.uboot_sd_uhs=sdr104,198,4
+
+# /sys/block/mmcblk0/stat
+4260      146    60002      864        0        0        0        0        0     1224      864        0        0        0        0        0        0
+```
+
+---
+
+## 4. `debugfs` / `DRI` 状态核验与 OTA 首启原始日志（参考）
+
+### 4.1 `/proc/mounts` 与 `/sys/kernel/debug/dri`（冷启动 #3 采样）
+- `debugfs` 已挂载：`debugfs /sys/kernel/debug debugfs rw,nosuid,nodev,noexec,relatime 0 0`
+- `/sys/kernel/debug/dri` 目录包含 `0` 与 `128`（非 `dri=unmounted`）。
+- `/sys/kernel/debug/dri/0/state`（稳定期）：`plane[57]: Esmart0-win0` 绑定 `crtc=video_port0`、`fb=131`（`allocated by = fluxui`，`1024x768 XR24`，`size=3145728`），`Esmart1/2/3-win0` 为 `crtc=(null), fb=0`；`crtc[71]: video_port0` 为 `enable=1, active=1, mode: "1024x768": 60 61000 ...`；`connector[128]: DSI-1` 绑定 `video_port0`。
+- `/sys/kernel/debug/dri/0/framebuffer`（稳定期）：共 4 个 `1024x768 XR24 (3145728)` framebuffer：`131/132/133`（`allocated by = fluxui`）与 `129`（`allocated by = [fbcon]`）。
+- `/sys/class/backlight/backlight`：`brightness=204`, `max_brightness=255`, `bl_power=0`。
+- `/sys/class/graphics/fb0`：`virtual_size=1024,768`, `bits_per_pixel=32`, `modes=U:1024x768p-0`, `blank` 文件 0 字节（故 `fb0_blank=` 为空）。
+
+### 4.2 OTA 首启（Slot B 热重启）`disp_trace` / `boot_timing` 与 `dmesg` 原样输出
+
+```text
+FluxUI disp_trace [t=3.766s pid=243 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.803s pid=243 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=4.556s pid=243 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=4.690s pid=243 stage=after_sdl_init] sdl_init_ms=133 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=4.777s pid=243 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=4.791s pid=243 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=4.803s pid=243 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.118s pid=243 stage=before_handoff_swap] draw_ms=312 tex_ms=309 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.139s pid=243 stage=after_handoff_swap] swap_ms=21 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.354s pid=243 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.380s pid=243 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.381s pid=243 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=5.698s pid=243 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=3760ms uptime_ui=5690ms total=1946ms (pre_ui=13ms fb0=36ms sdl=1337ms canvas=158ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=51ms crossfade=343ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1336ms (dlopen=752ms sdl_init=133ms win_ctx=101ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=0ms gles=3) handoff_present=335ms(draw=312ms[clr=1ms prog=0ms tex=309ms quad=0ms] finish=1ms swap=21ms) first_render=51ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+FluxUI disp_trace [t=5.702s pid=243 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+```
+
+```text
+[    0.942831] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    0.942858] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-cubic-lut@00000000': base 0x0000000000000000, size 0 MiB
+[    1.222548] rockchip-vop2 ff400000.vop: Adding to iommu group 2
+[    1.228877] mali ff320000.gpu: Kernel DDK version g25p0-00eac0
+[    1.229302] rockchip-vop2 ff400000.vop: [drm:vop2_bind] vp0 assign plane mask: 0x30c, primary plane phy id: 2
+[    1.229572] rockchip-drm display-subsystem: bound ff400000.vop (ops 0xffffffc0089bb308)
+[    1.229591] mali ff320000.gpu: bin=0
+[    1.229652] mali ff320000.gpu: leakage=10
+[    1.229657] rockchip-drm display-subsystem: bound ffb10000.dsi (ops 0xffffffc0089c8ce0)
+[    1.229685] mali ff320000.gpu: pvtm = 885, get from otp
+[    1.229696] mali ff320000.gpu: pvtm-volt-sel=3
+[    1.229713] mali ff320000.gpu: soc version=0, speed=3
+[    1.229987] rockchip-drm display-subsystem: failed to parse loader memory
+[    1.230247] mali ff320000.gpu: avs=0
+[    1.230259] mali ff320000.gpu: dev_pm_opp_of_add_table returned 0
+[    1.230296] W : [File] : drivers/gpu/arm/bifrost/platform/rk/mali_kbase_config_rk.c; [Line] : 143; [Func] : kbase_platform_rk_init(); power-off-delay-ms not available.
+[    1.230606] mali ff320000.gpu: Register LUT 00070200 initialized for GPU arch 0x00070400
+[    1.230651] mali ff320000.gpu: GPU identified as 0x2 arch 7.4.0 r1p0 status 0
+[    1.230870] mali ff320000.gpu: No priority control manager is configured
+[    1.230878] mali ff320000.gpu: Large page allocation set to false after hardware feature check
+[    1.231147] mali ff320000.gpu: No memory group manager is configured
+[    1.232307] mali ff320000.gpu: l=10000 h=2147483647 hyst=5000 l_limit=0 h_limit=0 h_table=0
+[    1.232914] mali ff320000.gpu: Probed as mali0
+[    1.232987] rockchip-vop2 ff400000.vop: [drm:vop2_crtc_atomic_enable] Update mode to 1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000
+[    1.234348] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.234827] [drm] Initialized rockchip 3.0.0 20140818 for display-subsystem on minor 0
+[    1.234998] rockchip-drm display-subsystem: [drm] run display error_event monitor
+[    1.341104] dwmmc_rockchip ff890000.mmc: No normal pinctrl state
+[    1.341112] dwmmc_rockchip ff880000.mmc: No normal pinctrl state
+[    1.341114] dwmmc_rockchip ff890000.mmc: No idle pinctrl state
+[    1.341120] dwmmc_rockchip ff880000.mmc: No idle pinctrl state
+[    1.341234] dwmmc_rockchip ff890000.mmc: IDMAC supports 32-bit address mode.
+[    1.341237] dwmmc_rockchip ff880000.mmc: IDMAC supports 32-bit address mode.
+[    1.341259] dwmmc_rockchip ff890000.mmc: Using internal DMA controller.
+[    1.341262] dwmmc_rockchip ff880000.mmc: Using internal DMA controller.
+[    1.341271] dwmmc_rockchip ff880000.mmc: Version ID is 270a
+[    1.341274] dwmmc_rockchip ff890000.mmc: Version ID is 270a
+[    1.341328] dwmmc_rockchip ff880000.mmc: DW MMC controller at irq 46,32 bit host data width,256 deep fifo
+[    1.341342] dwmmc_rockchip ff890000.mmc: DW MMC controller at irq 47,32 bit host data width,256 deep fifo
+[    1.341891] dwmmc_rockchip ff890000.mmc: allocated mmc-pwrseq
+[    1.341904] mmc_host mmc2: card is polling.
+[    1.342953] mmc_host mmc2: card is polling.
+[    1.357681] mmc_host mmc1: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.373663] mmc0: SDHCI controller on ff870000.mmc [ff870000.mmc] using ADMA
+[    1.415856] mmc_host mmc1: Bus speed (slot 0) = 198000000Hz (slot req 200000000Hz, actual 198000000HZ div = 0)
+[    1.418844] mmc0: Host Software Queue enabled
+[    1.418862] mmc0: new HS200 MMC card at address 0001
+[    1.419529] mmcblk0: mmc0:0001 004G90 3.69 GiB 
+[    1.419697] mmcblk0boot0: mmc0:0001 004G90 partition 1 2.00 MiB
+[    1.419859] mmcblk0boot1: mmc0:0001 004G90 partition 2 2.00 MiB
+[    1.420004] mmcblk0rpmb: mmc0:0001 004G90 partition 3 512 KiB, chardev (240:0)
+[    1.423044]  mmcblk0: p1 p2 p3 p4 p5
+[    1.521631] dwmmc_rockchip ff880000.mmc: Successfully tuned phase to 97
+[    1.521679] mmc1: new ultra high speed SDR104 SDHC card at address 1234
+[    1.523220] mmcblk1: mmc1:1234 SA16G 14.5 GiB 
+[    1.527101]  mmcblk1: p1 p2 p3 p4
+[    1.557693] mmc_host mmc2: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+[    1.572829] rockchip-dmc dmc: failed to get vop bandwidth to dmc rate
+[    1.572837] rockchip-dmc dmc: failed to get vop pn to msch rl
+[    1.608895] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+[    1.714467] dw-mipi-dsi-rockchip ffb10000.dsi: [drm:dw_mipi_dsi_bridge_atomic_enable] final DSI-Link bandwidth: 408 x 4 Mbps
+[    1.744318] EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode. Opts: (null)
+[    1.789598] FAT-fs (mmcblk1p4): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    1.797741] mmc_host mmc2: Bus speed (slot 0) = 300000Hz (slot req 300000Hz, actual 300000HZ div = 0)
+[    1.816331] FAT-fs (mmcblk1p4): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+[    1.838139] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    2.041121] mmc_host mmc2: Bus speed (slot 0) = 200000Hz (slot req 200000Hz, actual 200000HZ div = 0)
+[    2.291137] mmc_host mmc2: Bus speed (slot 0) = 100000Hz (slot req 100000Hz, actual 100000HZ div = 0)
+[    4.657397] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    4.829096] FluxUI disp_trace [t=3.766s pid=243 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    4.864452] FluxUI disp_trace [t=3.803s pid=243 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.617975] FluxUI disp_trace [t=4.556s pid=243 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.751213] FluxUI disp_trace [t=4.690s pid=243 stage=after_sdl_init] sdl_init_ms=133 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.838251] FluxUI disp_trace [t=4.777s pid=243 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.853039] FluxUI disp_trace [t=4.791s pid=243 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.861374] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+[    5.865083] FluxUI disp_trace [t=4.803s pid=243 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.180007] FluxUI disp_trace [t=5.118s pid=243 stage=before_handoff_swap] draw_ms=312 tex_ms=309 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.200969] FluxUI disp_trace [t=5.139s pid=243 stage=after_handoff_swap] swap_ms=21 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.381429] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    6.393860] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    6.405316] FAT-fs (mmcblk0p3): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    6.415930] FluxUI disp_trace [t=5.354s pid=243 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.441566] FluxUI disp_trace [t=5.380s pid=243 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.442655] FluxUI disp_trace [t=5.381s pid=243 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.505186] EXT4-fs (mmcblk1p3): re-mounted. Opts: (null)
+[    6.518194] FAT-fs (mmcblk0p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    6.531907] FAT-fs (mmcblk0p2): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+[    6.556696] EXT4-fs (mmcblk0p4): mounted filesystem without journal. Opts: noload
+[    6.568866] EXT4-fs (mmcblk0p5): mounted filesystem without journal. Opts: noload
+[    6.759934] FluxUI disp_trace [t=5.698s pid=243 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.763807] FluxUI disp_trace [t=5.702s pid=243 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.850938] mmc2:mmc host rescan start!
+[    6.996666] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
+[    7.798990] dwmmc_rockchip ff890000.mmc: Successfully tuned phase to 270
+[    7.799858] mmc2: new ultra high speed SDR104 SDIO card at address 390b
+[   19.799544] FAT-fs (mmcblk1p1): utf8 is not a recommended IO charset for FAT filesystems, filesystem will be case sensitive!
+```
+
+---
+
+## 5. eMMC 零写入红线采样记录 — **`PASS`**
+
+| 采样节点 | `/sys/block/mmcblk0/stat` 原文 | 写操作 / 写扇区 |
+| :--- | :--- | :--- |
+| OTA 前基线（Slot A） | `4262 144 60002 854 0 0 0 0 0 1220 854 0 0 0 0 0 0` | `0 / 0` |
+| OTA 前 TF `p1` 只读复核（Slot A） | `4262 144 60002 854 0 0 0 0 0 1220 854 0 0 0 0 0 0` | `0 / 0` |
+| 推送 `.aisupd` 后（Slot A） | `4262 144 60002 854 0 0 0 0 0 1220 854 0 0 0 0 0 0` | `0 / 0` |
+| OTA 后首进 Slot B | `4240 166 60002 863 0 0 0 0 0 1244 863 0 0 0 0 0 0` | `0 / 0` |
+| OTA 后 TF `p1` 只读复核（Slot B） | `4240 166 60002 863 0 0 0 0 0 1244 863 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #1（Slot B） | `4256 150 60002 865 0 0 0 0 0 1220 865 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #2（Slot B） | `4258 148 60002 847 0 0 0 0 0 1220 847 0 0 0 0 0 0` | `0 / 0` |
+| 冷启动 #3（Slot B） | `4260 146 60002 864 0 0 0 0 0 1224 864 0 0 0 0 0 0` | `0 / 0` |
+
+---
+
+## 6. 给 Gemini-Web 的下一步建议
+
+1. **直接在 `after_handoff_swap` 处验证 `fb=131` 实际扫描像素（以及 `handoff_swap` 的原子性）**：
+   - 现在已经完全排除 `fb0` 捕获全黑、`SDL` 初始化 modeset、`planes=[NONE]` 和背光/DPMS 熄灭。建议下一步给 `handoff_present` 的 GPU 输出做一次 `glReadPixels`（或临时跳过 `handoff_present` 的纹理上传，直接保留 `fb=129[fbcon]` 到 `crossfade` 第 1 帧再切），一眼判定黑闪是不是 `fb=131` 本身渲染黑/闪变还是 `drm` page-flip 瞬间。
+2. **排查 `tex_ms=309–323ms`（不再与 `Clearing BASE_MEM_UNCACHED_GPU` 绑定）**：
+   - 本次单调时钟已证实 `Clearing BASE_MEM_UNCACHED_GPU` 发生在 `after_gl_context → after_gles_init` 期间，而 `tex_ms=309–323ms` 发生在 `after_gles_init → before_handoff_swap` 期间，两者并非同一事件。建议单独对 `tex_ms` 内部拆解 `glGenTextures` / `glTexImage2D` / `glFinish` / `PBO`。
+3. **排查 U-Boot `drm-logo` 保留内存警告**：
+   - 核查 `drm-logo@00000000` / `failed to parse loader memory`（`1.120s`）与 `dw_mipi_dsi_bridge_atomic_enable`（`1.599s`）是否对应部分肉眼可见的早期黑闪。
+
+---
+
+<details>
+<summary>历史归档：FluxOS Run #370 实机验收回传交接单（2026-12-27）</summary>
+
 # FluxOS Run #370 实机验收回传交接单（Slot B→A OTA + PR #128 首帧 `glTexImage2D` 直传与 `prog/tex` 耗时拆分定性）
 
 - **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
@@ -160,9 +893,9 @@
 2. **排查热重启掉回内置 eMMC 的复现概率**：
    - 本次 Run #370 **OTA 热重启掉回内置 eMMC，且前 2 次手动重启仍进 eMMC，第 3 次才进 TF 卡**（而冷启动 3/3 次全部正常进 Slot A），建议重点核对 `mmc1` 上电/U-Boot 热重启检测时序（本次 `cmdline` 中可见 `uboot.charge=...fast_skip:49280... baseos.uboot_sd_uhs=sdr104,198,6`，冷启动则为 `fast_skip:33408... sdr104,198,3~4`）。
 
----
+</details>
 
-<details>
+details>
 <summary>历史归档：FluxOS Run #368 实机验收回传交接单（2026-12-27）</summary>
 
 # FluxOS Run #368 实机验收回传交接单（Slot A→B OTA 反向闭环 + PR #127 `draw_argb[clr/up/quad]` 耗时定性）
