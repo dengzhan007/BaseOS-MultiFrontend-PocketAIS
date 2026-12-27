@@ -1,0 +1,81 @@
+From: FluxOS Pocket AIS <noreply@fluxos.local>
+Subject: [PATCH 3/3] arm64/rk3562: async probe for non-rootfs-critical battery, audio, and USB DWC3 drivers
+
+During Linux 5.10.226 cold boot on RK3562, several slow non-rootfs-critical
+drivers still probe synchronously inside do_initcalls() before mount_root():
+  - rk817-battery (fs_initcall_sync, dozens of 400kHz PMIC I2C reads)
+  - rk817-codec / rockchip-sai / asoc-simple-card (ASoC audio stack; FluxUI
+    lazy-opens ALSA only when audio plays)
+  - dwc3-of-simple / dwc3 (USB gadget; UMS has a 5s UDC wait loop and ADB
+    starts in deferred post-first-frame services)
+
+Mark these 6 platform drivers PROBE_PREFER_ASYNCHRONOUS so they overlap in
+parallel across the 4 Cortex-A53 cores without delaying rootfs mount or
+baseos-init handoff.
+
+--- a/drivers/power/supply/rk817_battery.c
++++ b/drivers/power/supply/rk817_battery.c
+@@ -3411,6 +3411,7 @@ static struct platform_driver rk817_battery_driver = {
+ 	.driver = {
+ 		.name = "rk817-battery",
+ 		.pm = &rk817_bat_pm_ops,
+ 		.of_match_table = of_match_ptr(rk817_bat_of_match),
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
+ 
+--- a/sound/soc/codecs/rk817_codec.c
++++ b/sound/soc/codecs/rk817_codec.c
+@@ -1763,6 +1763,7 @@ static struct platform_driver rk817_codec_driver = {
+ 	.driver = {
+ 		   .name = "rk817-codec",
+ 		   .of_match_table = rk817_codec_dt_ids,
++		   .probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 		   },
+ 	.probe = rk817_platform_probe,
+ 	.remove = rk817_platform_remove,
+--- a/sound/soc/rockchip/rockchip_sai.c
++++ b/sound/soc/rockchip/rockchip_sai.c
+@@ -2035,6 +2035,7 @@ static struct platform_driver rockchip_sai_driver = {
+ 	.driver = {
+ 		.name = DRV_NAME,
+ 		.of_match_table = of_match_ptr(rockchip_sai_match),
+ 		.pm = &rockchip_sai_pm_ops,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
+ module_platform_driver(rockchip_sai_driver);
+--- a/sound/soc/generic/simple-card.c
++++ b/sound/soc/generic/simple-card.c
+@@ -709,6 +709,7 @@ static struct platform_driver asoc_simple_card = {
+ 	.driver = {
+ 		.name = "asoc-simple-card",
+ 		.pm = &snd_soc_pm_ops,
+ 		.of_match_table = simple_of_match,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ 	.probe = asoc_simple_probe,
+ 	.remove = asoc_simple_remove,
+--- a/drivers/usb/dwc3/dwc3-of-simple.c
++++ b/drivers/usb/dwc3/dwc3-of-simple.c
+@@ -189,6 +189,7 @@ static struct platform_driver dwc3_of_simple_driver = {
+ 	.driver		= {
+ 		.name	= "dwc3-of-simple",
+ 		.of_match_table = of_dwc3_simple_match,
+ 		.pm	= &dwc3_of_simple_dev_pm_ops,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
+ 
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -2118,6 +2118,7 @@ static struct platform_driver dwc3_driver = {
+ 	.driver		= {
+ 		.name	= "dwc3",
+ 		.of_match_table	= of_match_ptr(of_dwc3_match),
+ 		.acpi_match_table = ACPI_PTR(dwc3_acpi_match),
+ 		.pm	= &dwc3_dev_pm_ops,
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ };
+ 
