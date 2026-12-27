@@ -10,15 +10,8 @@ if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
 	exec sleep 3600
 fi
 
-if [ -r /etc/baseos-release ]; then
-	set -a
-	. /etc/baseos-release
-	set +a
-fi
-
 SD=/mnt/sdcard
 BASEOS_FRONTEND_CONFIG=${BASEOS_FRONTEND_CONFIG:-/run/baseos.conf}
-. /usr/share/baseos/boot-log.sh
 CARD_MISSING=0
 
 # 1.236 -> 1.24: two decimals for readable boot-time log lines.
@@ -39,10 +32,11 @@ important_splash() {
 }
 
 # Post-first-frame background maintenance: wait until FluxUI paints frame 1
-# (zero CPU/I/O contention and zero FAT32 writes before first frame), then log
-# the recorded boot timing, flush early boot log, and run read-only diagnostics.
+# (zero CPU/I/O contention and zero FAT32 writes before first frame), then
+# format & log the recorded boot timing, flush early boot log, and run read-only
+# diagnostics. Sourcing /etc/baseos-release and boot-log.sh is deferred here so
+# the cold-boot critical path before FluxUI stays minimal.
 start_post_first_frame_tasks() {
-	_pff_msg="$1"
 	(
 		if [ -s /run/boot-frontend-exec ] && [ ! -s /run/boot-first-frame ]; then
 			diag_w=0
@@ -52,7 +46,27 @@ start_post_first_frame_tasks() {
 			done
 		fi
 		[ -s /run/boot-first-frame ] && sleep 2
+		if [ -r /etc/baseos-release ]; then
+			set -a
+			. /etc/baseos-release
+			set +a
+		fi
+		. /usr/share/baseos/boot-log.sh
 		select_boot_log
+		_pff_msg=
+		if [ -s /run/boot-clock-handoff ] \
+			&& read -r boot_uptime boot_pre boot_post boot_total < /run/boot-clock-handoff \
+			&& [ -n "$boot_total" ]; then
+			fmt_seconds _s_pre "$boot_pre"
+			fmt_seconds _s_post "$boot_post"
+			fmt_seconds _s_tot "$boot_total"
+			_pff_msg="Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxOS)"
+		elif [ -s /run/boot-frontend-exec ] \
+			&& read -r boot_uptime < /run/boot-frontend-exec \
+			&& [ -n "$boot_uptime" ]; then
+			fmt_seconds _s_up "$boot_uptime"
+			_pff_msg="Startup: ${_s_up} s Linux to menu (FluxOS)"
+		fi
 		[ -z "$_pff_msg" ] || log "$_pff_msg"
 		flush_early_boot_log
 		if [ -x /usr/sbin/baseos-diag ] && [ ! -e /run/baseos-diag-boot ]; then
@@ -65,6 +79,7 @@ start_post_first_frame_tasks() {
 # USB Mass Storage mode: baseos-init kept /dev/mmcblk1p4 unmounted and handed
 # it to the USB gadget. Never mount it or launch FluxUI while the host owns it.
 if [ -s /run/usb-storage-device ]; then
+	. /usr/share/baseos/boot-log.sh
 	select_boot_log
 	log "USB storage mode — FluxUI intentionally stopped"
 	important_splash -1 "STARTING USB STORAGE"
@@ -106,6 +121,7 @@ if [ ! -e /run/sdcard-mounted ]; then
 	n=0
 	while ! mountpoint -q "$SD" 2>/dev/null; do
 		if [ "$n" -ge 15 ]; then
+			. /usr/share/baseos/boot-log.sh
 			select_boot_log
 			log "no card mounted after ${n}s"
 			important_splash -1 "INSERT SD CARD"
@@ -126,11 +142,6 @@ fi
 
 LAUNCH=/opt/fluxui/launch.sh
 if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
-	# Take over pwm-fan early to shrink the smart=1 boot window (pure shell builtins).
-	for _fan_smart in /sys/devices/platform/pwm-fan/hwmon/hwmon*/smart; do
-		[ -w "$_fan_smart" ] && echo 0 >"$_fan_smart" 2>/dev/null || :
-	done
-
 	# Export unified single-OS runtime paths (preserving existing TF card data layout).
 	BASEOS_FRONTEND_ID=fluxui--pocket-ais
 	BASEOS_FRONTEND_ROOT=$SD
@@ -217,35 +228,24 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 		m=$((m + 1))
 	done
 
-	# Record first-handoff boot timestamp once per boot (log write deferred past frame 1).
+	# Record first-handoff boot timestamp once per boot (formatting & log write deferred past frame 1).
 	_is_respawn=1
 	if [ ! -s /run/boot-frontend-exec ]; then
 		_is_respawn=0
-		boot_pre= boot_post= boot_total=
-		boot_clock_bin=
-		if [ -x /usr/bin/boot-clock ]; then
-			boot_clock_bin=/usr/bin/boot-clock
-		elif [ -x /usr/sbin/boot-clock ]; then
-			boot_clock_bin=/usr/sbin/boot-clock
-		fi
-		if ! { [ -n "$boot_clock_bin" ] \
-			&& "$boot_clock_bin" > /run/boot-clock-handoff 2>/dev/null \
-			&& read -r boot_uptime boot_pre boot_post boot_total < /run/boot-clock-handoff; }; then
-			boot_pre= boot_post= boot_total=
-			read -r boot_uptime boot_idle < /proc/uptime || boot_uptime=
+		boot_uptime=
+		if [ -x /usr/bin/boot-clock ] \
+			&& /usr/bin/boot-clock > /run/boot-clock-handoff 2>/dev/null \
+			&& read -r boot_uptime _rest < /run/boot-clock-handoff; then
+			:
+		elif [ -x /usr/sbin/boot-clock ] \
+			&& /usr/sbin/boot-clock > /run/boot-clock-handoff 2>/dev/null \
+			&& read -r boot_uptime _rest < /run/boot-clock-handoff; then
+			:
+		else
+			read -r boot_uptime _rest < /proc/uptime || boot_uptime=
 		fi
 		[ -z "$boot_uptime" ] || printf '%s\n' "$boot_uptime" > /run/boot-frontend-exec 2>/dev/null || :
-		_startup_msg=
-		if [ -n "$boot_total" ]; then
-			fmt_seconds _s_pre "$boot_pre"
-			fmt_seconds _s_post "$boot_post"
-			fmt_seconds _s_tot "$boot_total"
-			_startup_msg="Startup: ${_s_pre} s before Linux, ${_s_post} s Linux to menu, ${_s_tot} s total (FluxOS)"
-		elif [ -n "$boot_uptime" ]; then
-			fmt_seconds _s_up "$boot_uptime"
-			_startup_msg="Startup: ${_s_up} s Linux to menu (FluxOS)"
-		fi
-		start_post_first_frame_tasks "$_startup_msg"
+		start_post_first_frame_tasks
 	fi
 
 	cd /opt/fluxui || exit 1
@@ -276,6 +276,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	if [ -x /usr/sbin/baseos-led ]; then
 		/usr/sbin/baseos-led restore >/dev/null 2>&1 || true
 	fi
+	. /usr/share/baseos/boot-log.sh
 	select_boot_log
 	log "FluxUI exited with status $frontend_status; opening diagnostics fallback"
 	if [ -x /usr/sbin/baseos-control-center ]; then
@@ -286,6 +287,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 fi
 
 # Fallback when card is missing or /opt/fluxui/launch.sh is unavailable.
+. /usr/share/baseos/boot-log.sh
 select_boot_log
 if [ "$CARD_MISSING" -eq 1 ]; then
 	log "no card mounted — waiting for insertion"

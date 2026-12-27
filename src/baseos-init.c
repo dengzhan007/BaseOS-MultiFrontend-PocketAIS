@@ -897,6 +897,16 @@ int main(int argc, char **argv)
 
 	kmsg_log("baseos: rk3562 baseos-init start");
 	write_sysfs("/sys/class/graphics/fbcon/cursor_blink", "0\n");
+	/* Silence pwm-fan smart=1 window as early as /sys is mounted (zero shell glob). */
+	for (int hi = 0; hi < 8; hi++) {
+		char fan_path[96];
+		snprintf(fan_path, sizeof(fan_path),
+			 "/sys/devices/platform/pwm-fan/hwmon/hwmon%d/smart", hi);
+		if (access(fan_path, W_OK) == 0) {
+			write_sysfs(fan_path, "0\n");
+			break;
+		}
+	}
 
 	/* Ensure /dev/input mtime is non-zero for SDL2 without udev. */
 	struct timespec input_ts[2] = {
