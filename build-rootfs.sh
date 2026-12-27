@@ -73,7 +73,7 @@ install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
 install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/baseos/boot.ttf"
 install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
 
-# Generate FluxUI Editorial Dark bootlogo & USB Mass Storage BMP assets.
+# Generate FluxOS Editorial Dark bootlogo & USB Mass Storage BMP assets.
 BOOTLOGO_DIR="$WORK/bootlogo"
 if [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ] || [ "$HERE/tools/gen_bootlogo.py" -nt "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
   python3 "$HERE/tools/gen_bootlogo.py" --out-dir "$BOOTLOGO_DIR"
@@ -82,7 +82,7 @@ if [ -s "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
   install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/baseos/usb_storage.bmp"
 fi
 
-# Stage unified single-system FluxUI bundle into /opt/fluxui/ when present.
+# Stage unified single-system FluxOS bundle into /opt/fluxui/ when present.
 FLUXUI_SRC="${FLUXUI_BUNDLE_DIR:-$WORK/fluxui}"
 BASEOS_UNIFIED_FLUXUI=0
 if [ -f "$FLUXUI_SRC/launch.sh" ] && [ -f "$FLUXUI_SRC/bin/fluxui" ]; then
@@ -91,7 +91,7 @@ if [ -f "$FLUXUI_SRC/launch.sh" ] && [ -f "$FLUXUI_SRC/bin/fluxui" ]; then
   chmod 0755 "$STAGE/opt/fluxui/launch.sh" "$STAGE/opt/fluxui/bin/fluxui"
   [ ! -f "$STAGE/opt/fluxui/bin/linksave" ] || chmod 0755 "$STAGE/opt/fluxui/bin/linksave"
   BASEOS_UNIFIED_FLUXUI=1
-  echo "Bundled unified FluxUI into /opt/fluxui ($(du -sh "$STAGE/opt/fluxui" | cut -f1))"
+  echo "Bundled unified FluxOS into /opt/fluxui ($(du -sh "$STAGE/opt/fluxui" | cut -f1))"
 fi
 
 install -m 0755 "$TOOLS/curl" "$STAGE/usr/bin/curl"
@@ -247,6 +247,7 @@ link_bb /usr/sbin \
 
 # Write /etc/baseos-release (checked by mkupdate.py and runtime scripts).
 cat > "$STAGE/etc/baseos-release" <<EOF
+PRETTY_NAME="FluxOS $BASEOS_VERSION ($PROFILE_MODEL)"
 BASEOS_VERSION=$BASEOS_VERSION
 BASEOS_BUILD=$BASEOS_BUILD
 BASEOS_TARGET=$PROFILE_TARGET

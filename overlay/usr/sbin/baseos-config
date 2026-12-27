@@ -47,38 +47,7 @@ valid_hostname "$default_name" || default_name=baseos
 name=$default_name
 mdns=true
 headphone_pop_fix=false
-frontend_id=auto
-selector_key=L1,R1
 password=
-
-valid_frontend_id() {
-	case "$1" in
-		''|.*|-*|_*|*[!A-Za-z0-9._-]*|*'/'*|*'|'*) return 1 ;;
-	esac
-	[ "${#1}" -le 48 ]
-}
-
-# Allowed boot selector hotkey tokens (comma-separated, 1..4 keys).
-# HOME is reserved for USB Mass Storage mode; BACK is reserved for U-Boot eMMC switch.
-valid_selector_key() {
-	vsk_rest=$1
-	[ -n "$vsk_rest" ] || return 1
-	case "$vsk_rest" in ,*|*,|*,,*) return 1 ;; esac
-	vsk_count=0
-	while [ -n "$vsk_rest" ]; do
-		case "$vsk_rest" in
-			*,*) vsk_tok=${vsk_rest%%,*}; vsk_rest=${vsk_rest#*,} ;;
-			*)   vsk_tok=$vsk_rest; vsk_rest= ;;
-		esac
-		case "$vsk_tok" in
-			L1|R1|L2|R2|A|B|X|Y|SELECT|START|UP|DOWN|LEFT|RIGHT|VOL_UP|VOL_DOWN) ;;
-			*) return 1 ;;
-		esac
-		vsk_count=$((vsk_count + 1))
-		[ "$vsk_count" -le 4 ] || return 1
-	done
-	[ "$vsk_count" -ge 1 ]
-}
 
 if [ -f "$CONFIG" ] && [ -r "$CONFIG" ]; then
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -109,17 +78,8 @@ if [ -f "$CONFIG" ] && [ -r "$CONFIG" ]; then
 				mdns=true
 				case "$value" in true|false) mdns=$value ;; esac
 				;;
-			frontend_id)
-				frontend_id=auto
-				if [ "$value" = auto ] || valid_frontend_id "$value"; then
-					frontend_id=$value
-				fi
-				;;
-			selector_key)
-				selector_key=L1,R1
-				if valid_selector_key "$value"; then
-					selector_key=$value
-				fi
+			frontend_id|selector_key)
+				# Legacy multi-frontend keys are silently ignored in single-OS FluxOS.
 				;;
 		esac
 	done < "$CONFIG"
@@ -158,8 +118,8 @@ umask 022
 [ "$SHADOW_ONLY" -eq 0 ] || exit 0
 printf '%s\n' "$name" > "$RUN/hostname"
 printf '127.0.0.1 localhost %s\n::1 localhost\n' "$name" > "$RUN/hosts"
-printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\nfrontend_id=%s\nselector_key=%s\n' \
-	"$name" "$mdns" "$headphone_pop_fix" "$frontend_id" "$selector_key" > "$RUN/baseos.conf"
+printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n' \
+	"$name" "$mdns" "$headphone_pop_fix" > "$RUN/baseos.conf"
 # Remember where persistent settings must be written back.
 case "$CONFIG" in
 	/dev/null) printf '%s\n' /dev/null > "$RUN/baseos-config-target" ;;

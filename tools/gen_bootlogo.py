@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate FluxUI Editorial Dark bootlogo and USB Mass Storage BMP assets
+Generate FluxOS Editorial Dark bootlogo and USB Mass Storage BMP assets
 for Pocket AIS (RK3562, 1024x768 4:3 IPS).
 
 Outputs 24-bit uncompressed BMP files on pure #000000 matte:
@@ -17,15 +17,14 @@ import argparse
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
-# FluxUI Editorial Dark Palette (aligned with tools/gen_charge_bmp.py)
+# FluxOS Editorial Dark Palette (flat solid colors, aligned with tools/gen_charge_bmp.py)
 BLACK = (0, 0, 0)              # Seamless U-Boot DRM & fb0 outer matte
 SURFACE = (14, 18, 24)         # #0E1218 subtle card surface
 BORDER = (58, 69, 86)          # #3A4556 hairline border
-TEXT_PRIMARY = (234, 240, 246) # #EAF0F6 crisp headline
+TEXT_PRIMARY = (238, 243, 249) # #EEF3F9 crisp headline
 TEXT_SUBTLE = (155, 165, 183)  # #9BA5B7 secondary text
 TEXT_MUTED = (122, 134, 154)   # #7A869A muted metadata
-ACCENT_BLUE = (56, 189, 248)   # #38BDF8 FluxUI sky blue accent
-ACCENT_DIM = (24, 62, 84)      # #183E54 soft accent backing
+ACCENT_CYAN = (56, 189, 248)   # #38BDF8 FluxOS solid sky-blue accent
 
 S = 4  # 4x supersampling for crisp anti-aliased geometry & typography
 
@@ -94,14 +93,14 @@ def draw_tracked_text(
     fill: tuple[int, int, int],
     tracking: float = 0.0,
 ) -> float:
-    advs = [draw.textlength(ch, font=font) for ch in text]
+    advs = [draw.textlength(char, font=font) for char in text]
     total_w = sum(advs) + tracking * max(0, len(text) - 1)
     bbox = draw.textbbox((0, 0), "Ag", font=font)
     text_h = bbox[3] - bbox[1]
     x = cx - total_w / 2.0
     y = cy - text_h / 2.0 - bbox[1]
-    for ch, adv in zip(text, advs):
-        draw.text((x, y), ch, font=font, fill=fill)
+    for char, adv in zip(text, advs):
+        draw.text((x, y), char, font=font, fill=fill)
         x += adv + tracking
     return total_w
 
@@ -115,53 +114,34 @@ def render_bootlogo() -> Image.Image:
     cx = cw / 2.0
     cy = ch / 2.0
 
-    # 1. Primary Flux wordmark with signature sky-blue dot
-    title_font = load_font(54 * S, bold=True)
-    title_text = "Flux"
-    title_tracking = 2.0 * S
-    advs = [draw.textlength(ch, font=title_font) for ch in title_text]
-    title_w = sum(advs) + title_tracking * max(0, len(title_text) - 1)
+    # Pure minimalist two-tone wordmark ("Flux" solid white + "OS" solid sky blue)
+    title_font = load_font(96 * S, bold=True)
+    flux_text = "Flux"
+    os_text = "OS"
+    title_tracking = 2.4 * S
 
-    dot_r = 7.5 * S
-    dot_gap = 16 * S
-    total_w = dot_r * 2 + dot_gap + title_w
-    start_x = cx - total_w / 2.0
-    title_y = cy - 20 * S
+    flux_advs = [draw.textlength(char, font=title_font) for char in flux_text]
+    os_advs = [draw.textlength(char, font=title_font) for char in os_text]
+    flux_w = sum(flux_advs) + title_tracking * max(0, len(flux_text) - 1)
+    os_w = sum(os_advs) + title_tracking * max(0, len(os_text) - 1)
+    word_gap = 4.0 * S
 
-    halo_r = dot_r + 4.5 * S
-    draw.ellipse(
-        (start_x + dot_r - halo_r, title_y - halo_r, start_x + dot_r + halo_r, title_y + halo_r),
-        fill=ACCENT_DIM,
-    )
-    draw.ellipse(
-        (start_x, title_y - dot_r, start_x + dot_r * 2, title_y + dot_r),
-        fill=ACCENT_BLUE,
-    )
+    total_w = flux_w + word_gap + os_w
+    tx = cx - total_w / 2.0
 
-    bbox = draw.textbbox((0, 0), "Ag", font=title_font)
+    # Optical vertical centering based on actual uppercase/lowercase glyph bounds of "FluxOS"
+    bbox = draw.textbbox((0, 0), "FluxOS", font=title_font)
     th = bbox[3] - bbox[1]
-    tx = start_x + dot_r * 2 + dot_gap
-    ty = title_y - th / 2.0 - bbox[1]
-    for ch, adv in zip(title_text, advs):
-        draw.text((tx, ty), ch, font=title_font, fill=TEXT_PRIMARY)
+    ty = cy - th / 2.0 - bbox[1]
+
+    for char, adv in zip(flux_text, flux_advs):
+        draw.text((tx, ty), char, font=title_font, fill=TEXT_PRIMARY)
         tx += adv + title_tracking
 
-    # 2. Subtle hairline divider
-    line_y = cy + 28 * S
-    line_half = 44 * S
-    draw.line((cx - line_half, line_y, cx + line_half, line_y), fill=BORDER, width=int(1.6 * S))
-
-    # 3. Quiet editorial subtitle
-    sub_font = load_font(13 * S, bold=False)
-    draw_tracked_text(
-        draw,
-        cx,
-        cy + 52 * S,
-        "POCKET AIS",
-        sub_font,
-        TEXT_MUTED,
-        tracking=5.5 * S,
-    )
+    ox = tx + word_gap - title_tracking
+    for char, adv in zip(os_text, os_advs):
+        draw.text((ox, ty), char, font=title_font, fill=ACCENT_CYAN)
+        ox += adv + title_tracking
 
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
@@ -175,23 +155,22 @@ def render_usb_storage() -> Image.Image:
     cx = cw / 2.0
     cy = ch / 2.0 - 18 * S  # Leave breathing room above fbsplash bottom pill
 
-    # 1. Understated Flux brand mark at top
+    # 1. Understated FluxOS brand mark at top
     brand_font = load_font(13 * S, bold=False)
     brand_y = cy - 102 * S
     dot_r = 3.2 * S
-    brand_text = "Flux"
-    brand_w = draw.textlength(brand_text, font=brand_font)
+    brand_flux = "Flux"
+    brand_os = "OS"
+    brand_flux_w = draw.textlength(brand_flux, font=brand_font)
+    brand_os_w = draw.textlength(brand_os, font=brand_font)
     gap = 6.5 * S
-    bx = cx - (dot_r * 2 + gap + brand_w) / 2.0
-    draw.ellipse((bx, brand_y - dot_r, bx + dot_r * 2, brand_y + dot_r), fill=ACCENT_BLUE)
-    bbox = draw.textbbox((0, 0), brand_text, font=brand_font)
+    bx = cx - (dot_r * 2 + gap + brand_flux_w + brand_os_w) / 2.0
+    draw.ellipse((bx, brand_y - dot_r, bx + dot_r * 2, brand_y + dot_r), fill=ACCENT_CYAN)
+    bbox = draw.textbbox((0, 0), "FluxOS", font=brand_font)
     bh = bbox[3] - bbox[1]
-    draw.text(
-        (bx + dot_r * 2 + gap, brand_y - bh / 2.0 - bbox[1]),
-        brand_text,
-        font=brand_font,
-        fill=TEXT_MUTED,
-    )
+    by = brand_y - bh / 2.0 - bbox[1]
+    draw.text((bx + dot_r * 2 + gap, by), brand_flux, font=brand_font, fill=TEXT_SUBTLE)
+    draw.text((bx + dot_r * 2 + gap + brand_flux_w, by), brand_os, font=brand_font, fill=ACCENT_CYAN)
 
     # 2. Stylized TF Card + USB-C transfer badge
     badge_w = 184 * S
@@ -230,21 +209,21 @@ def render_usb_storage() -> Image.Image:
     draw.line(pts + [pts[0]], fill=TEXT_SUBTLE, width=stroke, joint="curve")
     for i in range(3):
         px = drv_x + 11 * S + i * 10 * S
-        draw.line((px, drv_y + 11 * S, px, drv_y + 22 * S), fill=ACCENT_BLUE, width=int(2.4 * S))
+        draw.line((px, drv_y + 11 * S, px, drv_y + 22 * S), fill=ACCENT_CYAN, width=int(2.4 * S))
     draw.rounded_rectangle(
         (drv_x + 11 * S, drv_y + drv_h - 16 * S, drv_x + drv_w - 11 * S, drv_y + drv_h - 10 * S),
         radius=2.5 * S,
-        fill=ACCENT_BLUE,
+        fill=ACCENT_CYAN,
     )
 
     # Bidirectional transfer arrows in center
     arr_x1 = cx + 6 * S
     arr_x2 = cx + 22 * S
     ay1 = ic_cy - 9 * S
-    draw.line((arr_x1, ay1, arr_x2, ay1), fill=ACCENT_BLUE, width=int(2.5 * S))
+    draw.line((arr_x1, ay1, arr_x2, ay1), fill=ACCENT_CYAN, width=int(2.5 * S))
     draw.line(
         [(arr_x2 - 5 * S, ay1 - 5 * S), (arr_x2, ay1), (arr_x2 - 5 * S, ay1 + 5 * S)],
-        fill=ACCENT_BLUE,
+        fill=ACCENT_CYAN,
         width=int(2.5 * S),
         joint="curve",
     )
@@ -303,7 +282,7 @@ def render_usb_storage() -> Image.Image:
         draw,
         cx,
         btop + badge_h + 68 * S,
-        "BASEOS-AIS  ·  TF CARD",
+        "FLUXOS  ·  TF CARD",
         sub_font,
         TEXT_MUTED,
         tracking=2.4 * S,
@@ -314,7 +293,7 @@ def render_usb_storage() -> Image.Image:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate FluxUI Editorial Dark bootlogo and USB storage BMP assets."
+        description="Generate FluxOS Editorial Dark bootlogo and USB storage BMP assets."
     )
     parser.add_argument(
         "--out-dir",
