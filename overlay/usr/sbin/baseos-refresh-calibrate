@@ -1,0 +1,97 @@
+#!/bin/sh
+# Interactive binary-search panel refresh-rate limit calibrator for Pocket AIS.
+# Uses the kernel 7-second dead-man's-switch (revert_ms=7000) so any unstable
+# rate automatically recovers to stock 59.851 Hz without user intervention.
+set -eu
+
+SYS=/sys/kernel/baseos_panel
+CONF=/data/baseos/panel-refresh.conf
+
+if [ ! -d "$SYS" ]; then
+	echo "baseos-refresh-calibrate: $SYS not present" >&2
+	exit 1
+fi
+
+cleanup() {
+	echo 1 > "$SYS/reset" 2>/dev/null || :
+	echo 0 > "$SYS/allow_unsafe" 2>/dev/null || :
+	echo 7000 > "$SYS/revert_ms" 2>/dev/null || :
+}
+trap cleanup EXIT INT TERM
+
+stock="$(cat "$SYS/stock_mhz")"
+echo "=== FluxOS Pocket AIS Panel Refresh Calibrator ==="
+echo "Stock refresh: ${stock} mHz"
+echo "Each probe uses a 7s kernel auto-revert timer. If the screen glitches, simply wait 7s."
+echo ""
+
+probe_rate() {
+	_mhz="$1"
+	echo 1 > "$SYS/allow_unsafe"
+	echo 7000 > "$SYS/revert_ms"
+	if ! echo "$_mhz" > "$SYS/refresh_mhz" 2>/dev/null; then
+		echo "  -> Kernel rejected ${_mhz} mHz"
+		return 1
+	fi
+	_actual="$(cat "$SYS/refresh_mhz")"
+	printf "  Probing %s mHz (actual %s mHz) — clean image with no shimmer/tearing? [y/N]: " "$_mhz" "$_actual"
+	read -r ans || ans=""
+	echo 1 > "$SYS/reset"
+	case "$ans" in
+		y|Y|yes|YES) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+echo "--- Step 1: Calibrating LOWER bound (down to 45000 mHz) ---"
+lo=45000
+hi="$stock"
+best_min="$stock"
+while [ $(( hi - lo )) -ge 500 ]; do
+	mid=$(( (lo + hi) / 2 ))
+	mid=$(( (mid / 100) * 100 ))
+	if probe_rate "$mid"; then
+		best_min="$mid"
+		hi="$mid"
+	else
+		lo=$(( mid + 100 ))
+	fi
+done
+
+echo ""
+echo "--- Step 2: Calibrating UPPER bound (up to 66500 mHz) ---"
+lo="$stock"
+hi=66500
+best_max="$stock"
+while [ $(( hi - lo )) -ge 500 ]; do
+	mid=$(( (lo + hi) / 2 ))
+	mid=$(( (mid / 100) * 100 ))
+	if probe_rate "$mid"; then
+		best_max="$mid"
+		lo="$mid"
+	else
+		hi=$(( mid - 100 ))
+	fi
+done
+
+# Apply 300 mHz safety margin inside discovered limits
+safe_min=$(( best_min + 300 ))
+[ "$safe_min" -gt "$stock" ] && safe_min="$stock"
+safe_max=$(( best_max - 300 ))
+[ "$safe_max" -lt "$stock" ] && safe_max="$stock"
+
+echo ""
+echo "=== Calibration Complete ==="
+echo "  Observed stable range: ${best_min} .. ${best_max} mHz"
+echo "  Safe limits (+/-300 mHz margin): ${safe_min} .. ${safe_max} mHz"
+
+/bin/mount -o remount,rw,noatime /data 2>/dev/null || :
+mkdir -p /data/baseos
+cat > "$CONF" <<EOF
+SAFE_MIN_MHZ=${safe_min}
+SAFE_MAX_MHZ=${safe_max}
+STOCK_MHZ=${stock}
+EOF
+echo "$safe_min" > "$SYS/safe_min_mhz" 2>/dev/null || :
+echo "$safe_max" > "$SYS/safe_max_mhz" 2>/dev/null || :
+echo "Saved to $CONF and applied to $SYS."
