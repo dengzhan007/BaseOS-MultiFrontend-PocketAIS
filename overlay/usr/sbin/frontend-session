@@ -263,7 +263,28 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 				done
 			fi
 		fi
-		"$FLUXUI_BIN" --platforms /opt/fluxui/config/platforms.toml --games "$FLUXUI_GAMES_DIR" >/tmp/fluxui.log 2>&1
+		# Inject libflux_drm_handoff.so on direct cold-boot exec (matching launch.sh).
+		# Optional /data/flux-drm-handoff.mode allows zero-rebuild cold-boot A/B testing (pageflip|skip1|off).
+		_drm_handoff_mode="${FLUX_DRM_HANDOFF_MODE:-}"
+		if [ -z "$_drm_handoff_mode" ] && [ -r /data/flux-drm-handoff.mode ]; then
+			read -r _drm_handoff_mode < /data/flux-drm-handoff.mode || _drm_handoff_mode=
+		fi
+		_drm_handoff_mode="${_drm_handoff_mode:-pageflip}"
+		_drm_preload="${LD_PRELOAD:-}"
+		if [ "$_drm_handoff_mode" != "off" ] && [ -r /opt/fluxui/lib/libflux_drm_handoff.so ]; then
+			if [ -n "$_drm_preload" ]; then
+				_drm_preload="/opt/fluxui/lib/libflux_drm_handoff.so:$_drm_preload"
+			else
+				_drm_preload="/opt/fluxui/lib/libflux_drm_handoff.so"
+			fi
+		fi
+		if [ -n "$_drm_preload" ]; then
+			FLUX_DRM_HANDOFF_MODE="$_drm_handoff_mode" LD_PRELOAD="$_drm_preload" \
+				"$FLUXUI_BIN" --platforms /opt/fluxui/config/platforms.toml --games "$FLUXUI_GAMES_DIR" >/tmp/fluxui.log 2>&1
+		else
+			FLUX_DRM_HANDOFF_MODE="$_drm_handoff_mode" \
+				"$FLUXUI_BIN" --platforms /opt/fluxui/config/platforms.toml --games "$FLUXUI_GAMES_DIR" >/tmp/fluxui.log 2>&1
+		fi
 	else
 		/bin/sh "$LAUNCH" >/tmp/fluxui--pocket-ais.log 2>&1
 	fi
