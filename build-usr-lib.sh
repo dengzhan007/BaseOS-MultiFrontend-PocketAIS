@@ -523,8 +523,9 @@ else
   echo "Note: ld.so.cache skipped (default multiarch search path will be used at runtime)"
 fi
 
-# 9. Pack deterministic gzip-compressed squashfs image with boot-order -sort
-#    so early-boot shared libraries sit contiguously at the front for sequential readahead.
+# 9. Pack deterministic LZ4-HC compressed squashfs image with boot-order -sort
+#    so early-boot shared libraries sit contiguously at the front for fast
+#    sequential readahead and minimal CPU decompression overhead during dlopen.
 SORT_FILE="$TMP/sqfs-sort.txt"
 : > "$SORT_FILE"
 _prio=-1000
@@ -537,6 +538,9 @@ for _lib in \
   libdrm.so.2 \
   "$LIBMALI_NAME" \
   libSDL2-2.0.so.0 \
+  libSDL2_image-2.0.so.0 \
+  libSDL2_ttf-2.0.so.0 \
+  libSDL2_mixer-2.0.so.0 \
   libasound.so.2 \
   libudev.so.1 \
   libinput.so.10 \
@@ -545,7 +549,10 @@ for _lib in \
   libwayland-client.so.0 \
   libwayland-egl.so.1 \
   libfreetype.so.6 \
+  libharfbuzz.so.0 \
   libpng16.so.16 \
+  libjpeg.so.8 \
+  libwebp.so.7 \
   libz.so.1; do
   if [ -e "$MLIB/$_lib" ]; then
     _real="$(realpath -m --relative-to="$STAGE" "$MLIB/$_lib" 2>/dev/null || echo "aarch64-linux-gnu/$_lib")"
@@ -555,7 +562,7 @@ for _lib in \
 done
 echo "Packing $OUT_SQFS (uncompressed $(du -sh "$STAGE" | cut -f1), $(wc -l < "$SORT_FILE") boot-sorted libs)..."
 mksquashfs "$STAGE" "$OUT_SQFS.tmp" \
-  -comp gzip -sort "$SORT_FILE" -noappend -all-root -no-progress >/dev/null
+  -comp lz4 -Xhc -sort "$SORT_FILE" -noappend -all-root -no-progress >/dev/null
 mv "$OUT_SQFS.tmp" "$OUT_SQFS"
 
 SQFS_MB="$(du -m "$OUT_SQFS" | cut -f1)"
