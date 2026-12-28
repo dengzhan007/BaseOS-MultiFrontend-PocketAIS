@@ -1,0 +1,78 @@
+--- a/drivers/leds/led-3562.c
++++ b/drivers/leds/led-3562.c
+@@ -310,6 +310,8 @@
+ 	.attrs = led3562_platform_attrs,
+ };
+ 
++static struct power_supply *led3562_find_psy(void);
++
+ static void led3562_poll_work(struct work_struct *work)
+ {
+ 	struct led3562 *priv =
+@@ -318,6 +320,13 @@
+ 	bool changed = false;
+ 	int ret;
+ 
++	if (!priv->psy) {
++		priv->psy = led3562_find_psy();
++		if (priv->psy)
++			dev_info(priv->dev, "bound power supply: %s\n",
++				 priv->psy->desc->name);
++	}
++
+ 	if (priv->psy) {
+ 		ret = power_supply_get_property(priv->psy,
+ 						POWER_SUPPLY_PROP_CAPACITY, &val);
+@@ -327,7 +336,7 @@
+ 		}
+ 	}
+ 
+-	if (changed || priv->battery_threshold > 0)
++	if (priv->psy && (changed || priv->battery_threshold > 0))
+ 		led3562_update(priv);
+ 
+ 	schedule_delayed_work(&priv->poll_work,
+@@ -339,13 +348,19 @@
+ 	static const char * const names[] = {
+ 		"battery", "charger", "usb", "dc", "mains",
+ 	};
++	union power_supply_propval val;
+ 	struct power_supply *psy;
+ 	int i;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(names); i++) {
+ 		psy = power_supply_get_by_name(names[i]);
+-		if (psy)
++		if (!psy)
++			continue;
++		if (!power_supply_get_property(psy,
++					       POWER_SUPPLY_PROP_CAPACITY,
++					       &val))
+ 			return psy;
++		power_supply_put(psy);
+ 	}
+ 
+ 	return NULL;
+@@ -460,14 +475,14 @@
+ 	}
+ 
+ 	priv->psy = led3562_find_psy();
+-	if (priv->psy) {
+-		priv->charge_monitoring = true;
+-		INIT_DELAYED_WORK(&priv->poll_work, led3562_poll_work);
+-		schedule_delayed_work(&priv->poll_work, msecs_to_jiffies(500));
+-		dev_info(dev, "charge monitoring enabled\n");
+-	} else {
+-		dev_info(dev, "no power supply found, user control only\n");
+-	}
++	priv->charge_monitoring = true;
++	INIT_DELAYED_WORK(&priv->poll_work, led3562_poll_work);
++	schedule_delayed_work(&priv->poll_work, msecs_to_jiffies(500));
++	if (priv->psy)
++		dev_info(dev, "charge monitoring enabled (%s)\n",
++			 priv->psy->desc->name);
++	else
++		dev_info(dev, "battery power supply not ready, retrying in poll\n");
+ 
+ 	dev_info(dev, "led-3562 loaded (%d LED%s)\n", count, count > 1 ? "s" : "");
+ 	return 0;
