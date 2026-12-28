@@ -1,6 +1,6 @@
 # FluxOS 冷启动 `< 1.5s` 专项：分阶段耗时采样交接单（对标 PaperPlaneOS 拆解口径）
 
-- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成真机冷启动采样与日志回传，零源码改动、零本地编译、eMMC 零写入、已还原 `extlinux.conf` 并核对 diff 为空）
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 Wave 2 实机部署与 3 次连续冷启动复测，零源码改动、零本地编译、eMMC 零写入；详见文末 **Wave 2 真机复测结果** 章节）
 - **参考对标（PaperPlaneOS 实测拆解）**：
   - 口径：从通电 SoC 硬件计数器（`cntvct_el0`，含 Boot ROM）到前端菜单首帧。
   - PaperPlaneOS 实测：RK3326（A10 Mini V4）**Bootloader `0.8s` + Linux 到首帧 `0.8s` = `1.5–1.6s`**；H700（RG34XX）**Bootloader `0.9s` + Linux 到首帧 `0.6s` = `1.5–1.6s`**。
@@ -307,4 +307,94 @@ orig (276B):     032a1b907e6ae504667d3e764f6478f087f24ecf3e1e49b4c7ce81659fbecd4
 modified (+1):   6d63c237fde01e19db512b29fbbf5ec4bf1a48f5689c7e2061e8482e14e95902  (仅 APPEND 行尾追加 " initcall_debug")
 restored (276B): 032a1b907e6ae504667d3e764f6478f087f24ecf3e1e49b4c7ce81659fbecd43
 git diff --no-index orig restored -> exit 0 (空 diff)
+```
+
+---
+
+## Wave 2 冷启动合并后真机部署与耗时复测结果（2026-12-28）
+
+- **Active Owner**: `Gemini-Web`（待审阅以下实测数据与视觉复核）
+- **部署版本**：
+  - **FluxOS**：`main @ dbd740b377e147583f9183b42c963d0b6ec56c5a`（PR #141，Run #421 / `52282380506`，产物 `baseos-pocket-ais-update-421`，SHA256 `77cb89216c8aaf045a153a0ff5296df9fd2fcbfae792014ee277a401b097869c`），已通过 A/B 更新切至 **Slot B**（`LBA 819200`），`trial: none (committed)`。`/usr/share/baseos/usr-lib.sqfs` 由 `68.7M` 变为 **`82.3M`**（LZ4-HC）。
+  - **FluxUI**：因 FluxOS Run #421 在 `11:09:47Z` 检出 FluxUI（早于 FluxUI PR #136 合并时间 `11:10:22Z`，内置 `/opt/fluxui/bin/fluxui` 仍为 `7fb7016b...`），已单独拉取 FluxUI `main @ b1bcb4d35762ec4cfd5ce8f916d45418b341993f`（Run `52282556029`）的 `fluxui` 二进制（SHA256 `f3aa12039aa203b4d4f1e61b016b3c9c0144bda987da3a218376a205ed00fe76`）部署至 `/data/fluxui-override/fluxui`，已通过 `ps` 与日志确认实际运行该二进制。
+  - **动画设置**：`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml` 确认 `animation_speed = "full"`。
+- **eMMC 红线**：未挂载/写入/触碰 `/dev/mmcblk0*`；部署前、试启动、3 次冷启动及额外采样启动后 `/sys/block/mmcblk0/stat` 第 5–8 列均为 **`0 / 0 / 0 / 0`**。
+
+### 汇总对比表
+
+| 指标 | 更新前同机基线 (`1cb0cd34` + `7fb7016b`) | 冷启动 #1（`uptime_start` 抖动） | 冷启动 #2 | 冷启动 #3 | 额外开机（`pid=217` 含 `dmesg` 锚点） | 变化（常态 vs 基线） |
+|---|---:|---:|---:|---:|---:|---|
+| `baseos-boot.log` (`before Linux + Linux to menu`) | `~0.98s + ~0.87s` | `1.06s + 0.97s` | `1.05s + 0.98s` | `1.05s + 0.96s` | — | U-Boot `uboot_ts` 约 +70ms |
+| `uptime_start` | `1110ms` | `1700ms` | **`1090ms`** | **`1090ms`** | **`1060ms`** | **-20 ~ -50ms** |
+| `uptime_ui` | `3120ms` | `3260ms` | **`2660ms`** | **`2650ms`** | **`2620ms`** | **-460 ~ -500ms** |
+| `FluxUI total` | `2016ms` | `1570ms` | **`1574ms`** | **`1569ms`** | **`1575ms`** | **-441 ~ -447ms (-22%)** |
+| `sdl` (`dlopen`) | `986ms` (`739ms`) | `831ms` (`559ms`) | **`823ms` (`558ms`)** | **`829ms` (`564ms`)** | **`837ms` (`565ms`)** | `sdl` **-149~-163ms**；`dlopen` **-174~-181ms** |
+| `sdl_init` / `win_ctx` | `138ms` / `92ms` | `118ms` / `132ms` | `119ms` / `119ms` | `120ms` / `123ms` | `123ms` / `129ms` | `sdl_init` -15~-20ms；`win_ctx` +27~+40ms |
+| `canvas` | `210ms` | **`29ms`** | **`23ms`** | **`27ms`** | **`18ms`** | **-181 ~ -192ms (-88%~-91%)** |
+| `state` | `74ms` | `245ms` | `256ms` | `246ms` | `250ms` | **+171 ~ +182ms**（并行争用转移） |
+| `first_render` | `50ms` | `51ms` | `52ms` | `52ms` | `50ms` | 持平 |
+| `upload_ms` | `291ms` | **`185ms`** | **`182ms`** | **`186ms`** | **`190ms`** | **-101 ~ -109ms (-35%~-37%)** |
+| `swap_ms` | `4ms` | **`2ms`** | **`2ms`** | **`2ms`** | **`2ms`** | **-2ms** |
+| `crossfade_ms` | `320ms` | **`160ms`** | **`160ms`** | **`160ms`** | **`160ms`** | **-160ms** |
+| `crossfade` 总计 | `639ms` | **`363ms`** | **`363ms`** | **`364ms`** | **`369ms`** | **-270 ~ -276ms (-43%)** |
+| `/sys/block/mmcblk0/stat` 第 5–8 列 | `0/0/0/0` | `0/0/0/0` | `0/0/0/0` | `0/0/0/0` | `0/0/0/0` | **零写入** |
+
+### 四项预期收益核对与待上游跟进点
+1. **`upload_ms`**：由 `291ms`（基线参考 `264–288ms`）降至 **`182–190ms`（-35%~-37%）**，显著下降但仍剩余 ~185ms 首次上传开销（`swap_ms` 由 `4ms` 降至 `2ms`）。
+2. **`canvas=`**：由 `210ms` 降至 **`18–29ms`（-88%~-91%）**；**需上游关注**：与此同时 `state=` 由 `74ms` 升至 **`245–256ms`（+171~+182ms）**，说明字体预热后台线程与 `state` 加载存在 CPU/I/O 争用，实际墙钟净省主要来自 `dlopen` 与 `crossfade`（`sdl + canvas + state` 合计由 `1270ms` 降至 `1102ms`，净省 `~168ms`）。
+3. **`crossfade=`**：`crossfade_ms` 精确缩短 **`160ms`**（`320 → 160ms`），叠加 `upload_ms` 优化，总 `crossfade=` 从 `639ms` 降至 **`363–369ms`（净省 ~270–276ms）**。
+4. **`uptime_start`（LZ4 squashfs + 延迟 I/O）**：`uptime_start` 仅小幅缩短 `20–50ms`（`1110 → 1060–1090ms`）；但 **LZ4-HC 收益显著体现在 `dlopen=` 上**：由 `739ms` 降至 **`558–565ms`（净省 ~174–181ms）**。
+   - **额外开机（`pid=217`）内核锚点**：`/run/boot-clock-handoff = 0.94 1.054 0.948 2.002`、`/run/boot-frontend-exec = 0.94`、`/run/boot-first-frame = 2.62`；`baseos-init` 起止 `1.650s → 1.844s`（`193ms`，对比优化前 `coldboot3` `2.412s → 2.626s` 约 `214ms`）；`EXT4-fs (mmcblk1p2)` 提前至 `1.599s`（优化前 `coldboot3` 为 `2.378s`）。按 `before Linux 1.054s + boot-first-frame 2.62s` 计算，整机通电到 FluxUI 主界面就绪约 **`3.67–3.71s`**。
+5. **视觉观察结论**：日志层面（`disp_trace` 与 `[drm-handoff]`）三次冷启动均完整无中断：`fb0`（`non_black=1.4% luma=2 ctr=#ecf2f8`）→ 首帧 UI（`non_black=91.0% luma=24 ctr=#161d2c`）→ `noop_same_fb` + `mode=skip1` → `swap_ms=2` → `crossfade_ms=160` → `owner=fluxui fb=132`；因 Antigravity 无法肉眼观察实体屏幕，**需用户目视复核 160ms crossfade 是否全程平滑无黑闪/无花屏**。
+6. **后续建议**：下一次 FluxOS 触发构建时将自动包含 FluxUI `b1bcb4d`，届时可清除 `/data/fluxui-override/fluxui`。
+
+### 原始关键日志行
+
+#### 冷启动 #1（`boot_id=42382e8c-f595-4812-8a7d-cdb07c108f41`）
+```text
+FluxUI disp_trace [t=3.103s pid=213 stage=before_crossfade_first_swap] upload_ms=185 alpha=0.0 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.107s pid=213 stage=after_crossfade_first_swap] swap_ms=2 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.263s pid=213 stage=after_crossfade_or_present] crossfade_ms=160 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=1700ms uptime_ui=3260ms total=1570ms (pre_ui=15ms fb0=30ms sdl=831ms canvas=29ms state=245ms assets=0ms audio=0ms sys_web=1ms first_render=51ms crossfade=363ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=830ms (dlopen=559ms sdl_init=118ms win_ctx=132ms gles_dlopen=0ms ui_shader=12ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=51ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=8ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+/sys/block/mmcblk0/stat:     4221      111    57728      821        0        0        0        0        0     1180      821        0        0        0        0        0        0
+```
+
+#### 冷启动 #2（`boot_id=7ef05f4d-c53c-47e8-8c0a-907e31458d48`）
+```text
+FluxUI disp_trace [t=2.498s pid=216 stage=before_crossfade_first_swap] upload_ms=182 alpha=0.0 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.502s pid=216 stage=after_crossfade_first_swap] swap_ms=2 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.661s pid=216 stage=after_crossfade_or_present] crossfade_ms=160 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=1090ms uptime_ui=2660ms total=1574ms (pre_ui=14ms fb0=38ms sdl=823ms canvas=23ms state=256ms assets=0ms audio=0ms sys_web=0ms first_render=52ms crossfade=363ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=822ms (dlopen=558ms sdl_init=119ms win_ctx=119ms gles_dlopen=0ms ui_shader=13ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=52ms (theme=cover-gallery mode=decl bg=30ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+/sys/block/mmcblk0/stat:     4251      155    60002      873        0        0        0        0        0     1247      873        0        0        0        0        0        0
+```
+
+#### 冷启动 #3（`boot_id=c5f509af-eb5a-4c4c-a59a-85a5dc5428de`）
+```text
+FluxUI disp_trace [t=2.493s pid=218 stage=before_crossfade_first_swap] upload_ms=186 alpha=0.0 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.496s pid=218 stage=after_crossfade_first_swap] swap_ms=2 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.652s pid=218 stage=after_crossfade_or_present] crossfade_ms=160 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=1090ms uptime_ui=2650ms total=1569ms (pre_ui=16ms fb0=30ms sdl=829ms canvas=27ms state=246ms assets=0ms audio=0ms sys_web=1ms first_render=52ms crossfade=364ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=828ms (dlopen=564ms sdl_init=120ms win_ctx=123ms gles_dlopen=0ms ui_shader=10ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=51ms (theme=cover-gallery mode=decl bg=29ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+/sys/block/mmcblk0/stat:     4273      133    60002      861        0        0        0        0        0     1224      861        0        0        0        0        0        0
+```
+
+#### 额外采样（`pid=217`，含 `dmesg` 与 `/run/boot-*` 锚点）
+```text
+/run/boot-clock-handoff: 0.94 1.054 0.948 2.002
+/run/boot-frontend-exec: 0.94
+/run/boot-first-frame: 2.62
+[    1.230779] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.506248] dwmmc_rockchip ff880000.mmc: Successfully tuned phase to 47
+[    1.599124] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+[    1.601625] Freeing unused kernel memory: 1984K
+[    1.650440] baseos: rk3562 baseos-init start
+[    1.843909] baseos: rk3562 baseos-init done
+FluxUI disp_trace [t=2.466s pid=217 stage=before_crossfade_first_swap] upload_ms=190 alpha=0.0 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.470s pid=217 stage=after_crossfade_first_swap] swap_ms=2 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.626s pid=217 stage=after_crossfade_or_present] crossfade_ms=160 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=1060ms uptime_ui=2620ms total=1575ms (pre_ui=15ms fb0=30ms sdl=837ms canvas=18ms state=250ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=369ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=837ms (dlopen=565ms sdl_init=123ms win_ctx=129ms gles_dlopen=0ms ui_shader=8ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+/sys/block/mmcblk0/stat:     4203      129    57728      803        0        0        0        0        0     1200      803        0        0        0        0        0        0
 ```
