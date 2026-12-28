@@ -269,7 +269,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 		if [ -z "$_drm_handoff_mode" ] && [ -r /data/flux-drm-handoff.mode ]; then
 			read -r _drm_handoff_mode < /data/flux-drm-handoff.mode || _drm_handoff_mode=
 		fi
-		_drm_handoff_mode="${_drm_handoff_mode:-pageflip}"
+		_drm_handoff_mode="${_drm_handoff_mode:-skip1}"
 		_drm_preload="${LD_PRELOAD:-}"
 		if [ "$_drm_handoff_mode" != "off" ] && [ -r /opt/fluxui/lib/libflux_drm_handoff.so ]; then
 			if [ -n "$_drm_preload" ]; then
