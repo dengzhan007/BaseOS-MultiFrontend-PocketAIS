@@ -529,6 +529,10 @@ fi
 SORT_FILE="$TMP/sqfs-sort.txt"
 : > "$SORT_FILE"
 _prio=-1000
+# Keep FluxUI's actual cold-boot dlopen working set strictly at the front so
+# sequential readahead covers ld.so/libc/libdrm/libmali/libSDL2 and its direct
+# deps before secondary libs (SDL2_image/ttf/mixer, freetype, harfbuzz, image
+# codecs) that are not opened during FluxUI cold boot.
 for _lib in \
   ld-linux-aarch64.so.1 \
   libc.so.6 \
@@ -538,22 +542,24 @@ for _lib in \
   libdrm.so.2 \
   "$LIBMALI_NAME" \
   libSDL2-2.0.so.0 \
+  libwayland-client.so.0 \
+  libwayland-egl.so.1 \
+  libwayland-cursor.so.0 \
+  libxkbcommon.so.0 \
+  libudev.so.1 \
+  libdbus-1.so.3 \
+  libasound.so.2 \
+  libinput.so.10 \
+  libevdev.so.2 \
+  libz.so.1 \
   libSDL2_image-2.0.so.0 \
   libSDL2_ttf-2.0.so.0 \
   libSDL2_mixer-2.0.so.0 \
-  libasound.so.2 \
-  libudev.so.1 \
-  libinput.so.10 \
-  libevdev.so.2 \
-  libxkbcommon.so.0 \
-  libwayland-client.so.0 \
-  libwayland-egl.so.1 \
   libfreetype.so.6 \
   libharfbuzz.so.0 \
   libpng16.so.16 \
   libjpeg.so.8 \
-  libwebp.so.7 \
-  libz.so.1; do
+  libwebp.so.7; do
   if [ -e "$MLIB/$_lib" ]; then
     _real="$(realpath -m --relative-to="$STAGE" "$MLIB/$_lib" 2>/dev/null || echo "aarch64-linux-gnu/$_lib")"
     printf '%s %d\n' "$_real" "$_prio" >> "$SORT_FILE"
