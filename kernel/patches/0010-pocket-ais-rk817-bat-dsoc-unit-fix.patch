@@ -16,7 +16,7 @@
  			battery->ocv_pre_dsoc = pre_soc;
  			battery->ocv_new_dsoc = ocv_soc;
  			battery->is_max_soc_offset = true;
-@@ -1661,18 +1662,36 @@
+@@ -1661,16 +1662,40 @@
  		BAT_INFO("OCV calib: cap=%d, rsoc=%d\n", ocv_cap, ocv_soc);
  	} else if (battery->pwroff_min > 0) {
  		ocv_vol = rk817_bat_get_ocv_voltage(battery);
@@ -32,26 +32,30 @@
  				 pre_soc, ocv_soc);
  			pre_soc = ocv_soc;
  			pre_cap = ocv_cap;
-+			rk817_bat_init_coulomb_cap(battery, pre_cap);
- 		}
- 	}
-+
-+	/*
-+	 * Self-heal PMIC NVRAM dsoc previously corrupted to 1..100 (0.001%..0.1%)
-+	 * by the missing * 1000 scale factor above.
-+	 */
-+	if (!battery->is_halt && pre_soc > 0 && pre_soc <= 100) {
-+		ocv_vol = rk817_bat_get_pwron_voltage(battery);
-+		ocv_soc = rk817_bat_vol_to_soc(battery, ocv_vol) * 1000;
-+		ocv_cap = rk817_bat_vol_to_cap(battery, ocv_vol);
-+		if (ocv_soc >= 5000) {
-+			BAT_INFO("dsoc unit self-heal: %d -> %d (pwron_v=%d)\n",
-+				 pre_soc, ocv_soc, ocv_vol);
-+			pre_soc = ocv_soc;
-+			pre_cap = ocv_cap;
++			battery->remain_cap = pre_cap * 1000;
 +			rk817_bat_init_coulomb_cap(battery, pre_cap);
 +		}
 +	}
++
++	/*
++	 * Self-heal PMIC NVRAM state previously corrupted by the missing * 1000
++	 * scale factor: either dsoc is stuck in 1..100 (0.001%..0.1%), or the
++	 * coulomb counter (pre_cap) is near zero (<= 5 mAh) while power-on
++	 * voltage clearly indicates >= 20% charge.
++	 */
++	if (!battery->is_halt &&
++	    ((pre_soc > 0 && pre_soc <= 100) || (pre_cap >= 0 && pre_cap <= 5))) {
++		ocv_vol = rk817_bat_get_pwron_voltage(battery);
++		ocv_soc = rk817_bat_vol_to_soc(battery, ocv_vol) * 1000;
++		ocv_cap = rk817_bat_vol_to_cap(battery, ocv_vol);
++		if ((pre_soc <= 100 && ocv_soc >= 5000) ||
++		    (pre_cap <= 5 && ocv_soc >= 20000)) {
++			BAT_INFO("dsoc/cap self-heal: soc %d -> %d, cap %d -> %d (pwron_v=%d)\n",
++				 pre_soc, ocv_soc, pre_cap, ocv_cap, ocv_vol);
++			pre_soc = ocv_soc;
++			pre_cap = ocv_cap;
++			battery->remain_cap = pre_cap * 1000;
++			rk817_bat_init_coulomb_cap(battery, pre_cap);
+ 		}
+ 	}
  finish:
- 	battery->dsoc = pre_soc;
- 	battery->nac = pre_cap;
