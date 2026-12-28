@@ -11,7 +11,7 @@
 #   baseos-led rgb <r> <g> <b>          Stream 0..255 RGB color to LEDs (non-persistent, low latency)
 #   baseos-led audio <lvl> [b m t]      Stream music-reactive 0..100 level (and optional bass/mid/treble)
 #   baseos-led beat <lvl> [color]       Instant beat pulse (non-persistent)
-#   baseos-led boot-cycle [3800-4800]   Get or set boot white-breath handoff cycle in ms (default 4250)
+#   baseos-led boot-cycle [1100-4800]   Get or set boot white-breath handoff cycle in ms (default 2500)
 #   baseos-led test-boot [ms]           Preview one-shot boot white-breath -> current color handoff
 #   baseos-led demo                     Run 4.6-second smooth 4-level + color-wheel pulse demo
 #   baseos-led restore                  Restore saved static mode immediately
@@ -26,8 +26,8 @@ CFG=/data/led.conf
 LEDD=/usr/sbin/baseos-ledd
 DEFAULT_MODE=LED_G_B
 DEFAULT_BRI=3
-DEFAULT_BOOT_CYCLE_MS=4250
-MIN_BOOT_CYCLE_MS=3800
+DEFAULT_BOOT_CYCLE_MS=2500
+MIN_BOOT_CYCLE_MS=1100
 MAX_BOOT_CYCLE_MS=4800
 
 normalize_bri() {
@@ -146,7 +146,7 @@ do_boot_cycle() {
 	if [ "$raw" = "default" ] || [ "$raw" = "reset" ]; then
 		raw="$DEFAULT_BOOT_CYCLE_MS"
 	fi
-	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led boot-cycle [3800-4800|default]" >&2; return 2 ;; esac
+	case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led boot-cycle [1100-4800|default]" >&2; return 2 ;; esac
 	BOOT_CYCLE_MS="$(normalize_boot_cycle_ms "$raw")"
 	save_cfg
 	send_cmd "boot_cycle $BOOT_CYCLE_MS" || :
@@ -156,7 +156,7 @@ do_boot_cycle() {
 do_test_boot() {
 	raw="${1:-}"
 	if [ -n "$raw" ]; then
-		case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led test-boot [3800-4800]" >&2; return 2 ;; esac
+		case "$raw" in ''|*[!0-9]*) echo "usage: baseos-led test-boot [1100-4800]" >&2; return 2 ;; esac
 		ms="$(normalize_boot_cycle_ms "$raw")"
 		send_cmd "test_boot $ms"
 	else
