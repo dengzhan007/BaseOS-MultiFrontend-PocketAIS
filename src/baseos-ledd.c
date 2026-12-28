@@ -49,6 +49,8 @@
 #define CMD_INIT_12      0x22
 #define MODE_WHITE       7
 #define MODE_OFF         9
+#define MODE_BREATH_C    20
+#define MODE_BREATH_M    22
 #define MODE_BREATH_W    23
 
 /* Hardware-calibrated Pocket AIS MCU native breath timings by bri (1..4):
@@ -58,13 +60,14 @@
  *   bri=3: ~4.25s cycle (~2125ms half, centered in 4250-4300ms sweet spot)
  *   bri=4: ~5.70s cycle (~2850ms half) */
 /* Default boot white breath uses bri=2 (~2.50s cycle) to match Wave 1-4 ~2.5s cold boot;
- * users can tune BOOT_CYCLE_MS in [1100..4800] and daemon picks the matching MCU bri (1..3). */
+ * users can tune BOOT_CYCLE_MS in [1100..4800] and per-tier BREATH_CYCLE_1..4. */
 #define BOOT_WHITE_BRI_DEFAULT 2
 #define BOOT_CYCLE_MS_DEFAULT  2500
 #define BOOT_CYCLE_MS_MIN      1100
 #define BOOT_CYCLE_MS_MAX      4800
-static const uint64_t k_breath_cycle_ms[5] = { 0, 1330, 2500, 4250, 5700 };
-static const uint64_t k_breath_half_ms[5]  = { 0,  665, 1250, 2125, 2850 };
+static const uint64_t k_breath_cycle_ms[5]     = { 0, 1330, 2500, 4250, 5700 };
+static const uint64_t k_breath_cycle_min_ms[5] = { 0,  900, 1800, 3200, 4200 };
+static const uint64_t k_breath_cycle_max_ms[5] = { 0, 2200, 3600, 5400, 7500 };
 
 static int boot_white_bri_for_cycle(uint64_t cycle_ms) {
 	if (cycle_ms < 1900) return 1; /* ~1.33s hardware MCU cycle */
@@ -167,6 +170,7 @@ typedef struct {
 	int cfg_mode;
 	int cfg_bri;
 	uint64_t cfg_boot_cycle_ms;
+	uint64_t cfg_breath_cycle_ms[5]; /* 0 = auto-scale from BOOT_CYCLE_MS */
 
 	/* Smooth music-reactive state */
 	bool audio_active;
@@ -194,6 +198,14 @@ typedef struct {
 	int pending_breath_bri;
 	uint64_t pending_breath_switch_ms;
 
+	/* Interactive trough-aligned platform color-switch calibration preview (cyan -> magenta -> restore) */
+	int test_switch_step;
+	int test_switch_bri;
+	uint64_t test_switch_cycle_ms;
+	int test_switch_restore_mode;
+	int test_switch_restore_bri;
+	uint64_t test_switch_next_ms;
+
 	/* Deferred restore: prevents pre-poweroff `restore` from flashing white */
 	uint64_t pending_restore_ms;
 } led_ctx_t;
@@ -204,12 +216,25 @@ static void clear_pending_breath(led_ctx_t *ctx) {
 	ctx->pending_breath_switch_ms = 0;
 }
 
+static void clear_test_switch(led_ctx_t *ctx) {
+	ctx->test_switch_step = 0;
+	ctx->test_switch_bri = 0;
+	ctx->test_switch_cycle_ms = 0;
+	ctx->test_switch_restore_mode = 0;
+	ctx->test_switch_restore_bri = 0;
+	ctx->test_switch_next_ms = 0;
+}
+
 static bool is_shutting_down(void) {
 	return access(SHUTDOWN_GUARD_PATH, F_OK) == 0;
 }
 
 static bool is_breath_mode(int mode_id) {
 	return mode_id >= 17 && mode_id <= 24;
+}
+
+static bool is_single_color_breath(int mode_id) {
+	return mode_id >= 17 && mode_id <= 23;
 }
 
 static uint64_t effective_boot_cycle_ms(const led_ctx_t *ctx) {
@@ -224,11 +249,32 @@ static uint64_t effective_boot_cycle_ms(const led_ctx_t *ctx) {
 	return BOOT_CYCLE_MS_DEFAULT;
 }
 
+static uint64_t effective_breath_cycle_ms(const led_ctx_t *ctx, int bri) {
+	bri = clamp_int(bri, 1, BRI_MAX);
+	if (ctx->cfg_breath_cycle_ms[bri] >= k_breath_cycle_min_ms[bri] &&
+	    ctx->cfg_breath_cycle_ms[bri] <= k_breath_cycle_max_ms[bri]) {
+		return ctx->cfg_breath_cycle_ms[bri];
+	}
+	/* Auto-scale by the crystal-offset ratio calibrated in BOOT_CYCLE_MS (clamped to +-15%). */
+	uint64_t boot_ms = effective_boot_cycle_ms(ctx);
+	int boot_bri = boot_white_bri_for_cycle(boot_ms);
+	uint64_t boot_nom = k_breath_cycle_ms[boot_bri];
+	uint64_t nom = k_breath_cycle_ms[bri];
+	uint64_t scaled = (nom * boot_ms + boot_nom / 2) / boot_nom;
+	uint64_t lo = (nom * 85) / 100;
+	uint64_t hi = (nom * 115) / 100;
+	if (scaled < lo) scaled = lo;
+	if (scaled > hi) scaled = hi;
+	if (scaled < k_breath_cycle_min_ms[bri]) scaled = k_breath_cycle_min_ms[bri];
+	if (scaled > k_breath_cycle_max_ms[bri]) scaled = k_breath_cycle_max_ms[bri];
+	return scaled;
+}
+
 static uint64_t breath_ms_to_trough(const led_ctx_t *ctx, uint64_t t, bool require_first_peak) {
 	int bri = clamp_int(ctx->cur_bri, 1, BRI_MAX);
 	uint64_t cycle = (ctx->cur_mode == MODE_BREATH_W && ctx->boot_fx_state != BOOT_FX_NONE)
 	                 ? effective_boot_cycle_ms(ctx)
-	                 : k_breath_cycle_ms[bri];
+	                 : effective_breath_cycle_ms(ctx, bri);
 	uint64_t half  = cycle / 2;
 	if (ctx->mode_start_ms == 0 || t <= ctx->mode_start_ms) return cycle;
 	uint64_t elapsed = t - ctx->mode_start_ms;
@@ -360,6 +406,7 @@ static void pending_breath_tick(led_ctx_t *ctx) {
 	if (ctx->pending_breath_mode == 0) return;
 	if (is_shutting_down() || ctx->boot_fx_state != BOOT_FX_NONE || ctx->powered != 1) {
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		return;
 	}
 	if (now_ms() < ctx->pending_breath_switch_ms) return;
@@ -368,6 +415,47 @@ static void pending_breath_tick(led_ctx_t *ctx) {
 	clear_pending_breath(ctx);
 	if (m != ctx->cur_mode || bri != ctx->cur_bri) {
 		led_set_mode_bri(ctx, m, bri, 3, true);
+	}
+}
+
+static void test_switch_tick(led_ctx_t *ctx) {
+	if (ctx->test_switch_step == 0) return;
+	if (is_shutting_down() || ctx->boot_fx_state != BOOT_FX_NONE || ctx->powered != 1) {
+		clear_test_switch(ctx);
+		return;
+	}
+	uint64_t t = now_ms();
+	if (t < ctx->test_switch_next_ms) return;
+	if (ctx->test_switch_step == 1) {
+		led_set_mode_bri(ctx, MODE_BREATH_M, ctx->test_switch_bri, 3, true);
+		ctx->test_switch_step = 2;
+		ctx->test_switch_next_ms = ctx->mode_start_ms + ctx->test_switch_cycle_ms;
+		return;
+	}
+	int rm = ctx->test_switch_restore_mode;
+	int rb = clamp_int(ctx->test_switch_restore_bri, 1, BRI_MAX);
+	clear_test_switch(ctx);
+	if (rm == MODE_OFF || rb <= 0) {
+		led_power_off(ctx);
+	} else {
+		led_set_mode_bri(ctx, rm, rb, 3, true);
+	}
+}
+
+/* Re-anchor single-color native breath right at the 0% dark trough after each cycle
+ * so open-loop MCU RC oscillator error never accumulates across long menu idle periods. */
+static void breath_resync_tick(led_ctx_t *ctx) {
+	if (ctx->powered != 1 || ctx->boot_fx_state != BOOT_FX_NONE ||
+	    ctx->test_switch_step != 0 || ctx->pending_breath_mode != 0 ||
+	    ctx->audio_active || !is_single_color_breath(ctx->cur_mode) ||
+	    ctx->mode_start_ms == 0 || is_shutting_down()) {
+		return;
+	}
+	uint64_t cycle = effective_breath_cycle_ms(ctx, ctx->cur_bri);
+	uint64_t t = now_ms();
+	if (t >= ctx->mode_start_ms + cycle) {
+		ctx->mode_start_ms = t;
+		uart_send_byte(ctx, (uint8_t)ctx->cur_mode, 1);
 	}
 }
 
@@ -381,6 +469,7 @@ static void load_cfg(led_ctx_t *ctx) {
 	ctx->cfg_mode = DEFAULT_MODE_ID;
 	ctx->cfg_bri = DEFAULT_BRI;
 	ctx->cfg_boot_cycle_ms = BOOT_CYCLE_MS_DEFAULT;
+	memset(ctx->cfg_breath_cycle_ms, 0, sizeof(ctx->cfg_breath_cycle_ms));
 
 	FILE *f = fopen(CFG_PATH, "r");
 	if (!f) return;
@@ -398,6 +487,14 @@ static void load_cfg(led_ctx_t *ctx) {
 			long v = strtol(line + 14, NULL, 10);
 			if (v > 0) {
 				ctx->cfg_boot_cycle_ms = (uint64_t)clamp_int((int)v, BOOT_CYCLE_MS_MIN, BOOT_CYCLE_MS_MAX);
+			}
+		} else if (strncmp(line, "BREATH_CYCLE_", 13) == 0 &&
+		           line[13] >= '1' && line[13] <= '4' && line[14] == '=') {
+			int tier = line[13] - '0';
+			long v = strtol(line + 15, NULL, 10);
+			if (v > 0) {
+				ctx->cfg_breath_cycle_ms[tier] = (uint64_t)clamp_int(
+					(int)v, (int)k_breath_cycle_min_ms[tier], (int)k_breath_cycle_max_ms[tier]);
 			}
 		}
 	}
@@ -611,7 +708,7 @@ static void boot_fx_tick(led_ctx_t *ctx) {
 		int breath_mode = static_to_breath(target_mode);
 		led_set_mode_bri(ctx, breath_mode, target_bri, 3, true);
 		ctx->boot_fx_state = BOOT_FX_FADE_IN_TARGET;
-		ctx->boot_fx_next_ms = now_ms() + k_breath_half_ms[target_bri];
+		ctx->boot_fx_next_ms = now_ms() + (effective_breath_cycle_ms(ctx, target_bri) / 2);
 		return;
 	}
 
@@ -673,6 +770,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "stop")) {
 		ctx->pending_restore_ms = 0;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
 		ctx->boot_fx_state = BOOT_FX_NONE;
@@ -683,6 +781,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "off")) {
 		ctx->pending_restore_ms = 0;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
 		ctx->boot_fx_state = BOOT_FX_NONE;
@@ -697,6 +796,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (is_shutting_down()) {
 		ctx->pending_restore_ms = 0;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		ctx->boot_fx_state = BOOT_FX_NONE;
 		return;
 	}
@@ -717,6 +817,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "apply")) {
 		ctx->pending_restore_ms = 0;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		if (ctx->boot_fx_state != BOOT_FX_NONE) {
 			load_cfg(ctx);
 			ctx->boot_target_mode = ctx->cfg_mode;
@@ -731,6 +832,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			int m = parse_mode_name(arg1);
 			if (m > 0) {
 				ctx->pending_restore_ms = 0;
+				clear_test_switch(ctx);
 				ctx->audio_active = false;
 				ctx->audio_breathing = false;
 				if (ctx->boot_fx_state != BOOT_FX_NONE) {
@@ -742,12 +844,14 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 				}
 				if (m == MODE_OFF) {
 					clear_pending_breath(ctx);
+					clear_test_switch(ctx);
 					led_power_off(ctx);
 				} else if (ctx->powered == 1 && is_breath_mode(ctx->cur_mode) && is_breath_mode(m)) {
 					int bri = (ctx->cur_bri >= 1 && ctx->cur_bri <= BRI_MAX) ? ctx->cur_bri : ctx->cfg_bri;
 					if (m == ctx->cur_mode) {
 						/* Switched back to current breath color before trough: cancel pending switch cleanly. */
 						clear_pending_breath(ctx);
+						clear_test_switch(ctx);
 					} else if (ctx->pending_breath_mode != 0) {
 						/* Rapid platform switching: keep trough deadline, update target to latest color. */
 						ctx->pending_breath_mode = m;
@@ -765,6 +869,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 					}
 				} else {
 					clear_pending_breath(ctx);
+					clear_test_switch(ctx);
 					int bri = (ctx->cur_bri >= 1 && ctx->cur_bri <= BRI_MAX) ? ctx->cur_bri : ctx->cfg_bri;
 					led_set_mode_bri(ctx, m, bri, 3, true);
 				}
@@ -776,6 +881,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		if (sscanf(cmd, "%*s %d", &a) == 1) {
 			int bri = normalize_bri(a);
 			ctx->pending_restore_ms = 0;
+			clear_test_switch(ctx);
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
 			if (ctx->boot_fx_state != BOOT_FX_NONE) {
@@ -785,6 +891,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			}
 			if (bri == 0) {
 				clear_pending_breath(ctx);
+				clear_test_switch(ctx);
 				led_power_off(ctx);
 			} else if (ctx->powered == 1 && ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF && bri == ctx->cur_bri) {
 				/* Redundant brightness command: preserve active breath phase and any queued trough switch. */
@@ -795,6 +902,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 				        : ((ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF) ? ctx->cur_mode : ctx->cfg_mode);
 				if (m == MODE_OFF) m = DEFAULT_MODE_ID;
 				clear_pending_breath(ctx);
+				clear_test_switch(ctx);
 				led_set_mode_bri(ctx, m, bri, 3, true);
 			}
 		}
@@ -806,6 +914,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			rgb_to_mcu(a, b, c, &m, &bri);
 			ctx->pending_restore_ms = 0;
 			clear_pending_breath(ctx);
+			clear_test_switch(ctx);
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
 			if (ctx->boot_fx_state != BOOT_FX_NONE) {
@@ -827,6 +936,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	if (!strcasecmp(verb, "audio")) {
 		if (ctx->boot_fx_state != BOOT_FX_NONE) return;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		int n = sscanf(cmd, "%*s %d %d %d %d", &a, &b, &c, &d);
 		if (n == 1) handle_audio(ctx, a, 0, 0, 0, 0);
 		else if (n >= 4) handle_audio(ctx, a, 1, b, c, d);
@@ -840,6 +950,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			int m = (n >= 2) ? parse_mode_name(arg1) : ctx->cur_mode;
 			if (m <= 0) m = DEFAULT_MODE_ID;
 			clear_pending_breath(ctx);
+			clear_test_switch(ctx);
 			ctx->audio_active = false;
 			ctx->audio_breathing = false;
 			led_set_mode_bri(ctx, m, bri, 1, false);
@@ -850,6 +961,54 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		if (sscanf(cmd, "%*s %d", &a) == 1 && a > 0) {
 			ctx->cfg_boot_cycle_ms = (uint64_t)clamp_int(a, BOOT_CYCLE_MS_MIN, BOOT_CYCLE_MS_MAX);
 		}
+		return;
+	}
+	if (!strcasecmp(verb, "breath_cycle")) {
+		if (sscanf(cmd, "%*s %d %d", &a, &b) == 2 && a >= 1 && a <= BRI_MAX) {
+			if (b <= 0) {
+				ctx->cfg_breath_cycle_ms[a] = 0;
+			} else {
+				ctx->cfg_breath_cycle_ms[a] = (uint64_t)clamp_int(
+					b, (int)k_breath_cycle_min_ms[a], (int)k_breath_cycle_max_ms[a]);
+			}
+		}
+		return;
+	}
+	if (!strcasecmp(verb, "test_switch")) {
+		int restore_mode = ctx->cur_mode;
+		int restore_bri = ctx->cur_bri;
+		load_cfg(ctx);
+		if (restore_mode <= 0 || restore_mode == MODE_OFF) {
+			restore_mode = (ctx->cfg_mode > 0 && ctx->cfg_mode != MODE_OFF) ? ctx->cfg_mode : DEFAULT_MODE_ID;
+		}
+		if (restore_bri < 1 || restore_bri > BRI_MAX) {
+			restore_bri = (ctx->cfg_bri >= 1 && ctx->cfg_bri <= BRI_MAX) ? ctx->cfg_bri : DEFAULT_BRI;
+		}
+		int bri = restore_bri;
+		uint64_t cycle = 0;
+		int n = sscanf(cmd, "%*s %d %d", &a, &b);
+		if (n >= 1 && a >= 1 && a <= BRI_MAX) {
+			bri = a;
+		}
+		if (n >= 2 && b > 0) {
+			cycle = (uint64_t)clamp_int(b, (int)k_breath_cycle_min_ms[bri], (int)k_breath_cycle_max_ms[bri]);
+		} else {
+			cycle = effective_breath_cycle_ms(ctx, bri);
+		}
+		ctx->pending_restore_ms = 0;
+		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
+		ctx->boot_fx_state = BOOT_FX_NONE;
+		ctx->boot_preview_cycle_ms = 0;
+		ctx->audio_active = false;
+		ctx->audio_breathing = false;
+		ctx->test_switch_bri = bri;
+		ctx->test_switch_cycle_ms = cycle;
+		ctx->test_switch_restore_mode = restore_mode;
+		ctx->test_switch_restore_bri = restore_bri;
+		led_set_mode_bri(ctx, MODE_BREATH_C, bri, 3, true);
+		ctx->test_switch_step = 1;
+		ctx->test_switch_next_ms = ctx->mode_start_ms + cycle;
 		return;
 	}
 	if (!strcasecmp(verb, "test_boot")) {
@@ -868,6 +1027,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		}
 		ctx->pending_restore_ms = 0;
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		ctx->audio_active = false;
 		ctx->audio_breathing = false;
 		ctx->boot_target_mode = target_mode;
@@ -881,6 +1041,7 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 	}
 	if (!strcasecmp(verb, "demo")) {
 		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
 		ctx->boot_fx_state = BOOT_FX_NONE;
 		ctx->boot_preview_cycle_ms = 0;
 		run_demo(ctx);
@@ -929,16 +1090,27 @@ static int run_daemon(void) {
 	while (!g_quit) {
 		int timeout = (ctx.boot_fx_state != BOOT_FX_NONE ||
 		               ctx.pending_restore_ms != 0 ||
-		               ctx.pending_breath_mode != 0) ? 25 :
+		               ctx.pending_breath_mode != 0 ||
+		               ctx.test_switch_step != 0) ? 25 :
 		              (ctx.audio_active ? 200 : 2000);
 		if (ctx.boot_fx_state == BOOT_FX_WAIT_WHITE_TROUGH ||
 		    ctx.boot_fx_state == BOOT_FX_FADE_IN_TARGET) {
 			uint64_t now = now_ms();
 			uint64_t rem = (ctx.boot_fx_next_ms > now) ? (ctx.boot_fx_next_ms - now) : 0;
 			if (rem < (uint64_t)timeout) timeout = (int)rem;
+		} else if (ctx.test_switch_step != 0) {
+			uint64_t now = now_ms();
+			uint64_t rem = (ctx.test_switch_next_ms > now) ? (ctx.test_switch_next_ms - now) : 0;
+			if (rem < (uint64_t)timeout) timeout = (int)rem;
 		} else if (ctx.pending_breath_mode != 0) {
 			uint64_t now = now_ms();
 			uint64_t rem = (ctx.pending_breath_switch_ms > now) ? (ctx.pending_breath_switch_ms - now) : 0;
+			if (rem < (uint64_t)timeout) timeout = (int)rem;
+		} else if (ctx.powered == 1 && !ctx.audio_active &&
+		           is_single_color_breath(ctx.cur_mode) && ctx.mode_start_ms > 0) {
+			uint64_t now = now_ms();
+			uint64_t target = ctx.mode_start_ms + effective_breath_cycle_ms(&ctx, ctx.cur_bri);
+			uint64_t rem = (target > now) ? (target - now) : 0;
 			if (rem < (uint64_t)timeout) timeout = (int)rem;
 		}
 		int pr = poll(&pfd, 1, timeout);
@@ -961,8 +1133,12 @@ static int run_daemon(void) {
 		if (ctx.boot_fx_state != BOOT_FX_NONE) {
 			boot_fx_tick(&ctx);
 		} else {
-			if (ctx.pending_breath_mode != 0) {
+			if (ctx.test_switch_step != 0) {
+				test_switch_tick(&ctx);
+			} else if (ctx.pending_breath_mode != 0) {
 				pending_breath_tick(&ctx);
+			} else {
+				breath_resync_tick(&ctx);
 			}
 			if (pr == 0 && ctx.audio_active) {
 				/* Auto-restore user's saved static mode after 3s of audio silence */
@@ -1036,7 +1212,7 @@ int main(int argc, char **argv) {
 	fprintf(stderr,
 		"usage:\n"
 		"  baseos-ledd --daemon\n"
-		"  baseos-ledd --send \"<mode|bri|rgb|audio|beat|boot_cycle|test_boot|demo|apply|restore|off|stop> ...\"\n"
+		"  baseos-ledd --send \"<mode|bri|rgb|audio|beat|boot_cycle|breath_cycle|test_boot|test_switch|demo|apply|restore|off|stop> ...\"\n"
 		"  baseos-ledd --direct \"<cmd>\"\n");
 	return 2;
 }
