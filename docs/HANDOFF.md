@@ -1,3 +1,231 @@
+# FluxOS Run #375 实机验收回传交接单（Slot B→A OTA + FluxUI PR #130 `handoff_fb` 像素回读 / `tex_ms` 拆分 / `FLUXUI_SKIP_HANDOFF_PRESENT` A/B 验证）
+
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
+- **目标构建**：FluxOS `main` Run #375（[Workflow Run #375](https://github.com/dengzhan007/FluxOS/actions/runs/52182888030)，`success`）
+- **FluxOS SHA**：`28ad61d26423de3ceed079aa924124e4d629ffa1`（已合入 Run #372 交接单 [FluxOS PR #118](https://github.com/dengzhan007/FluxOS/pull/118)）
+- **FluxUI SHA**：`75c7baf5df402caeea41e941da8d9bf8df81a0c0`（已合入 FluxUI PR #130：`diag(boot): sample handoff backbuffer, add skip-handoff A/B flag, and split tex_ms`）
+- **目标设备**：Pocket AIS（RK3562，TF 卡系统盘 `/dev/mmcblk1`）
+- **验收日期**：`2026-12-28`
+- **配置确认**：`bios_boot_anim = false`、`auto_refresh_rate = true`（`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml`）
+- **环境恢复确认**：步骤 3 临时注入的 `/data/fluxui-override/fluxui` 包装脚本（`80` B，仅设置 `export FLUXUI_SKIP_HANDOFF_PRESENT=1` 后 `exec /opt/fluxui/bin/fluxui "$@"`）已在测试结束后立即删除并 `sync`，`/data/fluxui-override/` 仅保留原有 `fluxui.run351.bak`。
+
+---
+
+## 硬性红线核验
+- 全程**严禁且未触碰/写入内置 eMMC `/dev/mmcblk0*`**（未挂载可写、未手动刷写 `p1/uImage.lz4`）。
+- 全程 **10 次**采样 `/sys/block/mmcblk0/stat`，第 5–8 列（写请求 / 合并 / 扇区 / 耗时）始终严格为 **`0 / 0 / 0 / 0`**。
+
+---
+
+## 整体结论汇总
+
+| 验收项 | 结论 | 核心发现 |
+| :--- | :--- | :--- |
+| 1. Slot B → Slot A OTA 升级至 Run #375 | **`PASS`** | OTA 重启（`00:26:53Z` → `00:27:50Z`，总耗时 **`57.1s`**）**一次性直进 Slot A，0 次掉回内置 eMMC**；`BASEOS_BUILD=28ad61d26423de3ceed079aa924124e4d629ffa1`、`trial: none (committed)`、`p1/uImage.lz4` 自动更新并完成 `.prev` 备份。 |
+| 2. 默认模式冷启动（连续 2 次，无 env 开关） | **`PASS`**（定位完成） | 2/2 次直进 **Slot A**；`tex_ms` 几乎 **100% 耗在 `glTexImage2D`**（冷启 `bind=7–8us` vs `upload=315657–328154us`；OTA 首启 `bind=7us` vs `upload=1010024us`）。`fb=131` 推上屏前像素**非全黑**（`readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000`）。肉眼 2/2 **仍有黑闪**，且冷启 #1 `after_first_render → before_crossfade_first_swap` 出现 `867ms` 空档（`crossfade=1182ms`），直接对应肉眼 **“有黑闪，时间变长了”**。 |
+| 3. A/B 模式冷启动（`FLUXUI_SKIP_HANDOFF_PRESENT=1`，连续 2 次） | **`PASS`**（显著改善） | 2/2 次确认 `fb=129[owner=fbcon]` **一直保持到 `before_crossfade_first_swap`**，仅在 `after_crossfade_first_swap` 才切到 `fb=131[owner=fluxui]`。肉眼 2/2 **稳定复现显著改善**：**“有黑闪，但时长极短，是测试以来最短的一次，几乎不可见全黑帧，更像是屏幕闪烁一下”**；且整机 `total=2003–2030ms`（不慢于默认模式）。 |
+| 4. eMMC 零写入红线 & 回归检查 | **`PASS`** | 10 次 `mmcblk0/stat` 采样写操作均严格为 **`0`**；4 次冷启 `dmesg` 零 `WARN_ON` / `Oops` / `panic` / `BUG:` / `Call trace` / `underrun` / `planes=[NONE]`。 |
+
+---
+
+## 1. Slot B → Slot A OTA 升级至 Run #375 — **`PASS`**
+
+### 1.1 更新包与 `manifest` 校验
+- 下载产物：`baseos-pocket-ais-update-375` → `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`
+  - 文件大小：`122603520` bytes
+  - 文件 SHA-256（本地与设备端一致）：`810f719d5555a8bf1197eac1195be00db06b4ade7f5b38c1f0c17ca30076b7f8`
+- tar 成员：`manifest` (`333` B)、`rootfs.img.gz` (`114957652` B)、`uImage.lz4` (`7633828` B)
+- `manifest` 全文：
+  ```ini
+  format=baseos-update/1
+  target=pocket-ais
+  version=0.1.0-rk3562-alpha
+  build=28ad61d26423de3ceed079aa924124e4d629ffa1
+  slot-sectors=524288
+  image-size=268435456
+  image-sha256=b36717fd4ed9ba0037b0006969e6223253392a0691a9355b0479217c4d96b56c
+  uimage-size=7633828
+  uimage-sha256=4a4f0f9ee48e332378310071ba1fe4959b0c8211cfcdd4954005a8e3b7e0bc22
+  ```
+
+### 1.2 升级过程与热重启结果
+- **OTA 前基线（Slot B）**：
+  - `BASEOS_BUILD=85443f6702e2e9c0b323e815e260b415aeedf663`
+  - `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`、`trial: none (committed)`
+- **触发方式**：将 `.aisupd` 推至 `/mnt/sdcard/baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` 并 `sync`，`baseos-update status` 识别 `WILL APPLY on the next boot` 后执行 `baseos-reboot`。
+- **升级耗时**：`2026-12-28T00:26:53Z` → `00:27:50Z`，总计 **`57.1s`**。
+- **OTA 后状态（Slot A）**：
+  - `BASEOS_BUILD=28ad61d26423de3ceed079aa924124e4d629ffa1`
+  - `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+- **`/mnt/sdcard/baseos-boot.log` 记录**：
+  ```text
+  1842:0.98 update: installing 0.1.0-rk3562-alpha (28ad61d26423de3ceed079aa924124e4d629ffa1) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+  1843:38.95 update: staged and verified uImage.lz4 (7633828 bytes)
+  1844:39.87 update: committed new uImage.lz4 on /dev/mmcblk1p1
+  1845:41.08 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+  1846:0.89 update: update to 0.1.0-rk3562-alpha confirmed
+  1847:5.73 Startup: 1.07 s before Linux, 0.96 s Linux to menu, 2.03 s total (FluxOS)
+  1848:0.85 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+  ```
+- **OTA 首启（Slot A 热重启）`/proc/cmdline`**：
+  ```text
+  root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-12/25/2026 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:49280,display:-19 baseos.uboot_gpio=1:0:1:1 baseos.uboot_ts=0,51,84,107,107,434,434,478,486 baseos.uboot_abs_bi=436 baseos.uboot_kdtb_ts=39,12 baseos.uboot_sd_uhs=sdr104,198,4
+  ```
+
+### 1.3 TF `p1/uImage.lz4` 与备份只读核验（B → A）
+
+| 对象 | 大小 (bytes) | SHA-256 | 校验结论 |
+| :--- | ---: | :--- | :--- |
+| `.aisupd` `manifest` (`uimage-size` / `uimage-sha256`) | `7633828` | `4a4f0f9ee48e332378310071ba1fe4959b0c8211cfcdd4954005a8e3b7e0bc22` | 基线声明 |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `b11aae90a7ea1db5bd0a6df342f337cadb17298d1c85e4c2774282c29cc46cda` | 原 Run #372 Slot B |
+| OTA 前 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `9abda4d8aeb4c87e0866457f8e494d6243205fd99d7158f952487fccb75c64eb` | 原 Slot A |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4` | `7633828` | `4a4f0f9ee48e332378310071ba1fe4959b0c8211cfcdd4954005a8e3b7e0bc22` | **自动更新并与 `manifest` 完全一致** |
+| OTA 后 `/dev/mmcblk1p1/uImage.lz4.prev` | `7633828` | `b11aae90a7ea1db5bd0a6df342f337cadb17298d1c85e4c2774282c29cc46cda` | **与 OTA 前 Slot B `uImage.lz4` 完全一致** |
+| `/dev/mmcblk1p1/uImage.lz4.bak`（OTA 前/后） | `16499498` | `c982637d28920558b670feda8f707062bb6fe7932e60d8ff5143c1438841da3a` | **完好保留** |
+
+---
+
+## 2. 默认模式 vs A/B 模式 (`FLUXUI_SKIP_HANDOFF_PRESENT=1`) 总对比
+
+| 轮次 | 模式 | 槽位 | `Startup` (`baseos-boot.log`) | FluxUI `total` (`uptime_start→ui`) | `sdl` / `handoff_present` | `tex_ms` (`bind` / `upload`) | `readback_ms` & `handoff_fb` | `after_first_render → before_crossfade_first_swap` | `crossfade` 阶段总耗时 | `fb=129[fbcon] → fb=131[fluxui]` 切换点 | 肉眼黑闪观感 |
+| :--- | :--- | :--- | :--- | ---: | ---: | :--- | :--- | ---: | ---: | :--- | :--- |
+| OTA 首启（热重启参考） | 默认 | A | `2.03s` (`1.07+0.96`) | `2674ms` (`1010→3680`) | `2081` / `1038ms` | `1010ms` (`7us` / `1010024us`) | `52ms` `non_black=1.4% luma=2 ctr=#fafeff` | `26ms` (`3.342→3.368s`) | `343ms` | `after_handoff_swap` (`t=3.140s`) | 未单独观察 |
+| **默认冷启 #1** | 默认 | A | `1.82s` (`0.97+0.84`) | `2837ms` (`970→3800`) | `1403` / `348ms` | **`328ms` (`7us` / `328154us`)** | `52ms` `non_black=1.4% luma=2 ctr=#fafeff` | **`867ms`** (`2.622→3.489s`) | **`1182ms`** | `after_handoff_swap` (`t=2.423s`) | **有黑闪，时间变长了** |
+| **默认冷启 #2** | 默认 | A | `1.84s` (`0.97+0.87`) | `2035ms` (`1000→3030`) | `1413` / `352ms` | **`315ms` (`8us` / `315657us`)** | `52ms` `non_black=1.4% luma=2 ctr=#fafeff` | `39ms` (`2.672→2.711s`) | `360ms` | `after_handoff_swap` (`t=2.459s`) | **有黑闪，时长很短，和之前测试一致** |
+| **A/B 冷启 #1** | `SKIP_HANDOFF=1` | A | `1.82s` (`0.96+0.86`) | **`2030ms`** (`990→3010`) | `996` / `0ms` | 跳过（顺延至 crossfade 首帧） | 跳过 | `308ms` (`2.390→2.698s`) | `623ms` | **`after_crossfade_first_swap`** (`t=2.723s`) | **有黑闪，但时长极短，测试以来最短，几乎不可见全黑帧，更像是屏幕闪烁一下** |
+| **A/B 冷启 #2** | `SKIP_HANDOFF=1` | A | `1.82s` (`0.97+0.85`) | **`2003ms`** (`960→2950`) | `998` / `0ms` | 跳过（顺延至 crossfade 首帧） | 跳过 | `281ms` (`2.352→2.633s`) | `603ms` | **`after_crossfade_first_swap`** (`t=2.667s`) | **复现了，像屏幕闪烁一下** |
+
+---
+
+## 3. 关键原始日志（Verbatim）
+
+### 3.1 默认模式 — `before_handoff_swap` 原文（含 `tex_ms` 拆分与 `handoff_fb` 回读）
+
+- **OTA 首启（热重启）**：
+  ```text
+  FluxUI disp_trace [t=3.114s pid=250 stage=before_handoff_swap] draw_ms=1012 tex_ms=1010 (bind=7us upload=1010024us) finish_ms=1 readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+  ```
+- **默认冷启 #1**：
+  ```text
+  FluxUI disp_trace [t=2.404s pid=215 stage=before_handoff_swap] draw_ms=330 tex_ms=328 (bind=7us upload=328154us) finish_ms=1 readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+  ```
+- **默认冷启 #2**：
+  ```text
+  FluxUI disp_trace [t=2.425s pid=212 stage=before_handoff_swap] draw_ms=318 tex_ms=315 (bind=8us upload=315657us) finish_ms=1 readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+  ```
+
+### 3.2 默认模式完整 `boot_timing` / `boot_timing_detail` & `disp_trace` 时间线
+
+#### 默认冷启 #1（`uboot_sd_uhs=sdr104,198,4`）
+```text
+FluxUI disp_trace [t=0.982s pid=215 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.022s pid=215 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.772s pid=215 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.906s pid=215 stage=after_sdl_init] sdl_init_ms=133 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.991s pid=215 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.006s pid=215 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.018s pid=215 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.404s pid=215 stage=before_handoff_swap] draw_ms=330 tex_ms=328 (bind=7us upload=328154us) finish_ms=1 readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.423s pid=215 stage=after_handoff_swap] swap_ms=17 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.622s pid=215 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.489s pid=215 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.490s pid=215 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.804s pid=215 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.809s pid=215 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=970ms uptime_ui=3800ms total=2837ms (pre_ui=14ms fb0=39ms sdl=1403ms canvas=143ms state=2ms assets=0ms audio=0ms sys_web=0ms first_render=50ms crossfade=1182ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1402ms (dlopen=749ms sdl_init=133ms win_ctx=100ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=348ms(draw=330ms[clr=1ms prog=0ms tex=328ms quad=0ms] finish=1ms swap=17ms) first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=4ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+```
+
+#### 默认冷启 #2（`uboot_sd_uhs=sdr104,198,4`）
+```text
+FluxUI disp_trace [t=1.011s pid=212 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.048s pid=212 stage=after_fb0_capture] fb0=Some(non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000) | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.804s pid=212 stage=before_sdl_init] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=1.943s pid=212 stage=after_sdl_init] sdl_init_ms=139 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.026s pid=212 stage=after_create_window] try_gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.042s pid=212 stage=after_gl_context] gles=3 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.053s pid=212 stage=after_gles_init] win=1024x768 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.425s pid=212 stage=before_handoff_swap] draw_ms=318 tex_ms=315 (bind=8us upload=315657us) finish_ms=1 readback_ms=52 handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.459s pid=212 stage=after_handoff_swap] swap_ms=33 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.672s pid=212 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.711s pid=212 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.713s pid=212 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=132[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.032s pid=212 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.036s pid=212 stage=after_clear_fb0] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=1000ms uptime_ui=3030ms total=2035ms (pre_ui=13ms fb0=37ms sdl=1413ms canvas=144ms state=2ms assets=0ms audio=0ms sys_web=1ms first_render=61ms crossfade=360ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=1412ms (dlopen=754ms sdl_init=139ms win_ctx=98ms gles_dlopen=0ms ui_shader=3ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=352ms(draw=318ms[clr=1ms prog=0ms tex=315ms quad=0ms] finish=1ms swap=33ms) first_render=60ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=9ms stage=0ms cover=0ms/0 rest=13ms decl=(img=0ms icon=12ms text=0ms keys=0ms rect=1ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+```
+
+### 3.3 A/B 模式 (`FLUXUI_SKIP_HANDOFF_PRESENT=1`) `handoff_skipped` → `after_crossfade_first_swap` 与 `boot_timing` 原文
+
+#### A/B 冷启 #1（`uboot_sd_uhs=sdr104,198,4`）
+```text
+FluxUI disp_trace [t=2.031s pid=215 stage=handoff_skipped] env=FLUXUI_SKIP_HANDOFF_PRESENT=1 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.390s pid=215 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.698s pid=215 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.723s pid=215 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=3.013s pid=215 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=990ms uptime_ui=3010ms total=2030ms (pre_ui=14ms fb0=39ms sdl=996ms canvas=213ms state=90ms assets=0ms audio=0ms sys_web=1ms first_render=50ms crossfade=623ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=995ms (dlopen=752ms sdl_init=129ms win_ctx=97ms gles_dlopen=0ms ui_shader=6ms(hit) ui_tex=3ms evdev=2ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+```
+
+#### A/B 冷启 #2（`uboot_sd_uhs=sdr104,198,3`）
+```text
+FluxUI disp_trace [t=1.999s pid=215 stage=handoff_skipped] env=FLUXUI_SKIP_HANDOFF_PRESENT=1 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.352s pid=215 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.633s pid=215 stage=before_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.667s pid=215 stage=after_crossfade_first_swap] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI disp_trace [t=2.956s pid=215 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+FluxUI boot_timing: uptime_start=960ms uptime_ui=2950ms total=2003ms (pre_ui=13ms fb0=36ms sdl=998ms canvas=210ms state=85ms assets=0ms audio=0ms sys_web=1ms first_render=52ms crossfade=603ms first_present=0ms)
+FluxUI boot_timing_detail: sdl_open=996ms (dlopen=747ms sdl_init=130ms win_ctx=98ms gles_dlopen=0ms ui_shader=7ms(hit) ui_tex=3ms evdev=2ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=52ms (theme=cover-gallery mode=decl bg=30ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=6ms decl=(img=0ms icon=4ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+```
+
+---
+
+## 4. `dmesg` 关键事件时间戳与回归检查（4 次冷启）
+
+| 轮次 | `drm-logo` 失败 | `vop2_crtc_atomic_enable` | `dw_mipi_dsi_bridge_atomic_enable` | `Clearing BASE_MEM_UNCACHED_GPU` | `WARN_ON`/`Oops`/`panic`/`underrun`/`planes=[NONE]` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 默认冷启 #1 | `0.855s` | `1.135s` | `1.615s` | `2.987s` | **0** |
+| 默认冷启 #2 | `0.850s` | `1.131s` | `1.614s` | `3.017s` | **0** |
+| A/B 冷启 #1 | `0.846s` | `1.126s` | `1.606s` | `2.990s` | **0** |
+| A/B 冷启 #2 | `0.855s` | `1.143s` | `1.626s` | `2.967s` | **0** |
+
+---
+
+## 5. `/sys/block/mmcblk0/stat` 全程采样（硬性红线）
+
+| 采样节点 | `cat /sys/block/mmcblk0/stat` 原文 | 写请求 / 合并 / 扇区 / 耗时 |
+| :--- | :--- | :---: |
+| 1. OTA 前基线（Slot B） | `4268      138    60002      857        0        0        0        0        0     1227      857        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 2. 推送 `.aisupd` 并 `sync` 后 | `4268      138    60002      857        0        0        0        0        0     1227      857        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 3. OTA 后首进 Slot A | `4235       66    56940      819        0        0        0        0        0     1177      819        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 4. OTA 后 `p1` 只读校验完毕 | `4235       66    56940      819        0        0        0        0        0     1177      819        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 5. 默认冷启 #1 | `4206      126    57728      787        0        0        0        0        0     1170      787        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 6. 默认冷启 #2 | `4252      154    60002      847        0        0        0        0        0     1224      847        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 7. 注入临时包装脚本后 | `4252      154    60002      847        0        0        0        0        0     1224      847        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 8. A/B 冷启 #1 | `4264      142    60002      853        0        0        0        0        0     1224      853        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 9. A/B 冷启 #2 | `4189      143    57728      784        0        0        0        0        0     1190      784        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+| 10. 移除临时包装脚本后（最终） | `4189      143    57728      784        0        0        0        0        0     1190      784        0        0        0        0        0        0` | **`0 / 0 / 0 / 0`** |
+
+---
+
+## 6. 根因分析结论与上游建议（供 `Gemini-Web` 拍板）
+
+1. **`tex_ms` 315–328ms 瓶颈完全定位**：冷启 `bind=7–8us`，`upload=315657–328154us`（OTA 热重启 `1010024us`），**99.997%+ 耗时位于首次 `glTexImage2D`**。
+2. **`fb=131` 推上屏前像素正常**：`handoff_fb=non_black=1.4% luma=2 ctr=#fafeff tl=#000000 bl=#000000`（与 `fb0` 捕获 `non_black=1.4% luma=2 ctr=#ecf2f8` 一致，**非全黑**；中心像素 `#ecf2f8` → `#fafeff` 有轻微色偏，可顺带核查）。
+3. **A/B 铁证确认跳过 `handoff_present` 大幅改善黑闪**：
+   - 默认模式下，`after_handoff_swap` 过早把 `fb=129[fbcon]` 切给 `fb=131[fluxui]`，任何发生在其后、`crossfade` 前的抖动（如默认冷启 #1 的 `867ms` 空档）都会被放大成肉眼明显变长的黑闪。
+   - A/B 模式 (`FLUXUI_SKIP_HANDOFF_PRESENT=1`) 让 `fb=129[fbcon]` 一直稳住到 `before_crossfade_first_swap`，2/2 次均把黑闪压缩到**“几乎不可见全黑帧，仅像屏幕闪烁一下”**的历史最短水平，同时整机 `total` 保持 `2003–2030ms`。
+4. **后续优化建议**：
+   - 将“跳过 `handoff_present`”设为默认（移除临时 `glReadPixels` 52ms 回读开销）。
+   - 调查剩余“单次轻微闪烁”及首次 `glTexImage2D` ~280–328ms 耗时（例如首帧使用 `glTexSubImage2D`/PBO/GBM 直扫，或确认 `fb=129 → fb=131` 首次 KMSDRM page flip / `crossfade` 第 1 帧 alpha=0 行为）。
+   - 顺带排查默认冷启 #1 `after_first_render → before_crossfade_first_swap` 偶发 `867ms` 空档原因（是否在 `crossfade` 启动前的同步等待或资源/GL 操作触发）。
+
+---
+
 # FluxOS Run #372 实机验收回传交接单（Slot A→B OTA + FluxUI PR #129 DRM 显示时间线黑闪定位）
 
 - **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
