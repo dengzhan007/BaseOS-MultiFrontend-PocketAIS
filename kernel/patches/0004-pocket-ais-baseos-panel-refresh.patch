@@ -34,17 +34,19 @@ mHz sysfs ABI:
  }
  
 +extern void baseos_panel_refresh_bind(struct drm_crtc *crtc, struct clk *dclk, u16 htotal, u16 vtotal);
-+extern void baseos_panel_refresh_apply_during_enable(struct drm_crtc *crtc);
++extern unsigned long baseos_panel_refresh_dclk_hz(struct drm_crtc *crtc, unsigned long stock_hz);
 +
  static void vop2_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_crtc_state *old_state)
  {
  	struct vop2_video_port *vp = to_vop2_video_port(crtc);
 @@ -8775,6 +8778,8 @@
- 		rockchip_drm_dclk_set_rate(vop2->version, vp->dclk,
- 					   adjusted_mode->crtc_clock * 1000);
+-		rockchip_drm_dclk_set_rate(vop2->version, vp->dclk,
+-					   adjusted_mode->crtc_clock * 1000);
++		rockchip_drm_dclk_set_rate(vop2->version, vp->dclk,
++					   vp->id == 0 ?
++					   baseos_panel_refresh_dclk_hz(crtc, adjusted_mode->crtc_clock * 1000) :
++					   adjusted_mode->crtc_clock * 1000);
  	}
-+	if (vp->id == 0)
-+		baseos_panel_refresh_apply_during_enable(crtc);
  
  	if (vp_data->feature & VOP_FEATURE_OVERSCAN)
  		vop2_post_config(crtc);
@@ -59,7 +61,7 @@ mHz sysfs ABI:
  static int vop2_zpos_cmp(const void *a, const void *b)
 --- /dev/null
 +++ b/drivers/gpu/drm/rockchip/baseos_panel_refresh.c
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,572 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * FluxOS / BaseOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
@@ -109,6 +111,7 @@ mHz sysfs ABI:
 +	struct clk *vpll;
 +	unsigned long stock_dclk_hz;
 +	unsigned long stock_vpll_hz;
++	unsigned long target_dclk_hz;
 +	unsigned long target_vpll_hz;
 +	unsigned int div;
 +	u16 htotal;
@@ -146,21 +149,21 @@ mHz sysfs ABI:
 +}
 +
 +/*
-+ * Called from vop2_crtc_atomic_enable() right after rockchip_drm_dclk_set_rate()
-+ * while VOP2 VP0 is still in standby and DW-MIPI-DSI bridge is disabled.
++ * Called from vop2_crtc_atomic_enable() directly as the rate argument to
++ * rockchip_drm_dclk_set_rate() so pll_vpll locks ONCE at the exact target
++ * pixel clock while VOP2 VP0 is in standby and DW-MIPI-DSI is disabled.
 + * Lock-free (READ_ONCE) so it can never deadlock with g_panel.lock.
 + */
-+void baseos_panel_refresh_apply_during_enable(struct drm_crtc *crtc)
++unsigned long baseos_panel_refresh_dclk_hz(struct drm_crtc *crtc, unsigned long stock_hz)
 +{
-+	unsigned long target;
++	unsigned long target_dclk;
 +
 +	if (!READ_ONCE(g_panel.bound) || READ_ONCE(g_panel.crtc) != crtc)
-+		return;
-+	target = READ_ONCE(g_panel.target_vpll_hz);
-+	if (!target || !g_panel.vpll)
-+		return;
-+	if (clk_get_rate(g_panel.vpll) != target)
-+		clk_set_rate(g_panel.vpll, target);
++		return stock_hz;
++	target_dclk = READ_ONCE(g_panel.target_dclk_hz);
++	if (!target_dclk)
++		return stock_hz;
++	return target_dclk;
 +}
 +
 +/*
@@ -221,35 +224,39 @@ mHz sysfs ABI:
 +	return ret;
 +}
 +
-+static int panel_apply_vpll_rate(unsigned long target_vpll_hz, bool clear_revert)
++static int panel_apply_rate(unsigned long target_dclk_hz, unsigned long target_vpll_hz,
++			    bool clear_revert)
 +{
 +	struct drm_crtc *crtc;
-+	unsigned long old_target;
++	unsigned long old_dclk, old_vpll;
 +	int ret;
 +
 +	mutex_lock(&g_panel.lock);
-+	if (!g_panel.bound || !g_panel.vpll || !g_panel.crtc) {
++	if (!g_panel.bound || !g_panel.dclk || !g_panel.vpll || !g_panel.crtc) {
 +		mutex_unlock(&g_panel.lock);
 +		return -ENODEV;
 +	}
 +	if (clear_revert)
 +		g_panel.revert_pending = false;
 +
-+	if (clk_get_rate(g_panel.vpll) == target_vpll_hz &&
-+	    READ_ONCE(g_panel.target_vpll_hz) == target_vpll_hz) {
++	if (clk_get_rate(g_panel.dclk) == target_dclk_hz &&
++	    READ_ONCE(g_panel.target_dclk_hz) == target_dclk_hz) {
 +		mutex_unlock(&g_panel.lock);
 +		return 0;
 +	}
 +
-+	old_target = g_panel.target_vpll_hz;
++	old_dclk = g_panel.target_dclk_hz;
++	old_vpll = g_panel.target_vpll_hz;
 +	crtc = g_panel.crtc;
++	WRITE_ONCE(g_panel.target_dclk_hz, target_dclk_hz);
 +	WRITE_ONCE(g_panel.target_vpll_hz, target_vpll_hz);
 +	mutex_unlock(&g_panel.lock);
 +
 +	ret = panel_trigger_modeset_relock(crtc);
 +	if (ret) {
 +		mutex_lock(&g_panel.lock);
-+		WRITE_ONCE(g_panel.target_vpll_hz, old_target);
++		WRITE_ONCE(g_panel.target_dclk_hz, old_dclk);
++		WRITE_ONCE(g_panel.target_vpll_hz, old_vpll);
 +		mutex_unlock(&g_panel.lock);
 +	}
 +	return ret;
@@ -257,13 +264,14 @@ mHz sysfs ABI:
 +
 +static void panel_revert_work_fn(struct work_struct *work)
 +{
-+	unsigned long stock_vpll = 0;
++	unsigned long stock_dclk = 0, stock_vpll = 0;
 +	unsigned int stock_mhz = 0;
 +	bool should_revert;
 +
 +	mutex_lock(&g_panel.lock);
 +	should_revert = g_panel.bound && g_panel.revert_pending;
 +	if (should_revert) {
++		stock_dclk = g_panel.stock_dclk_hz;
 +		stock_vpll = g_panel.stock_vpll_hz;
 +		stock_mhz = g_panel.stock_mhz;
 +	}
@@ -272,7 +280,7 @@ mHz sysfs ABI:
 +	if (should_revert && stock_vpll) {
 +		pr_info("baseos_panel: auto-reverting refresh rate to stock %u mHz\n",
 +			stock_mhz);
-+		panel_apply_vpll_rate(stock_vpll, true);
++		panel_apply_rate(stock_dclk, stock_vpll, true);
 +	}
 +}
 +
@@ -283,6 +291,7 @@ mHz sysfs ABI:
 +		mutex_lock(&g_panel.lock);
 +		if (g_panel.bound && g_panel.stock_vpll_hz) {
 +			/* DRM suspend will disable CRTC; resume enable will restore stock_vpll_hz. */
++			WRITE_ONCE(g_panel.target_dclk_hz, g_panel.stock_dclk_hz);
 +			WRITE_ONCE(g_panel.target_vpll_hz, g_panel.stock_vpll_hz);
 +			g_panel.revert_pending = false;
 +		}
@@ -296,6 +305,7 @@ mHz sysfs ABI:
 +	cancel_delayed_work_sync(&g_panel.revert_work);
 +	mutex_lock(&g_panel.lock);
 +	if (g_panel.bound && g_panel.stock_vpll_hz) {
++		WRITE_ONCE(g_panel.target_dclk_hz, g_panel.stock_dclk_hz);
 +		WRITE_ONCE(g_panel.target_vpll_hz, g_panel.stock_vpll_hz);
 +		g_panel.revert_pending = false;
 +	}
@@ -318,7 +328,7 @@ mHz sysfs ABI:
 +{
 +	unsigned int req_mhz, min_lim, max_lim, stock_mhz, div;
 +	u64 frame_pixels, target_dclk_hz, target_vpll_hz;
-+	unsigned long stock_vpll_hz;
++	unsigned long stock_dclk_hz, stock_vpll_hz;
 +	int ret;
 +
 +	ret = kstrtouint(buf, 10, &req_mhz);
@@ -340,19 +350,20 @@ mHz sysfs ABI:
 +	}
 +
 +	stock_mhz = g_panel.stock_mhz;
++	stock_dclk_hz = g_panel.stock_dclk_hz;
 +	stock_vpll_hz = g_panel.stock_vpll_hz;
 +	frame_pixels = g_panel.frame_pixels;
 +	div = g_panel.div;
 +	mutex_unlock(&g_panel.lock);
 +
 +	if (req_mhz == stock_mhz) {
-+		ret = panel_apply_vpll_rate(stock_vpll_hz, true);
++		ret = panel_apply_rate(stock_dclk_hz, stock_vpll_hz, true);
 +		return ret ? ret : count;
 +	}
 +
 +	target_dclk_hz = DIV_ROUND_CLOSEST_ULL((u64)req_mhz * frame_pixels, 1000ULL);
 +	target_vpll_hz = target_dclk_hz * (u64)div;
-+	ret = panel_apply_vpll_rate((unsigned long)target_vpll_hz, false);
++	ret = panel_apply_rate((unsigned long)target_dclk_hz, (unsigned long)target_vpll_hz, false);
 +	if (ret)
 +		return ret;
 +
@@ -465,7 +476,7 @@ mHz sysfs ABI:
 +			   const char *buf, size_t count)
 +{
 +	unsigned int val;
-+	unsigned long stock_vpll_hz = 0;
++	unsigned long stock_dclk_hz = 0, stock_vpll_hz = 0;
 +	int ret = kstrtouint(buf, 10, &val);
 +
 +	if (ret)
@@ -474,12 +485,14 @@ mHz sysfs ABI:
 +		cancel_delayed_work_sync(&g_panel.revert_work);
 +		mutex_lock(&g_panel.lock);
 +		g_panel.revert_ms = BASEOS_DEF_REVERT_MS;
-+		if (g_panel.bound)
++		if (g_panel.bound) {
++			stock_dclk_hz = g_panel.stock_dclk_hz;
 +			stock_vpll_hz = g_panel.stock_vpll_hz;
++		}
 +		mutex_unlock(&g_panel.lock);
 +		if (!stock_vpll_hz)
 +			return -ENODEV;
-+		ret = panel_apply_vpll_rate(stock_vpll_hz, true);
++		ret = panel_apply_rate(stock_dclk_hz, stock_vpll_hz, true);
 +		if (ret)
 +			return ret;
 +	}
@@ -591,6 +604,7 @@ mHz sysfs ABI:
 +	g_panel.vpll = parent;
 +	g_panel.stock_dclk_hz = dclk_hz;
 +	g_panel.stock_vpll_hz = vpll_hz;
++	WRITE_ONCE(g_panel.target_dclk_hz, dclk_hz);
 +	WRITE_ONCE(g_panel.target_vpll_hz, vpll_hz);
 +	g_panel.div = div;
 +	g_panel.htotal = htotal;
