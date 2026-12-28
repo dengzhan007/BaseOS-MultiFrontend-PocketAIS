@@ -558,9 +558,10 @@ static int step_wheel_toward(int cur, int target) {
 	return (cw <= ccw) ? ((cur + 1) % 6) : ((cur + 5) % 6);
 }
 
-static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int mid, int treb) {
+static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int mid, int treb, int locked_mode) {
 	uint64_t t = now_ms();
 	lvl = clamp_int(lvl, 0, 100);
+	bool lock_color = (locked_mode >= 1 && locked_mode <= 7);
 
 	if (!ctx->audio_active) {
 		ctx->pre_audio_mode = (ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF)
@@ -589,8 +590,9 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 	if (ctx->env < 10.0) {
 		if (ctx->quiet_since_ms == 0) ctx->quiet_since_ms = t;
 		if (t - ctx->quiet_since_ms >= 1500) {
-			if (!ctx->audio_breathing) {
-				int bm = static_to_breath(k_wheel_modes[ctx->wheel_idx]);
+			int base_mode = lock_color ? locked_mode : k_wheel_modes[ctx->wheel_idx];
+			int bm = static_to_breath(base_mode);
+			if (!ctx->audio_breathing || ctx->cur_mode != bm) {
 				led_set_mode_bri(ctx, bm, 1, 2, false);
 				ctx->audio_breathing = true;
 			}
@@ -608,31 +610,37 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 	else if (ctx->env < 78.0) bri = 3;
 	else bri = 4;
 
-	/* Pick target hue on the 6-step color wheel, stepping only 1 adjacent hue at a time */
-	if (has_bands) {
-		bass = clamp_int(bass, 0, 100);
-		mid  = clamp_int(mid, 0, 100);
-		treb = clamp_int(treb, 0, 100);
-		if (bass >= mid + 10 && bass >= treb + 10) {
-			ctx->target_wheel_idx = (bass >= 75) ? 0 : 5; /* Red / Magenta */
-		} else if (mid >= bass + 6 && mid >= treb + 6) {
-			ctx->target_wheel_idx = (mid >= 70) ? 1 : 2;  /* Yellow / Green */
-		} else if (treb >= bass + 10 && treb >= mid + 10) {
-			ctx->target_wheel_idx = (treb >= 75) ? 4 : 3; /* Blue / Cyan */
-		}
+	int mode;
+	if (lock_color) {
+		mode = locked_mode;
 	} else {
-		if (((double)lvl - ctx->prev_env >= 18.0) && (t - ctx->last_beat_ms >= 350)) {
-			ctx->target_wheel_idx = (ctx->wheel_idx + 1) % 6;
-			ctx->last_beat_ms = t;
+		/* Pick target hue on the 6-step color wheel, stepping only 1 adjacent hue at a time */
+		if (has_bands) {
+			bass = clamp_int(bass, 0, 100);
+			mid  = clamp_int(mid, 0, 100);
+			treb = clamp_int(treb, 0, 100);
+			if (bass >= mid + 10 && bass >= treb + 10) {
+				ctx->target_wheel_idx = (bass >= 75) ? 0 : 5; /* Red / Magenta */
+			} else if (mid >= bass + 6 && mid >= treb + 6) {
+				ctx->target_wheel_idx = (mid >= 70) ? 1 : 2;  /* Yellow / Green */
+			} else if (treb >= bass + 10 && treb >= mid + 10) {
+				ctx->target_wheel_idx = (treb >= 75) ? 4 : 3; /* Blue / Cyan */
+			}
+		} else {
+			if (((double)lvl - ctx->prev_env >= 18.0) && (t - ctx->last_beat_ms >= 350)) {
+				ctx->target_wheel_idx = (ctx->wheel_idx + 1) % 6;
+				ctx->last_beat_ms = t;
+			}
 		}
+
+		if (ctx->wheel_idx != ctx->target_wheel_idx && (t - ctx->last_hue_step_ms >= 180)) {
+			ctx->wheel_idx = step_wheel_toward(ctx->wheel_idx, ctx->target_wheel_idx);
+			ctx->last_hue_step_ms = t;
+		}
+
+		mode = k_wheel_modes[ctx->wheel_idx];
 	}
 
-	if (ctx->wheel_idx != ctx->target_wheel_idx && (t - ctx->last_hue_step_ms >= 180)) {
-		ctx->wheel_idx = step_wheel_toward(ctx->wheel_idx, ctx->target_wheel_idx);
-		ctx->last_hue_step_ms = t;
-	}
-
-	int mode = k_wheel_modes[ctx->wheel_idx];
 	if (mode == ctx->cur_mode && bri == ctx->cur_bri) return;
 	if (t - ctx->last_stream_tx_ms < 25) return;
 
@@ -953,8 +961,27 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 		clear_pending_breath(ctx);
 		clear_test_switch(ctx);
 		int n = sscanf(cmd, "%*s %d %d %d %d", &a, &b, &c, &d);
-		if (n == 1) handle_audio(ctx, a, 0, 0, 0, 0);
-		else if (n >= 4) handle_audio(ctx, a, 1, b, c, d);
+		if (n == 1) handle_audio(ctx, a, 0, 0, 0, 0, 0);
+		else if (n >= 4) handle_audio(ctx, a, 1, b, c, d, 0);
+		return;
+	}
+	if (!strcasecmp(verb, "audio_bri")) {
+		if (ctx->boot_fx_state != BOOT_FX_NONE) return;
+		clear_pending_breath(ctx);
+		clear_test_switch(ctx);
+		int n = sscanf(cmd, "%*s %d %63s", &a, arg1);
+		if (n >= 1) {
+			int m = (n >= 2) ? parse_mode_name(arg1) : -1;
+			if (m >= 17 && m <= 23) m -= 16; /* normalize breath_<color> -> static 1..7 */
+			if (m < 1 || m > 7) {
+				if (ctx->cur_mode >= 1 && ctx->cur_mode <= 7) m = ctx->cur_mode;
+				else if (ctx->cur_mode >= 17 && ctx->cur_mode <= 23) m = ctx->cur_mode - 16;
+				else if (ctx->last_active_mode >= 1 && ctx->last_active_mode <= 7) m = ctx->last_active_mode;
+				else if (ctx->last_active_mode >= 17 && ctx->last_active_mode <= 23) m = ctx->last_active_mode - 16;
+				else m = DEFAULT_MODE_ID;
+			}
+			handle_audio(ctx, a, 0, 0, 0, 0, m);
+		}
 		return;
 	}
 	if (!strcasecmp(verb, "beat")) {
