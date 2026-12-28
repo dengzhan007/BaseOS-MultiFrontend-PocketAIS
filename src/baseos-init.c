@@ -916,13 +916,13 @@ int main(int argc, char **argv)
 	utimensat(AT_FDCWD, "/dev/input", input_ts, 0);
 
 	/* 2. Mount /usr/lib squashfs if present and not already mounted, then
-	 * sequentially warm the boot-sorted front 16 MiB (LZ4-HC) in background. */
+	 * sequentially warm the boot-sorted front 24 MiB (LZ4-HC) in background. */
 	const char *usr_lib_image = "/usr/share/baseos/usr-lib.sqfs";
 	struct stat img_st;
 	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
 	    !is_mountpoint("/usr/lib")) {
 		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
-			spawn_readahead(usr_lib_image, 16u * 1024u * 1024u);
+			spawn_readahead(usr_lib_image, 24u * 1024u * 1024u);
 		} else {
 			kmsg_log("baseos: failed to mount usr-lib.sqfs");
 		}
