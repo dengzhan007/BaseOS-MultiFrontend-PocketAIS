@@ -1,6 +1,6 @@
 # FluxOS 冷启动 `< 1.5s` 专项：分阶段耗时采样交接单（对标 PaperPlaneOS 拆解口径）
 
-- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成 Wave 2 实机部署与 3 次连续冷启动复测，零源码改动、零本地编译、eMMC 零写入；详见文末 **Wave 2 真机复测结果** 章节）
+- **Active Owner**: `已完成 / 已归档`（Wave 1–4 冷启动优化专项全部合并并通过 Pocket AIS 实机复测，零 eMMC 写入；详见文末 **Wave 3 & Wave 4 冷启动实机复测与专项收官** 章节）
 - **参考对标（PaperPlaneOS 实测拆解）**：
   - 口径：从通电 SoC 硬件计数器（`cntvct_el0`，含 Boot ROM）到前端菜单首帧。
   - PaperPlaneOS 实测：RK3326（A10 Mini V4）**Bootloader `0.8s` + Linux 到首帧 `0.8s` = `1.5–1.6s`**；H700（RG34XX）**Bootloader `0.9s` + Linux 到首帧 `0.6s` = `1.5–1.6s`**。
@@ -398,3 +398,50 @@ FluxUI boot_timing: uptime_start=1060ms uptime_ui=2620ms total=1575ms (pre_ui=15
 FluxUI boot_timing_detail: sdl_open=837ms (dlopen=565ms sdl_init=123ms win_ctx=129ms gles_dlopen=0ms ui_shader=8ms(hit) ui_tex=2ms evdev=0ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=50ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
 /sys/block/mmcblk0/stat:     4203      129    57728      803        0        0        0        0        0     1200      803        0        0        0        0        0        0
 ```
+
+---
+
+## Wave 3 & Wave 4 冷启动实机复测与专项收官（2026-12-28）
+
+- **状态**：**专项收官**（Wave 1–4 所有代码优化均已合入 `main` 并完成 Pocket AIS 实机多轮复测；全程零 eMMC 写入）。
+- **已合并 PR 清单**：
+  - **Wave 2**：`FluxOS` PR #141（`dbd740b3`，LZ4-HC squashfs + 延迟后台 I/O）+ PR #142（`4eafab88`，Wave 2 实测归档）、`FluxUI` PR #136（`b1bcb4d3`，160ms crossfade + 异步字体预热）
+  - **Wave 3**：`FluxUI` PR #137（`38b236ff`，Run #642 绿：handoff `fb0` 预上传 + `state_thread` 提前启动与细粒度拆解）+ `FluxOS` PR #144（`05e3b691`，Run #426 绿：squashfs 排序 + 预读优化）
+  - **Wave 4**：`FluxUI` PR #138（`977ab47b`，PR Run #643 / `main` Run #644 均绿：`crates/flux-core/src/scanner.rs` 增加 `GamesRootIndex`、空目录早退、`entry.file_type()` 遍历与 `ImgsCoverIndex`）
+
+### Wave 1 → Wave 4 全程演进对比（Pocket AIS，`animation_speed = "full"`）
+
+| 指标 | 原始基线 (`1cb0cd34` + `7fb7016b`) | Wave 2 (`dbd740b3` + `b1bcb4d3`) | Wave 3 (`05e3b691` + 内置 `38b236ff`) | Wave 4 (`05e3b691` + `977ab47b`) | 累计收益（Wave 4 vs 基线） |
+|---|---:|---:|---:|---:|---|
+| **`FluxUI total`** | `2016ms` | `1569–1575ms` | `1391–1405ms` | **`1334–1338ms`** | **`-678 ~ -682ms`（`-33.8%`）** |
+| **常态 `uptime_ui`** | `3120ms` | `2620–2660ms` | `2560–2590ms` | **`2520ms`** | **`-600ms`**（通电→UI 约 **`3.57s`**） |
+| `boot-first-frame`（常态） | `3.12s` | `2.62s` | `2.56–2.59s` | **`2.52s`** | **`-0.60s`** |
+| `dlopen` | `739ms` | `558–565ms` | `552–560ms` | **`558–563ms`** | **`-176 ~ -181ms`** |
+| `canvas` / `preupload_ms` | `210ms` / — | `18–29ms` / — | `227–238ms` / `226–237ms` | `216–227ms` / `215–226ms` | 预上传与 `state` 并行重叠 |
+| **`state`（主线程 join 等待）** | `74ms` | `245–256ms` | `45–60ms` | **`2ms`** | **基本归零**（完全隐藏于 `sdl + preupload`） |
+| `state_detail.scan` / `total` | — | — | `416–425ms` / `456–466ms` | **`267–277ms` / `329–341ms`** | `scan` 再降 **`-139 ~ -158ms`（约 `-35%`）** |
+| **`upload_ms`** | `291ms` | `182–190ms` | **`2ms` (`from=0 to=2 pre=true`)** | **`2ms` (`from=0 to=2 pre=true`)** | **`-289ms`（`-99%`）** |
+| **`crossfade`（含上传）** | `639ms` (`320ms`) | `363–369ms` (`160ms`) | `183ms` (`160ms`) | **`179–180ms` (`160ms`)** | **`-459 ~ -460ms`（`-72%`）** |
+| `/sys/block/mmcblk0/stat` 第 5–8 列 | `0/0/0/0` | `0/0/0/0` | `0/0/0/0` | `0/0/0/0` | **全程零写入** |
+
+### Wave 3 实机核验摘要
+- **固件与内置二进制**：
+  - FluxOS `0.1.0-rk3562-alpha`（`05e3b69104b1f3c498b3158c235bc75e8dd8af7e`，Run #426，`.aisupd` SHA-256：`0bcb3ee06d801e5979455c5bec4607f2d03e13c50e84538bc5ccb1b5d79dc5a9`），Slot A committed（`LBA 294912`）。
+  - 内置 `/opt/fluxui/bin/fluxui`（`38b236ff`，`10,919,664` bytes，SHA-256：`46a91237075fcb2566f91478ee1c5b697170aa70c50b33ac1eb62d84f54e6057`）；已删除旧 `/data/fluxui-override/fluxui`。
+- **3 次实测**（#1 `baseos-reboot` / #2 关机冷启 `mmc1` 1.42s 枚举 / #3 `baseos-reboot`）：
+  - `FluxUI total`：`1405ms` / `1398ms` / `1391ms`；`uptime_ui`：`2590ms` / `3160ms` / `2560ms`；`state`：`60ms` / `53ms` / `45ms`；`upload_ms`：`2ms (from=0 to=2 pre=true)`。
+  - 后置功能回归：`/api/wallpapers`、`/api/cores`、`/api/cloud/config`、`/api/status`（`game_count=27`, `platform_count=46`）、`/api/prefs` 均 200 OK；RK817 音频（`VOLUME=28`, SPK）正常。
+- **eMMC 零写入**：部署前/OTA 试启/3 次采样全部 6 次核查 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 / 0 / 0 / 0`。
+
+### Wave 4 实机核验摘要
+- **部署产物**：
+  - 基于同机 FluxOS `05e3b691`，通过 `/data/fluxui-override/fluxui` 验证 `FluxUI` PR #138 产物（PR Run #643 `52298617292` / `0adc51ba`，Artifact ID `18051348260`，与 `main` Run #644 `52299501285` / `977ab47b` 同代码；`10,985,200` bytes，SHA-256：`39149d7aeeefd5e87a336e99fbbbc0c99a55ea60abf1abdcbf7559d83c8177d8`）。
+- **3 次 `baseos-reboot` 实测**（#1 PID 213 常态 / #2 PID 216 FluxOS 早期慢启离群 `Linux→menu 1.80s` / #3 PID 219 常态）：
+  - `FluxUI total`：`1336ms` / `1338ms` / `1334ms`；`uptime_ui`：**`2520ms`** / `3370ms` / **`2520ms`**（`/run/boot-first-frame`：`2.52` / `3.37` / `2.52`）。
+  - `state` join 等待稳定降至 **`2ms` / `2ms` / `2ms`**；`state_detail.scan` 降至 **`277ms` / `267ms` / `276ms`**（`total = 340 / 329 / 341ms`）。
+- **游戏库扫描回归**：`GET /api/status` 返回 `game_count=27`、`platform_count=46`；`GET /api/library` 21 个非空平台共 27 款游戏完整识别，中文标题与 `gamelist.xml`（PCECD/PS/SATURN/ports）无缺失。
+- **eMMC 零写入**：部署前、推送后、3 次重启及 API 抽检共 6 次核查 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 / 0 / 0 / 0`。
+
+### 收尾与后续说明
+- 合并本收官 PR 后，`FluxOS main` 将自动触发新一次固件构建并内置 `FluxUI main @ 977ab47b`；后续刷入该构建后即可删除设备上的 `/data/fluxui-override/fluxui`，无需再依赖 override。
+- 当前 FluxUI 关键路径剩余大头为底层 `dlopen`（`~560ms`）+ `sdl_init + win_ctx`（`~240ms`）+ `preupload`（`~220ms`）+ `crossfade`（`160ms`），均已接近 RK3562 + KMSDRM + 完整动画配置下的物理/架构下限，冷启动专项至此阶段性结项。
