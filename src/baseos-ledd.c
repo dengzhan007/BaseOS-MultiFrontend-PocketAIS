@@ -164,6 +164,9 @@ typedef struct {
 	int inited;
 	int cur_mode;
 	int cur_bri;
+	int last_active_mode;
+	int pre_audio_mode;
+	int pre_audio_bri;
 	uint64_t mode_start_ms;
 
 	/* Saved persistent config */
@@ -400,6 +403,9 @@ static void led_set_mode_bri(led_ctx_t *ctx, int mode_id, int bri, int repeat, b
 		uart_send_byte(ctx, (uint8_t)mode_id, repeat);
 		ctx->cur_mode = mode_id;
 	}
+	if (mode_id >= 1 && mode_id != MODE_OFF && !ctx->audio_active) {
+		ctx->last_active_mode = mode_id;
+	}
 }
 
 static void pending_breath_tick(led_ctx_t *ctx) {
@@ -557,6 +563,12 @@ static void handle_audio(led_ctx_t *ctx, int lvl, int has_bands, int bass, int m
 	lvl = clamp_int(lvl, 0, 100);
 
 	if (!ctx->audio_active) {
+		ctx->pre_audio_mode = (ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF)
+		                      ? ctx->cur_mode
+		                      : ((ctx->last_active_mode > 0 && ctx->last_active_mode != MODE_OFF)
+		                         ? ctx->last_active_mode : ctx->cfg_mode);
+		ctx->pre_audio_bri = (ctx->cur_bri >= 1 && ctx->cur_bri <= BRI_MAX)
+		                     ? ctx->cur_bri : ctx->cfg_bri;
 		ctx->audio_active = true;
 		ctx->audio_breathing = false;
 		ctx->env = lvl;
@@ -899,7 +911,10 @@ static void handle_command(led_ctx_t *ctx, char *cmd) {
 			} else {
 				int m = (ctx->pending_breath_mode > 0)
 				        ? ctx->pending_breath_mode
-				        : ((ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF) ? ctx->cur_mode : ctx->cfg_mode);
+				        : ((ctx->cur_mode > 0 && ctx->cur_mode != MODE_OFF)
+				           ? ctx->cur_mode
+				           : ((ctx->last_active_mode > 0 && ctx->last_active_mode != MODE_OFF)
+				              ? ctx->last_active_mode : ctx->cfg_mode));
 				if (m == MODE_OFF) m = DEFAULT_MODE_ID;
 				clear_pending_breath(ctx);
 				clear_test_switch(ctx);
@@ -1141,10 +1156,17 @@ static int run_daemon(void) {
 				breath_resync_tick(&ctx);
 			}
 			if (pr == 0 && ctx.audio_active) {
-				/* Auto-restore user's saved static mode after 3s of audio silence */
+				/* Auto-restore pre-audio mode after 3s of audio silence instead of stale /data/led.conf */
 				if (now_ms() - ctx.last_audio_ms >= 3000) {
 					clear_pending_breath(&ctx);
-					apply_saved(&ctx);
+					ctx.audio_active = false;
+					ctx.audio_breathing = false;
+					if (ctx.pre_audio_mode > 0 && ctx.pre_audio_mode != MODE_OFF) {
+						int rb = clamp_int(ctx.pre_audio_bri > 0 ? ctx.pre_audio_bri : ctx.cfg_bri, 1, BRI_MAX);
+						led_set_mode_bri(&ctx, ctx.pre_audio_mode, rb, 3, true);
+					} else {
+						apply_saved(&ctx);
+					}
 				}
 			}
 		}
