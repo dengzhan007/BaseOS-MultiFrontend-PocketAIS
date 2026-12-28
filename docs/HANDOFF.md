@@ -1,3 +1,189 @@
+# FluxOS Run #378 联合真机诊断回传交接单（方案 B：3s 延迟隔离单闪归属 + 方案 C：偶发慢冷启排查）
+
+- **Active Owner**: `Gemini-Web`（`Antigravity` 已完成零编译、零刷机联合诊断并回传；**未合并 PR**）
+- **目标构建**：FluxOS `main` Run #378（Slot B，`BASEOS_BUILD=bdd5a46184df8872992681552371ec0eea178db7`）
+- **目标设备**：Pocket AIS（RK3562，TF 卡系统盘 `/dev/mmcblk1`）
+- **诊断日期**：`2026-12-28`
+- **硬性约束核验**：
+  - 全程**零编译、零刷机、零直接推送 `main`**，未触碰/写入内置 eMMC `/dev/mmcblk0*`。
+  - 方案 B 临时延迟注入通过 `/data/fluxui-override/fluxui`（位于 TF 卡 `/dev/mmcblk1p3`）实现，**未修改 rootfs `/usr/sbin/frontend-session`**；测试后已 `rm -f /data/fluxui-override/fluxui && sync` 并验证还原干净（仅剩历史 `fluxui.run351.bak`，`/proc/$(pidof fluxui)/environ` 确认无 `FLUXUI_BIN_OVERRIDE`）。
+  - 全程 **5 次**采样 `/sys/block/mmcblk0/stat`（基线 / 方案 B / 方案 C #1–#3），第 5–8 列（写请求 / 合并 / 扇区 / 耗时）全部严格为 **`0 / 0 / 0 / 0`**。
+
+---
+
+## 核心结论汇总
+
+| 诊断项 | 结论 | 关键证据 |
+| :--- | :--- | :--- |
+| **方案 B：最后一下极短单闪归属** | **100% 锁定：现象 2（SDL2 KMSDRM 首次切 FB 侧）** | 在 `fluxui` 前注入纯 `sleep 3` 后，用户肉眼确认**前 3+ 秒 bootlogo 全程纹丝不动**，仅在 `DIAG_DELAY_END` 后、紧贴 UI 淡入前那一瞬间出现极短单闪。完全排除内核 `vop2_crtc_atomic_enable`、`dw_mipi_dsi_bridge_atomic_enable`、`baseos-init`、`mmc2`、`ewdbd`。 |
+| **方案 C：偶发慢冷启（`uptime_start=1810ms`）** | **本轮 3/3 未复现（全部快冷启 `980–990ms`），但定位到强历史相关性与两项重要线索** | 1) 方案 C 3 次干净冷启 `uptime_start=990 / 990 / 980ms`、`Startup=1.82–1.83s`（`0.85–0.87s Linux to menu`），`uboot_sd_uhs` 覆盖 `sdr104,198,3` / `198,5` / `198,10` 均快启，**排除 U-Boot TF UHS 调谐重试次数**。<br>2) `baseos-boot.log` 显示近 5 轮 OTA 的全部 `1.53–3.70s` 慢启动尖峰**几乎全部出现在 OTA 确认首启或 OTA 后第 1 次冷启**（稳态冷启稳定 `0.83–0.88s`）。<br>3) 方案 B 中 `upload_ms` 从常规 `263–303ms` 升至 **`432ms`**，恰好与 `EXT4-fs (mmcblk0p4): mounted` (`6.311s`) 紧邻 `after_first_render` (`6.324s`) 重叠。 |
+| **临时改动还原 & eMMC 红线** | **`PASS`** | `/data/fluxui-override/` 仅剩原有 `fluxui.run351.bak`；`5/5` 次 `mmcblk0/stat` 写入严格为 **`0 / 0 / 0 / 0`**。 |
+
+---
+
+## 1. 方案 B：3 秒延迟隔离“内核 DSI 单闪” vs “SDL2 KMSDRM 首次切 FB 单闪”
+
+### 1.1 注入与还原方式
+- **注入点**：`/usr/sbin/frontend-session:183` 原生支持 `/data/fluxui-override/fluxui`（`chmod +x`，199 B，纯 LF，无 rootfs 改动）：
+  ```sh
+  #!/bin/sh
+  read -r _u _ < /proc/uptime
+  echo "DIAG_DELAY_START uptime=$_u" > /dev/kmsg
+  sleep 3
+  read -r _u _ < /proc/uptime
+  echo "DIAG_DELAY_END uptime=$_u" > /dev/kmsg
+  exec /opt/fluxui/bin/fluxui "$@"
+  ```
+- **还原核验**：采集完毕后立即执行 `rm -f /data/fluxui-override/fluxui && sync`；`ls -la /data/fluxui-override/` 仅剩既有 `fluxui.run351.bak`；方案 C #1 中检查 `/proc/$(pidof fluxui)/environ` 无任何 `FLUXUI_BIN_OVERRIDE` 残留。
+
+### 1.2 用户视觉观察结果
+- **结论：现象 2（SDL2 KMSDRM 首次切 FB 侧）**
+  - 开机后前 3 秒多 bootlogo **全程纹丝不动**；直到 `sleep 3` 延迟结束、紧贴 UI 淡入前那一瞬间才闪了一下。
+  - 彻底排除开机前 2 秒内内核 `vop2_crtc_atomic_enable`（`1.126s`）、`fb0: rockchipdrmfb`（`1.138s`）、`dw_mipi_dsi_bridge_atomic_enable`（`1.609s`）、`baseos-init`（`1.577–1.785s`）以及延迟期间并发的 `rk817-pmic`（`3.599s`）、`ewdbd`（`3.948s`）、`mmc2` SDIO rescan（`4.207s`）。
+
+### 1.3 方案 B 完整关键时间轴（`CLOCK_MONOTONIC` 对齐）
+
+| `dmesg` (s) | FluxUI `t` (s) | 事件 | 关键状态 / 备注 |
+| ---: | ---: | :--- | :--- |
+| `0.828087` | — | `Booting Linux on physical CPU 0x0000000000` | `uboot_sd_uhs=sdr104,198,3`；`boot-clock-handoff=0.88 0.962 0.884 1.845` |
+| `0.844594` | — | `OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000'` | 既有点 |
+| `1.126047` | — | `vop2_crtc_atomic_enable` | `1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000` |
+| `1.138303` | — | `fb0: rockchipdrmfb frame buffer device` | — |
+| `1.577320` | — | `baseos: rk3562 baseos-init start` | — |
+| `1.608590` | — | `dw_mipi_dsi_bridge_atomic_enable` | `final DSI-Link bandwidth: 408 x 4 Mbps` |
+| `1.784818` | — | `baseos: rk3562 baseos-init done` | — |
+| **`1.849999`** | — | **`DIAG_DELAY_START uptime=0.88`** | 临时 `sleep 3` 开始 |
+| `3.599344` | — | `baseos: rk817-pmic cleared POWER_EN_SAVE0/1` | 延迟期间，画面静止 |
+| `3.948018` | — | `baseos: usb adb (ewdbd) bound to fe500000.usb` | 延迟期间，画面静止 |
+| `4.207458` | — | `mmc2: new ultra high speed SDR104 SDIO card at address 6721` | 延迟期间，画面静止 |
+| **`4.852301`** | — | **`DIAG_DELAY_END uptime=3.89`** | 实际等待 `3.002s` |
+| `4.920304` | `3.957` | `disp_trace stage=run_ui_start` | `fb=129[owner=fbcon,3145728,XR24]`、`bl=200/pwr=0` |
+| `4.967027` | `4.005` | `disp_trace stage=after_fb0_capture` | `non_black=1.4% luma=2 ctr=#ecf2f8 tl=#000000` |
+| `5.723673` | `4.761` | `disp_trace stage=before_sdl_init` | `fb=129`、`bl=200/pwr=0` |
+| `5.859842` | `4.897` | `disp_trace stage=after_sdl_init` | `sdl_init_ms=136`、`fb=129` |
+| `5.943479` | `4.981` | `disp_trace stage=after_create_window` | `try_gles=3`、`fb=129` |
+| `5.957776` | `4.995` | `disp_trace stage=after_gl_context` | `gles=3`、`fb=129` |
+| `5.966688` | — | `mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation` | — |
+| `5.970340` | `5.008` | `disp_trace stage=after_gles_init` | `win=1024x768`、`fb=129` |
+| `5.970901` | `5.009` | `disp_trace stage=handoff_skipped` | `default=keep_fbcon_until_crossfade`、`fb=129` |
+| `6.311230` | — | `EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode` | 与 `after_first_render` / `upload_ms` 紧邻 |
+| `6.323746` | `5.361` | `disp_trace stage=after_first_render` | `fb=129`、**`bl=204/pwr=0`**（从 `200` 变为 `204`） |
+| `6.774204` | `5.812` | `disp_trace stage=before_crossfade_first_swap` | `upload_ms=432 alpha=0.0`、`fb=129` |
+| **`6.796102`** | **`5.834`** | **`disp_trace stage=after_crossfade_first_swap`** | **`swap_ms=21`、`fb=131[owner=fluxui,3145728,XR24]`** |
+| `7.119133` | `6.157` | `disp_trace stage=after_crossfade_or_present` | `crossfade_ms=320`、`fb=133[owner=fluxui,3145728,XR24]` |
+| `7.122933` | `6.161` | `disp_trace stage=after_clear_fb0` | `fb=133` |
+
+- **原始 `boot_timing` / `boot_timing_detail`**：
+  ```text
+  FluxUI boot_timing: uptime_start=3950ms uptime_ui=6150ms total=2213ms (pre_ui=13ms fb0=47ms sdl=1006ms canvas=220ms state=78ms assets=0ms audio=0ms sys_web=1ms first_render=49ms crossfade=795ms first_present=0ms)
+  FluxUI boot_timing_detail: sdl_open=1005ms (dlopen=755ms sdl_init=136ms win_ctx=97ms gles_dlopen=0ms ui_shader=5ms(hit) ui_tex=3ms evdev=1ms gles=3) handoff_present=0ms(draw=0ms[clr=0ms prog=0ms tex=0ms quad=0ms] finish=0ms swap=0ms) first_render=49ms (theme=cover-gallery mode=decl bg=28ms topbar=0ms list=7ms stage=0ms cover=0ms/0 rest=5ms decl=(img=0ms icon=3ms text=0ms keys=0ms rect=2ms pill=0ms ov=0ms) cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)
+  ```
+- **附注观察**：每一轮（基线、方案 B、方案 C #1–#3）在 `handoff_skipped` → `after_first_render` 期间背光值均固定从 `bl=200/pwr=0` 跳至 `bl=204/pwr=0`（虽幅度极小，仅供上游一并知悉）。
+
+### 1.4 方案 B 原始关键 `dmesg` 片段
+```text
+[    0.828087] Booting Linux on physical CPU 0x0000000000 [0x410fd034]
+[    0.844594] OF: fdt: Reserved memory: failed to reserve memory for node 'drm-logo@00000000': base 0x0000000000000000, size 0 MiB
+[    1.126047] rockchip-vop2 ff400000.vop: [drm:vop2_crtc_atomic_enable] Update mode to 1024x768p60, type: 16(if:20, flag:0x0) for vp0 dclk: 61000000
+[    1.138303] rockchip-drm display-subsystem: [drm] fb0: rockchipdrmfb frame buffer device
+[    1.577320] baseos: rk3562 baseos-init start
+[    1.608590] dw-mipi-dsi-rockchip ffb10000.dsi: [drm:dw_mipi_dsi_bridge_atomic_enable] final DSI-Link bandwidth: 408 x 4 Mbps
+[    1.784818] baseos: rk3562 baseos-init done
+[    1.849999] DIAG_DELAY_START uptime=0.88
+[    4.852301] DIAG_DELAY_END uptime=3.89
+[    4.920304] FluxUI disp_trace [t=3.957s pid=211 stage=run_ui_start] crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=200/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    5.966688] mali ff320000.gpu: Clearing BASE_MEM_UNCACHED_GPU flag to avoid MMA violation
+[    6.311230] EXT4-fs (mmcblk0p4): mounted filesystem with ordered data mode. Opts: (null)
+[    6.323746] FluxUI disp_trace [t=5.361s pid=211 stage=after_first_render] ui=non_black=91.0% luma=24 ctr=#161d2c tl=#06090e | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.774204] FluxUI disp_trace [t=5.812s pid=211 stage=before_crossfade_first_swap] upload_ms=432 alpha=0.0 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=129[owner=fbcon,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    6.796102] FluxUI disp_trace [t=5.834s pid=211 stage=after_crossfade_first_swap] swap_ms=21 | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=131[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+[    7.119133] FluxUI disp_trace [t=6.157s pid=211 stage=after_crossfade_or_present] crossfade_ms=320 from_boot_anim=false | crtc=[video_port0:en=1,act=1,mode=1024x768] planes=[Esmart0-win0(video_port0):fb=133[owner=fluxui,3145728,XR24]] fb0_blank= bl=204/pwr=0 conn=[DSI-1:en=enabled,dpms=On]
+```
+
+---
+
+## 2. 方案 C：默认干净状态连续 3 次冷启动（偶发慢冷启排查）
+
+### 2.1 实测对照表（含 Run #378 基线与历史慢冷启参考）
+
+| 轮次 | `uboot_sd_uhs` | `boot-clock-handoff` (pre / post / total) | `uptime_start` | `uptime_ui` | `total` | `sdl` | `crossfade` | `upload_ms` | `swap_ms` | `mmcblk0` 写计数 |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| Run #378 冷启 #1（历史慢例参考） | `sdr104,198,4` | `0.97 + 1.69 = 2.66s` (`baseos-boot.log`) | **`1810ms`** | **`4350ms`** | **`2549ms`** | — | **`1145ms`** | **`771`** | `30` | `0 / 0 / 0 / 0` |
+| 本轮基线（方案 B 前，Slot B） | `sdr104,198,10` | `0.85` (`0.973 + 0.851 = 1.824s`) | `960ms` | `2970ms` | `2020ms` | `984ms` | `625ms` | `263` | `20` | `0 / 0 / 0 / 0` |
+| **方案 B（+3s delay 参考）** | `sdr104,198,3` | `0.88` (`0.962 + 0.884 = 1.845s`) | `3950ms` | `6150ms` | `2213ms` | `1006ms` | `795ms` | **`432`** | `21` | `0 / 0 / 0 / 0` |
+| **方案 C 冷启 #1** | `sdr104,198,3` | `0.86` (`0.966 + 0.867 = 1.833s`) | `990ms` | `3040ms` | `2057ms` | `997ms` | `645ms` | `283` | `18` | `0 / 0 / 0 / 0` |
+| **方案 C 冷启 #2** | `sdr104,198,5` | `0.86` (`0.963 + 0.864 = 1.827s`) | `990ms` | `3010ms` | `2033ms` | `991ms` | `630ms` | `264` | `22` | `0 / 0 / 0 / 0` |
+| **方案 C 冷启 #3** | `sdr104,198,5` | `0.85` (`0.963 + 0.857 = 1.820s`) | `980ms` | `3060ms` | `2084ms` | `996ms` | `673ms` | `303` | `27` | `0 / 0 / 0 / 0` |
+
+### 2.2 方案 C 各轮 `t=0` → `before_sdl_init` 关键 `dmesg` 时间线摘要
+- **冷启 #1**：
+  - `0.832430` `Booting Linux` → `1.130073` `vop2_crtc_atomic_enable` → `1.142422` `fb0` → `1.315509` `mmc0 HS200` → `1.315959` `mmc1 198MHz` → `1.424626` `mmc1 SDR104` → `1.539900` `EXT4-fs (mmcblk1p2)` → `1.589414` `baseos-init start` → `1.609839` `dw_mipi_dsi_bridge_atomic_enable` → `1.655272` `EXT4-fs (mmcblk1p3)` → `1.702165` `FAT-fs (mmcblk1p4)`（`1.731561` 含 `Volume was not properly unmounted` 提示）→ `1.786074` `baseos-init done` (`197ms`) → `1.973383` `run_ui_start (t=1.005s)` → `2.759181` `before_sdl_init (t=1.792s)`
+- **冷启 #2**：
+  - `0.829262` `Booting Linux` → `1.127562` `fb0` / `1.127677` `vop2_crtc_atomic_enable` → `1.308883` `mmc1 198MHz` → `1.315188` `mmc0 HS200` → `1.417952` `mmc1 tuned phase to 95` → `1.417999` `mmc1 SDR104` → `1.97s` 附近 `run_ui_start (t=0.997s)` → `2.748551` `before_sdl_init (t=1.785s)`
+- **冷启 #3**：
+  - `0.829247` `Booting Linux` → `1.127693` `vop2_crtc_atomic_enable` → `1.141049` `fb0` → `1.305162` `mmc1 198MHz` → `1.315053` `mmc0 HS200` → `1.410734` `mmc1 tuned phase to 95` → `1.410779` `mmc1 SDR104` → `1.507595` `EXT4-fs (mmcblk1p2)` → `1.559028` `baseos-init start` → `1.606850` `dw_mipi_dsi_bridge_atomic_enable` → `1.645811` `EXT4-fs (mmcblk1p3)` → `1.693688` `FAT-fs (mmcblk1p4)`（`1.717966` 含 `Volume was not properly unmounted`）→ `1.767442` `baseos-init done` (`208ms`) → `1.961288` `run_ui_start (t=0.996s)`
+
+### 2.3 历史 `baseos-boot.log` 慢冷启规律发现
+本轮 3 次干净冷启均未复现 `uptime_start >= 1300ms`，但回查设备 `/mnt/sdcard/baseos-boot.log` 近 5 轮 OTA 记录发现极强规律：
+```text
+0.87 update: update to 0.1.0-rk3562-alpha confirmed
+4.95 Startup: 1.08 s before Linux, 0.94 s Linux to menu, 2.02 s total (FluxOS)
+0.82 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+5.69 Startup: 0.97 s before Linux, 1.67 s Linux to menu, 2.65 s total (FluxOS)   <-- OTA 后第 1 次冷启
+5.14 Startup: 0.97 s before Linux, 0.87 s Linux to menu, 1.84 s total (FluxOS)
+5.11 Startup: 0.96 s before Linux, 0.84 s Linux to menu, 1.81 s total (FluxOS)
+...
+0.87 update: update to 0.1.0-rk3562-alpha confirmed
+5.55 Startup: 1.07 s before Linux, 1.53 s Linux to menu, 2.60 s total (FluxOS)   <-- OTA 确认首启
+0.83 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+5.13 Startup: 0.97 s before Linux, 0.86 s Linux to menu, 1.83 s total (FluxOS)
+...
+3.63 update: update to 0.1.0-rk3562-alpha confirmed
+7.70 Startup: 1.06 s before Linux, 3.70 s Linux to menu, 4.76 s total (FluxOS)   <-- OTA 确认首启
+1.01 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+5.12 Startup: 0.96 s before Linux, 0.86 s Linux to menu, 1.82 s total (FluxOS)
+...
+0.85 update: update to 0.1.0-rk3562-alpha confirmed
+5.18 Startup: 1.07 s before Linux, 0.92 s Linux to menu, 1.99 s total (FluxOS)
+0.81 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+6.46 Startup: 0.97 s before Linux, 1.69 s Linux to menu, 2.66 s total (FluxOS)   <-- Run #378 OTA 后第 1 次冷启
+5.12 Startup: 0.97 s before Linux, 0.85 s Linux to menu, 1.82 s total (FluxOS)
+8.18 Startup: 0.96 s before Linux, 0.88 s Linux to menu, 1.85 s total (FluxOS)   <-- 方案 B (+3s)
+5.13 Startup: 0.97 s before Linux, 0.87 s Linux to menu, 1.83 s total (FluxOS)   <-- 方案 C #1
+5.13 Startup: 0.96 s before Linux, 0.86 s Linux to menu, 1.83 s total (FluxOS)   <-- 方案 C #2
+5.12 Startup: 0.96 s before Linux, 0.86 s Linux to menu, 1.82 s total (FluxOS)   <-- 方案 C #3
+```
+**推断（待下次 OTA / 首启 `dmesg` 实证）**：
+1. 稳态冷启几乎 100% 锁定在 `0.83–0.88s Linux to menu`（`uptime_start=960–990ms`），与 `uboot_sd_uhs` 重试计数（`3` / `5` / `10`）无相关性。
+2. 偶发 `1.53–3.70s` 尖峰高度集中在 **OTA 切换后的确认首启或首次冷启**，且伴随 `upload_ms` 飙高（如 Run #378 Cold #1 的 `771ms`，以及方案 B 中 `mmcblk0p4` 挂载重叠导致的 `432ms`），疑似首次启动时 TF/eMMC 后台 I/O 争用、未缓存页读取或 `baseos-update confirm` / `ext4` 首次挂载恢复导致（注：因 Run #378 Cold #1 当时 `dmesg` 未落盘，本轮 3 次稳态冷启未复现，**不做未经实证的定论**）。
+
+---
+
+## 3. eMMC 零写入红线采样记录（5/5 `PASS`）
+
+| 采样节点 | `/sys/block/mmcblk0/stat` 原文 | 写操作（第 5–8 列） |
+| :--- | :--- | :--- |
+| 诊断前基线（Run #378 Slot B） | `4255 151 60002 850 0 0 0 0 0 1194 850 0 0 0 0 0 0` | `0 / 0 / 0 / 0` |
+| 方案 B（3s 延迟冷启） | `4239 93 57784 891 0 0 0 0 0 1280 891 0 0 0 0 0 0` | `0 / 0 / 0 / 0` |
+| 方案 C 冷启 #1（已还原干净） | `4252 154 60002 860 0 0 0 0 0 1220 860 0 0 0 0 0 0` | `0 / 0 / 0 / 0` |
+| 方案 C 冷启 #2 | `4274 132 60002 858 0 0 0 0 0 1230 858 0 0 0 0 0 0` | `0 / 0 / 0 / 0` |
+| 方案 C 冷启 #3 | `4251 155 60002 846 0 0 0 0 0 1227 846 0 0 0 0 0 0` | `0 / 0 / 0 / 0` |
+
+---
+
+## 4. 给 Gemini-Web 的下一步建议
+
+1. **彻底攻克最后一下极短单闪（已锁定现象 2）**：
+   - 方案 B 已 100% 证实闪屏位于 `DIAG_DELAY_END` 之后、`fb=129[owner=fbcon]` → `fb=131[owner=fluxui]` 首次切 FB 期间（SDL2 KMSDRM / Mali EGL 首次 `eglSwapBuffers` / DRM atomic/legacy `SetCrtc`）。
+   - 建议上游重点排查：
+     - SDL2 KMSDRM 在首次 `swap` 时是否触发了 `drmModeSetCrtc` / 隐式 `PLANE` 切换 / `CRTC` 瞬时重置或未初始化的扫描缓冲；
+     - 可考虑 **绕过 SDL2 KMSDRM 首次接管 `fbcon` 时的隐式切 FB**（例如使用自定义 DRM atomic/page_flip 显式保留 `fb=129` 并用 `DRM_MODE_PAGE_FLIP_EVENT` / `CRTC` 热切换，或在 `eglSwapBuffers` 首帧前确认目标 front/back buffer 均已被 bootlogo 内容填满后再做原子提交）；
+     - 顺带核查 `handoff_skipped` → `after_first_render` 期间 `bl=200 → 204` 的背光写入来源是否与任何闪屏感知无关。
+2. **捕捉下次 OTA 后第 1 次冷启慢启动（方案 C 延伸）**：
+   - 建议下次在 `frontend-session` / `baseos-diag --boot` 中对首启（尤其是 `update` 后的 `start 1 of 3` 及紧接着的第 1 次冷启）保存 `early dmesg`（含 `t=0` → `before_crossfade_first_swap`），即可一锤定音判断 `+850ms` 到底发生在 `mmc1`、`ext4`、`baseos-init` 还是 `fluxui` 冷页缓存读盘。
+
+---
+
 # FluxOS Run #378 实机验收回传交接单（Slot A→B OTA + FluxUI PR #131 默认跳过 handoff + `alpha=0.0` 纯 bootlogo 首帧锚定验证）
 
 - **Active Owner**: `Gemini-Web`（`Antigravity` 已完成实机验收并回传；**未合并 PR**）
