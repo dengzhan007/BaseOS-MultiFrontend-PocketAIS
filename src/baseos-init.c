@@ -650,16 +650,16 @@ static void spawn_deferred_services(void)
 	if (pid != 0)
 		return;
 
-	/* Wait for FluxUI /run/boot-first-frame (fallback: 1.8 s after frontend
-	 * exec so deferred services stay clear of dlopen/GLES/first_render while
-	 * still coming up promptly during long BIOS boot animations; max 3.5 s). */
+	/* Wait for FluxUI /run/boot-first-frame (fallback: 4.0 s after frontend
+	 * exec so deferred services never contend with dlopen/GLES/crossfade I/O
+	 * before the first UI frame is presented; max 6.0 s). */
 	int exec_seen = 0;
-	for (int fw = 0; fw < 35; fw++) {
+	for (int fw = 0; fw < 60; fw++) {
 		if (file_nonempty("/run/boot-first-frame"))
 			break;
 		if (file_nonempty("/run/boot-frontend-exec")) {
 			exec_seen++;
-			if (exec_seen >= 18)
+			if (exec_seen >= 40)
 				break;
 		}
 		struct timespec ts = { .tv_sec = 0, .tv_nsec = 100000000L };
@@ -916,13 +916,13 @@ int main(int argc, char **argv)
 	utimensat(AT_FDCWD, "/dev/input", input_ts, 0);
 
 	/* 2. Mount /usr/lib squashfs if present and not already mounted, then
-	 * sequentially warm the boot-sorted front 8 MiB in background. */
+	 * sequentially warm the boot-sorted front 16 MiB (LZ4-HC) in background. */
 	const char *usr_lib_image = "/usr/share/baseos/usr-lib.sqfs";
 	struct stat img_st;
 	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
 	    !is_mountpoint("/usr/lib")) {
 		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
-			spawn_readahead(usr_lib_image, 8u * 1024u * 1024u);
+			spawn_readahead(usr_lib_image, 16u * 1024u * 1024u);
 		} else {
 			kmsg_log("baseos: failed to mount usr-lib.sqfs");
 		}
