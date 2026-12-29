@@ -1,0 +1,31 @@
+diff --git a/drivers/mmc/core/sd.c b/drivers/mmc/core/sd.c
+index e7f2eeb..8fe50f5 100644
+--- a/drivers/mmc/core/sd.c
++++ b/drivers/mmc/core/sd.c
+@@ -1247,15 +1247,21 @@ static int _mmc_sd_shutdown(struct mmc_host *host)
+ 	if (!mmc_host_is_spi(host))
+ 		err = mmc_deselect_cards(host);
+ 
+-	if (!err) {
+-		mmc_power_off(host);
+-		mmc_card_set_suspended(host->card);
+-	}
++	/*
++	 * Always power off vmmc during shutdown/reboot even if deselect failed,
++	 * and hold vmmc off long enough (150 ms) for card decoupling caps to
++	 * discharge completely so UHS-I 1.8V cards cleanly reset to 3.3V before
++	 * SoC warm-reset re-enables the active-low vcc_sd switch.
++	 */
++	mmc_power_off(host);
++	mmc_card_set_suspended(host->card);
++	mmc_delay(150);
+ 
+ 	host->ios.signal_voltage = MMC_SIGNAL_VOLTAGE_330;
+ 	host->ios.vdd = fls(host->ocr_avail) - 1;
+ 	mmc_regulator_set_vqmmc(host, &host->ios);
+-	pr_info("Set signal voltage to initial state\n");
++	mmc_delay(20);
++	pr_info("Set signal voltage to initial state (vmmc discharged 150ms)\n");
+ 
+ out:
+ 	mmc_release_host(host);
