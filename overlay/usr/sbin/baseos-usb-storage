@@ -16,7 +16,7 @@
 #   baseos-usb-storage --watch              # powered-on HOME + USB-C hot-plug watcher
 set -eu
 
-DEFAULT_DEV="/dev/mmcblk1p4"
+DEFAULT_DEV="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 NEXT_BOOT_FLAG="${BASEOS_USB_NEXT_BOOT_FLAG:-/data/usb-storage-next-boot}"
 CMDLINE_FILE="${BASEOS_CMDLINE_FILE:-/proc/cmdline}"
 RUN_DIR="${BASEOS_RUN_DIR:-/run}"
