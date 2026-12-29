@@ -11,7 +11,11 @@
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：触发并 OTA/刷入含 `FluxOS` PR #147–#150 + `FluxUI` PR #140–#148 的最新固件，删除 `/data/fluxui-override/fluxui`（及旧备份），核验 eMMC 写计数 `0/0/0/0`，并实机复核：
+- [ ] **FluxUI PR #159 实机复核遗留修复**：Run #465 已完成 A/B 刷入、override 清理、`eMMC 0/0/0/0`、FBO 着色器缓存（`dynamic_bg_blit_v1.bin`）、画面方向色彩及 `sys_menu` 滚动验证，待修复以下 3 项后复核：
+  - `dynamic_bg.rs` 中 `mediump float u_time` + 未取模 `time_secs` 导致数分钟后 fp16 步进塌缩成 2–4 FPS（改 `highp` + wrap，并评估默认 `30 → 60 FPS`）；
+  - `ui/mod.rs:1639`（`PowerButton`）与 `ui/mod.rs:1778`（电源菜单休眠）硬编码 `allow_deep_sleep = true`，导致插 USB-C 手动休眠仍进真 S3（应改为 `!hwctrl::is_external_power_or_charging()`），并补测 `led_enabled = false` 软休眠；
+  - 软休眠 `breath_w` 受限于 MCU 硬件 `~2s` 固定周期（决定保留并改文案，或在 `baseos-ledd` 做软件慢呼吸）。
+- [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
   - `160ms` crossfade 冷启过渡无黑闪；
   - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
   - 7 组预设强调色（相邻平台无同色）、Ports 冰白强调色 + 默认彩虹摇杆灯、设置页任意平台自定义摇杆灯（含彩虹）；
