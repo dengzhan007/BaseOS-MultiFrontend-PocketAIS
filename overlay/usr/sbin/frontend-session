@@ -3,7 +3,7 @@
 # PaperPlaneOS-inspired direct boot: zero multi-frontend discovery, no selector
 # hotkey polling, no Frontends/ scanning, no extra launch.sh subshell on the
 # cold-boot critical path, and zero FAT32 writes before FluxUI paints frame 1.
-# Falls back to diagnostics only if FluxUI is missing or exits unexpectedly.
+# Respawns FluxUI on unexpected exit and reboots on rapid crash loops.
 
 # Do not respawn while baseos-reboot or baseos-poweroff is quiescing filesystems.
 if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
@@ -301,13 +301,36 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	if [ -x /usr/sbin/baseos-led ]; then
 		/usr/sbin/baseos-led restore >/dev/null 2>&1 || true
 	fi
+	_now_s=0
+	read -r _up_raw _rest < /proc/uptime 2>/dev/null && _now_s=${_up_raw%%.*}
+	_cutoff=$((_now_s - 30))
+	_recent_count=0
+	_tmp_crashes=/run/fluxui-crash-times.tmp
+	: > "$_tmp_crashes"
+	if [ -r /run/fluxui-crash-times ]; then
+		while read -r _ts; do
+			case "$_ts" in
+				''|*[!0-9]*) continue ;;
+			esac
+			if [ "$_ts" -ge "$_cutoff" ]; then
+				printf '%s\n' "$_ts" >> "$_tmp_crashes"
+				_recent_count=$((_recent_count + 1))
+			fi
+		done < /run/fluxui-crash-times
+	fi
+	printf '%s\n' "$_now_s" >> "$_tmp_crashes"
+	_recent_count=$((_recent_count + 1))
+	mv -f "$_tmp_crashes" /run/fluxui-crash-times 2>/dev/null || :
+
 	. /usr/share/baseos/boot-log.sh
 	select_boot_log
-	log "FluxUI exited with status $frontend_status; opening diagnostics fallback"
-	if [ -x /usr/sbin/baseos-control-center ]; then
-		BASEOS_FRONTEND_CONFIG="$BASEOS_FRONTEND_CONFIG" /usr/sbin/baseos-control-center --diagnostics >/dev/null 2>&1 || :
+	if [ "$_recent_count" -ge 3 ]; then
+		log "FluxUI exited with status $frontend_status ($_recent_count times in 30s); rebooting"
+		rm -f /run/fluxui-crash-times 2>/dev/null || :
+		exec /usr/sbin/baseos-reboot
 	fi
-	sleep 3
+	log "FluxUI exited with status $frontend_status ($_recent_count/3 in 30s); respawning"
+	sleep 1
 	exit "$frontend_status"
 fi
 
@@ -317,11 +340,10 @@ select_boot_log
 if [ "$CARD_MISSING" -eq 1 ]; then
 	log "no card mounted — waiting for insertion"
 else
-	log "FluxUI runtime missing at $LAUNCH — opening diagnostics"
+	log "FluxUI runtime missing at $LAUNCH — rebooting"
 	important_splash -1 "FLUXUI RUNTIME MISSING"
-	if [ -x /usr/sbin/baseos-control-center ]; then
-		BASEOS_FRONTEND_CONFIG="$BASEOS_FRONTEND_CONFIG" /usr/sbin/baseos-control-center --diagnostics >/dev/null 2>&1 || :
-	fi
+	sleep 5
+	exec /usr/sbin/baseos-reboot
 fi
 sleep 5
 exit 1
