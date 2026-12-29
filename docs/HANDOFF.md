@@ -1,6 +1,6 @@
 # Pocket AIS FluxOS Run #446 全量实机复核交接单
 
-- **Current Owner**: `Antigravity`（本地 `adb` 实机部署与回归验证）
+- **Current Owner**: `Gemini-Web`（FluxUI PR #155 & PR #156 实机验收已回传，待审阅修复项）
 - **Active Build**: `dengzhan007/FluxOS` Actions **Run #446**（`main @ 111f0cb4`，含 `FluxOS` PR #147–#151 + `FluxUI` PR #140–#149）
 - **唯一待办来源**：[`docs/TODO.md`](TODO.md)（全部 6 项真机待复核任务）
 - **历史基线参考**：Wave 1–4 冷启动优化已收官归档（`FluxUI total 1334–1338ms`，`uptime_ui ~2520ms`，eMMC 写计数 `0/0/0/0`，见 git 历史提交 `111f0cb4` 之前的 `docs/HANDOFF.md`）。
@@ -67,3 +67,45 @@
 ## Execution Report & Open Questions（由 Antigravity 回填）
 
 > 验证完成后请在此处按 1–6 项回填 **PASS / FAIL**、关键日志片段与 eMMC 写计数（`0/0/0/0`），将顶部 `Current Owner` 改回 `Gemini-Web`，并在 `dengzhan007/FluxOS` 提 PR 到 `main`（同时同步勾选 `docs/TODO.md` 中已通过项）。
+
+### FluxUI PR #155 & PR #156 实机联合验收报告（2026-12-29）
+
+- **目标版本**：`dengzhan007/FluxUI` `main @ 545e63fb`（PR #155 `7d7845ac` + PR #156 `545e63fb`）
+- **CI Run**：`#710`（`52523601584`，`success`：`Host Check & Test` + `Build Pocket AIS (aarch64)`）
+- **部署校验**：
+  - 部署路径：`/opt/fluxui/bin/fluxui`（TF 卡 `/dev/mmcblk1p2`），`11312880` 字节，SHA256 `24e316a71094534b4ec8ce3a979a0726571e6c32ee28ae463a7b71cb918fc247`
+  - 旧二进制备份：`/mnt/sdcard/_bak_pre_pr155_156/fluxui`（`11247344` 字节，SHA256 `bce833dace2121ad5d29679c721561514eb0d8a0f425dd30b9d34490cc1ccce1`）及 `user.toml`（已保留）
+  - `/data/fluxui-override/`：空（无残留）
+  - **内部 eMMC 零写入校验**（`/sys/block/mmcblk0/stat`）：`4230 131 59496 819 0 0 0 0 0 1244 819 0 0 0 0 0 0`（第 5–8 列严格为 **`0 / 0 / 0 / 0`**）
+  - 最终干净运行态：PID `218`，无 `FLUXUI_TEST_HOOK` / `FLUXUI_BENCH_FPS` 环境变量，`GET /api/debug/screenshot` 返回 `404`，`theme_id = "cover-gallery"`，`animation_speed = "full"`，`VmRSS: 135788 kB`
+
+#### 逐项验收结果
+
+| 编号 | 验收项 | 结论 | 关键实测数据 |
+| --- | --- | --- | --- |
+| PR #155 1.1 | P0 退游存档 Toast 期间不吞键 | **PASS（附优化线索）** | 经 `evdev`（`/dev/input/event4` `BTN_TRIGGER_HAPPY1` 长按 950ms）退出 `S 桑塔.gbc`：<br>• Run 1：`finish_ingame_return total=1483.11ms (stats=2.83ms drop=3.83ms bgm=1093.87ms exit_anim=345.28ms perf_menu=31.44ms)`；`post-exit first frame present=+41.61ms`；`post-exit first input at +77.31ms actions=[PlatformMenu, Back]`<br>• Run 2：`finish_ingame_return total=1494.25ms (stats=4.12ms drop=3.52ms bgm=1106.05ms exit_anim=335.70ms perf_menu=28.90ms)`；`post-exit first frame present=+39.77ms`；`post-exit first input at +134.38ms actions=[PlatformMenu]`；`BACK -> sys_menu first frame present=59.25ms` |
+| PR #155 1.2 | P1 主题扫描覆盖 `/mnt/sdcard/Mods` | **PASS** | `/opt/fluxui/mods/acceptance-opt` 与 `/mnt/sdcard/Mods/acceptance-dynbg`（及 `acceptance-motion`）同时被 `GET /api/themes` 扫描返回（共 6 项），无重复、无崩溃 |
+| PR #155 1.3 | P2 `theme.frames.card` 九宫格边框 | **PASS** | `slice = [12, 12, 12, 12]` 平台网格未选中卡片四周 9-slice 与角点均正常无畸变，切回默认主题完全还原 |
+| PR #156 2.1 | 默认主题无回归与零开销基线 | **PASS** | 冷启 `boot_timing`：部署后首启 `total=1325ms (first_render=56ms, ui_shader=8ms(hit))`，收尾重启 `total=1358ms (first_render=69ms, ui_shader=5ms(hit))`；默认未生成 `dynamic_bg_v1.bin`；短标题待机主线程 ~1.5% 单核 / `mali-cmar-backe` 0%（`SDLAudioP2` 约 9% 单核，soft sleep 后总 CPU ~1%） |
+| PR #156 2.2 | GLES2 动态背景着色器（5 种预设） | **PARTIAL / 发现 Alpha 缺陷** | 首次懒编译 `DynamicBgShader loaded in 271ms (cache=miss)` 落盘 `dynamic_bg_v1.bin`（`10244` 字节），重启复测 `0ms (cache=hit)`；`aurora`/`grid`/`starfield`/`waves`/`crt` 及 `layout.toml` 覆盖均无报错，全程保持 `PerfContext::Menu`（`schedutil @ 1008MHz`），实测 `13.5–18.0 FPS`（单核 79–88%）；**发现 Canvas Alpha 合成缺陷（见下）**。注：`/api/debug/screenshot` 仅导出 CPU `Canvas` 缓冲，未直接截取 GPU 合成后最终屏显 |
+| PR #156 2.3 | GIF / APNG 动图背景（1024px + 64 MiB） | **PASS（附热重载峰值观察）** | • 1024×768 12 帧 GIF（`fps=15, dim=0.35`）：清晰锐利，`VmRSS` `159000 -> 195888 kB`（`+36.0 MiB`，原生尺寸），`~21.0 FPS`<br>• 1024×768 45 帧 GIF：零报错，可见轻微自适应降采样；热重载峰值 `VmRSS=245684 kB`（相对基线 `+86.7 MiB`）<br>• 1024×768 8 帧 APNG：清晰平滑，`VmRSS=185992 kB`（`+26.4 MiB`），`~19.3 FPS`<br>• 切回 `cover-gallery` 后 `VmRSS` 回落至 `158572 kB`（无泄漏） |
+| PR #156 2.4 | `AnimationSpeed::Off` 零功耗退化 | **PASS** | GIF 12f 锁停第 0 帧（MD5 一致 `5621f86a09b631b0c159405e03fff09a`），CPU 69% → 11% 单核；Shader `aurora` 退回静态底，CPU 80% → 12% 单核（UI/Shader 0%，剩余为 `SDLAudioP2`） |
+
+#### 发现的待修问题与优化线索（交 Gemini-Web 决策）
+
+1. **[PR #156 — 视觉/Alpha 合成缺陷（建议优先修）]**  
+   在 GLES2 Shader 模式下（`clear_transparent()` + `dim=0.25` 背景像素为 `A=64 R=0 G=0 B=0`），`classic` 主题部分 UI 元素仍向 `Canvas` 写入不透明近黑色像素（`A=255`），会在 GPU Shader 上遮出黑块：
+   - 顶栏激活标签 `掌机` 背景块：`(372,42)` `A=255 R=5 G=3 B=10`
+   - 选中游戏行 `S 桑塔` 右侧淡出区：`(350,210)` `A=255 R=4 G=2 B=7`、`(450,210)` `A=255 R=1 G=0 B=2`
+   - 右侧元数据底部渐变带：`(750,550)` `A=68 R=1 G=1 B=1` → `(750,620)` `A=94 R=3 G=4 B=6`（轻微阶梯纹）
+   - 线索：`crates/flux-app/src/canvas.rs` 仍有直接写入 `0xFF00_0000` 或未保留目标 Alpha 的绘制分支（GIF/APNG 走不透明底故无此现象）。
+2. **[PR #155 P0 — 退游耗时与 Toast 可见窗口优化线索]**  
+   `finish_ingame_return` 虽已不吞键，但 `sync_theme_bgm` 仍同步耗时 `1093.87–1106.05ms`（即便当前 `bgm_volume = 0` 静音）；且 `set_toast("已自动保存恢复存档")`（1800ms）在 `bgm` + `exit_anim` 前就开始计时，主界面首帧出现时 1.8s 几乎已耗尽。建议 `bgm_volume == 0` 跳过同步解码（或改为后台异步解码），并将 `set_toast` 移至首帧呈现时刷新。
+3. **[PR #156 2.3 — 热重载双倍峰值内存 & 帧率观察]**  
+   切换 `animation_speed`（`full` → `off`）同一 12f GIF 时 `VmRSS` 由 `195888` 升至 `229612 kB`，随后切 45f GIF 峰值 `245684 kB`（`+86.7 MiB`）。推测 `apply_hot_reload` 在释放旧 `AnimatedBg` 前先解码了新对象且未按路径去重；建议先置空或路径不变跳过重解码。另在 `PerfContext::Menu`（`1008MHz`）下 5 种 Shader 实测 `13.5–18.0 FPS`（受每帧 ~21ms render + ~35–48ms present 限制）。
+
+#### 清理确认
+
+- 已删除 `/mnt/sdcard/Mods/acceptance-dynbg`、`/opt/fluxui/mods` 与 `/tmp/` 下全部验收脚本、JSON 与截图。
+- 已保留原有 `/mnt/sdcard/Mods/acceptance-motion` 与 `/mnt/sdcard/_bak_pre_pr155_156/`。
+- 已恢复 `user.toml`（`cover-gallery`）并重启验证。
