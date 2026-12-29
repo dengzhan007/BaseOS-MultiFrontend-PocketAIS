@@ -6,8 +6,8 @@
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
 - **校对基线**：2026-12-28 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #150 / `c21b41fa`）+ `dengzhan007/FluxUI`（`main` @ PR #148 / `792c395c`）
-- **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写，按 ROI 推进底层打磨与体验补全。
-- **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩。
+- **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
+- **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
@@ -20,6 +20,13 @@
 - [ ] **FluxUI PR #135 局内存档哈希保护**：真机更新某款游戏的 `.srm` 后重启游戏，确认跳过旧 `.resume.state` 并弹出 3 秒 Toast「检测到局内存档已更新，已跳过旧自动存档」。
 - [ ] **P2 · `baseos_panel` 实时刷新率单次锁频复核**：`FluxOS` PR #135（`0004` 单次 VPLL 锁频）与 PR #137（`safe_min_mhz` 收紧至 `55000 mHz`）已合入 `main`，待实机复核 59.727 Hz（GBA）/ 60.098 Hz（NTSC）切换无画面偏移与水波纹。
 - [ ] **`rk817` 电量 `dsoc`/`rsoc` 自动对齐**：`FluxOS` PR #135 已合入更新后的 `0010` 补丁，待真机冷启确认 `dsoc` 与健康库仑计 `rsoc`（偏差 ≥ 25%）自动一次性对齐。
+- [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，待实机验证 `ruffle-leafos` 流畅度及 `HOME`/`BACK` 按键适配（收口自 `docs/PORTING-CHECKLIST.md`）。
+
+## P1 · 核心扩展包与老旧默认核心替换
+
+- [ ] **核心扩展包（Core Pack / `.fxp`）与替换老旧默认核心**：目前 `FluxUI` 的 Core Mod / `.fxp` 加载框架已就绪，但 `.github/workflows/build-cores.yml` 仅编译 6 个核心（`fbneo` / `mupen64plus_next` / `mupen64plus_next_gles2` / `parallel_n64` / `yabasanshiro` / `ppsspp`），多数平台仍沿用 eMMC 预装的老旧默认核心（如 GBA 仍为 `mgba_libretro.so`、SFC 为 `snes9x2010_libretro.so`、MAME 为 `fbalpha2012_libretro.so` 等）。待基于 `build-cores.yml`（`aarch64` / `GLIBC ≤ 2.39`）构建核心扩展包，按需新增高效率核心或替换老旧默认核心：
+  - GBA 新增/评估 **`arqgba`** 等高效率核心（作为扩展包可选或替换默认）；
+  - 梳理并更新/补齐 `sfc`、`md`/`segacd`、`ps1`、`gb`/`gbc`、`mame` 等平台的高效率或新版 libretro 核心，并打成可直接导入的 `.fxp` / Core Mod 扩展包。
 
 ## P1 · 底层硬件与续航专项
 
@@ -48,7 +55,7 @@
 
 - [x] **呼吸灯节奏与切平台波谷换色**（`FluxOS` PR #147 `33acbdc9` / PR #148 `f1c7648a` / PR #149 `0ab69a51` + `FluxUI` PR #141 `678ad195` / PR #142 `dca2654e` / PR #144 `22195fe0`）：实现 `ledd` 切平台波谷对齐换色、分档呼吸周期标定与漂移重同步、`test_switch` 预览锁、唤醒/音频超时保持当前灯效模式、`audio_bri` 单色律动及摇杆灯菜单重构。
 - [x] **默认开机时呼吸灯频率调整**（`FluxOS` PR #147 `33acbdc9` + `FluxUI` PR #140 `dae1c8a5`）：将系统默认开机及进游戏过渡阶段呼吸灯周期统一对齐至 `2500ms`，并修复 Web UI 标签显示。
-- [x] **摇杆灯与主题色匹配校色、7 色平台分配与 Ports 冰白 + 彩虹灯自定义**（`FluxUI` PR #143 `de012198` / PR #145 `af322b29` / PR #146 `40708501` / PR #147 `a5e248c4` / PR #148 `792c395c`）：实机标定 7 组摇杆灯预设十六进制色值并做护眼蓝光补偿；重构 Web/端内「外观」分平台配色管理；按 7 色重分配默认平台强调色确保相邻平台不同色；Ports 采用冰白强调色并默认彩虹摇杆灯，同时支持任意平台自定义摇杆灯颜色至彩虹。
+- [x] **摇杆灯与主题色匹配校色、7 色平台分配与 Ports 冰白 + 彩虹自定义**（`FluxUI` PR #143 `de012198` / PR #145 `af322b29` / PR #146 `40708501` / PR #147 `a5e248c4` / PR #148 `792c395c`）：实机标定 7 组摇杆灯预设十六进制色值并做护眼蓝光补偿；重构 Web/端内「外观」分平台配色管理；按 7 色重分配默认平台强调色确保相邻平台不同色；Ports 采用冰白强调色并默认彩虹摇杆灯，同时支持任意平台自定义摇杆灯颜色至彩虹。
 - [x] **全局快捷键查漏补缺（`HOME + 音量键` 调亮度与帮助页纠偏）**（`FluxUI` PR #148 `792c395c`）：跨 `evdev` 设备支持 `HOME + Vol+/-` 调亮度，覆盖主界面、直启核心（`consume_home_combo`）与外置模拟器（`InGameVolumeWatcher`），并同步更新帮助页热键文案。
 - [x] **SD 卡关机掉电放电修复**（`FluxOS` PR #150 `c21b41fa`）：内核关机阶段对 `vcc_sd` 执行 150ms 放电并确保 SD 电源可靠关断。
 
@@ -62,9 +69,9 @@
 - [x] **P2 · `baseos_panel` 实时刷新率基础框架与工具链**（`FluxOS` 补丁 `0004` + `overlay/usr/sbin/baseos-refresh` & `baseos-refresh-calibrate` + `FluxUI` PR #123 `hwctrl.rs` 联动）。
 - [x] **P0 · Bootlogo 与独占 USB 大容量存储模式**（Run #335 验收 PASS）：极简纯色 `FluxOS` `logo.bmp`、`usb_storage.bmp`、ConfigFS `product=FluxOS`、`HOME` 键/热插拔 UMS 与安全退出重启。
 - [x] **P1 · 霍尔线性扳机（Hall L2/R2）实机探测与 UI 闭环**（Run #330 验收 PASS，`FluxOS` PR #101 + `FluxUI` PR #119）：实时轴值测试与「转数字扳机」开关（`trigger_digital`）。
-- [x] **单一系统架构与品牌统一**（`FluxOS` PR #97 / #101 / #103 / #105 + `FluxUI` PR #119 / #120 / #121）：剔除多前端启动链，仓库正式更名为 `FluxOS` + `FluxUI`，统一品牌文案与 README。
+- [x] **单一系统架构与品牌统一（保持双仓协同）**（`FluxOS` PR #97 / #101 / #103 / #105 + `FluxUI` PR #119 / #120 / #121）：剔除多前端启动链，仓库正式更名为 `FluxOS` + `FluxUI`，保持双仓协同构建并统一品牌文案与 README。
 - [x] **FluxUI M1–M18 全量里程碑（已合入 `FluxUI` `main`）**：
-  - 核心渲染与架构：Mali-G52 GLES2 KMSDRM 异步双缓冲渲染、`evdev` 全按键、进程内直启 `flux-libretro`、`.zip` ROM 自动解压、Core Mods、Wayland 沙箱（含 SS 独立 `yabasanshiro`）、PortMaster GUI 适配。
+  - 核心渲染与架构：Mali-G52 GLES2 KMSDRM 异步双缓冲渲染、`evdev` 全按键、进程内直启 `flux-libretro`、`.zip` ROM 自动解压、Core Mod / `.fxp` 加载框架、Wayland 沙箱（含 SS 独立 `yabasanshiro`）、PortMaster GUI 适配，以及 `build-cores.yml` 首批 6 个兼容核心构建（`fbneo` / `mupen64plus_next` / `parallel_n64` / `yabasanshiro` / `ppsspp`）。
   - 画质与性能：智能点对点（`SmartInteger`）缩放持久化、`LcdGrid`/`Scanline` 着色器修复、FourPass + 动态环境光反射边框 + 着色器磁盘缓存、CPU OPP 甜点定频/保底频、Mali-G52 GPU `devfreq` 联动、PWM 风扇温控、护眼蓝光过滤、GB/GBC/GBA 色彩校正、Web 端色温/BCSH 调节。
   - 游戏体验与多媒体：Fast-Resume 续玩与崩溃熔断、全库拼音/首字母搜索与文件夹浏览、单键改键/连发、详情页（TXT+MP4）、游戏内 TXT/EPUB 攻略阅读器、倒带/快进、局域网联机（LAN Netplay）、多云 WebDAV/LinkSave、分平台 BGM/转场动画、自定义关机充电动画与 60 FPS BIOS 开机动画。
   - Web 与扩展生态：嵌入式 `:8080` Web 管理台、SMB/FTP/SSH 服务、Web OTA 升级与在线文件管理、天马 G（`metadata.pegasus.txt`）一键导入、合集 ZIP 导入导出、`.fxp` 扩展包与 Lua 5.4 Mod 沙箱、字体热重载（`FluxUI/docs/MEDIA_SPEC.md`、`docs/THEME_AND_MOD_GUIDE.md`）。
