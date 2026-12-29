@@ -581,11 +581,14 @@ static const char *resolve_tf_part_in(const char *sys_block,
 	if (d) {
 		struct dirent *de;
 		while ((de = readdir(d)) != NULL) {
-			if (strncmp(de->d_name, "mmcblk1p", 8) != 0)
+			if (strncmp(de->d_name, "mmcblk1p", 8) != 0 ||
+			    strlen(de->d_name) >= 24)
 				continue;
-			char uevent_path[256];
-			snprintf(uevent_path, sizeof(uevent_path),
-				 "%s/%s/uevent", sys_block, de->d_name);
+			char uevent_path[512];
+			int un = snprintf(uevent_path, sizeof(uevent_path),
+					  "%s/%.24s/uevent", sys_block, de->d_name);
+			if (un <= 0 || (size_t)un >= sizeof(uevent_path))
+				continue;
 			FILE *fp = fopen(uevent_path, "r");
 			if (!fp)
 				continue;
@@ -604,9 +607,11 @@ static const char *resolve_tf_part_in(const char *sys_block,
 			}
 			fclose(fp);
 			if (matched) {
-				snprintf(out, out_sz, "/dev/%s", de->d_name);
-				closedir(d);
-				return out;
+				int dn = snprintf(out, out_sz, "/dev/%.24s", de->d_name);
+				if (dn > 0 && (size_t)dn < out_sz) {
+					closedir(d);
+					return out;
+				}
 			}
 		}
 		closedir(d);
