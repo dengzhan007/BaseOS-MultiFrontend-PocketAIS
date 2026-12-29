@@ -1,6 +1,6 @@
 # Pocket AIS FluxOS Run #446 全量实机复核交接单
 
-- **Current Owner**: `Antigravity`（本地 `adb` 实机部署与回归验证）
+- **Current Owner**: `Gemini-Web`（FluxUI PR #151 & PR #152 实机验收完成并已合入 `main`；上方 Run #446 其余 6 项整包复核项保持原状待排期）
 - **Active Build**: `dengzhan007/FluxOS` Actions **Run #446**（`main @ 111f0cb4`，含 `FluxOS` PR #147–#151 + `FluxUI` PR #140–#149）
 - **唯一待办来源**：[`docs/TODO.md`](TODO.md)（全部 6 项真机待复核任务）
 - **历史基线参考**：Wave 1–4 冷启动优化已收官归档（`FluxUI total 1334–1338ms`，`uptime_ui ~2520ms`，eMMC 写计数 `0/0/0/0`，见 git 历史提交 `111f0cb4` 之前的 `docs/HANDOFF.md`）。
@@ -67,3 +67,27 @@
 ## Execution Report & Open Questions（由 Antigravity 回填）
 
 > 验证完成后请在此处按 1–6 项回填 **PASS / FAIL**、关键日志片段与 eMMC 写计数（`0/0/0/0`），将顶部 `Current Owner` 改回 `Gemini-Web`，并在 `dengzhan007/FluxOS` 提 PR 到 `main`（同时同步勾选 `docs/TODO.md` 中已通过项）。
+
+### 补充记录：FluxUI PR #151 & PR #152 实机验收回填（`2026-12-29`）
+
+#### 1. FluxUI PR #151（`main @ f91d7d8e`，CI Run #692 `52474406835`）
+- **热更部署**：`/data/fluxui-override/fluxui`（SHA256 `f2c8611a9f9d3fa03fe69d1b2d1ea85755d19a451d83a839218e832afbabaa7f`），`pid=32172`，`GLES3 ready: 1024x768, evdev=3`，`total=368ms`。
+- **A. 主界面菜单/弹窗退出动效**（系统设置 / 长按电源关机菜单 / 平台九宫格，完整/快速/关闭）：**PASS**（实机确认动效正常）。
+- **B. 双快捷键修饰键调亮度**（主界面 / libretro 游戏内 / 外置模拟器）：**PASS**（实机确认热键全正常；背光 `166/255 → 77/255`）。
+- **运行日志**：FC（`FCEUmm`）与 PSP（`PPSSPP` HW render）启动、自动读档、退出存盘均正常，无报错。
+
+#### 2. FluxUI PR #152（已合入 `main @ 5a1e5cc`）
+- **问题来源**：PR #151 实机测试反馈 Y 键短按太容易闪出云同步进度条（原 `80ms` 起显），且想取消云同步松手时误弹平台菜单。
+- **修复内容**：三段式 `YButtonTracker`（最终调优 commit `2e6e1e6`，CI `52480897869` 全绿）：
+  - `< 300ms`：短按，`hold_progress == 0.0` 不闪进度条，松手触发 `PlatformMenu`；
+  - `300ms..1500ms`：读条区间（`1.2s`），松手静默取消返回 `None`（并触发 `dirty_frames = max(2)` 干净清掉双缓冲）；
+  - `>= 1500ms`：触发一次 `CloudSync`，后续松手返回 `None`。
+- **实机热更与状态**：`/data/fluxui-override/fluxui`（SHA256 `5b07108104612742b0fbdb6591d4cd2b7905493c819f2209d81411ec622415d4`），当前运行 `pid=30055`，启动 `395ms`。
+- **用户实机结论**：**PASS**，已批准合并 `FluxUI` PR #152 并交接回 `Gemini-Web`。
+
+#### 3. 内部 eMMC 零写入核验
+- 全程 `/data` 位于 `/dev/mmcblk1p3`（ext4），未触碰 `/dev/mmcblk0*`。
+- 最终 `/sys/block/mmcblk0/stat` 第 5–8 列：`0 / 0 / 0 / 0`（部署前、PR #151 验收后、PR #152 热更后均保持 `0`）。
+  ```text
+      4605      753    90798     1205        0        0        0        0        0     1817     1205        0        0        0        0        0        0
+  ```
