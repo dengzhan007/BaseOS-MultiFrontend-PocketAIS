@@ -13,7 +13,7 @@
 
 DISK=/dev/mmcblk1
 [ "$DISK" = "/dev/mmcblk0" ] && { echo "REFUSING to touch internal eMMC /dev/mmcblk0" >&2; exit 2; }
-CARD=/dev/mmcblk1p4
+CARD="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 . /usr/share/baseos/boot-log.sh
 select_early_boot_log
 README=/usr/share/baseos/card-readme.txt
