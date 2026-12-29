@@ -35,6 +35,7 @@
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
+- [ ] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**：从 [AveyondFly/distribution_rocknix](https://github.com/AveyondFly/distribution_rocknix) 对接各平台游戏遮罩（替代或补充当前 CI 拉取的 dArkOS 4:3 遮罩），适配 Pocket AIS `1024×768` 屏幕与透明开孔检测。
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
 - [ ] **全要素主题一期（动效与弹窗主题化）**：补齐全局 `[motion]` 动效（`page_transition` / `easing` / `duration_ms` / `cursor_glide` / `launch_transition`）、元素级动画（`enter` / `focus` / `idle`），以及 `[overlay]` / `[osd]` / `[dialog]` 弹窗主题化。
