@@ -49,7 +49,8 @@
 ## P3 · 中远期加分项
 
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，并沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
-- [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：Wave 1–4 已将 FluxUI 压至 `1334–1338ms`（逼近 KMSDRM + 完整动画下限）；若后续还需压榨 U-Boot/内核段，可跟进 U-Boot `0010` 透传 `rcupdate.rcu_expedited=1 mitigations=off`、排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记，以及评估可选 eMMC SPL Falcon Mode。
+- [ ] **切换 `boot_fit` 独立分区与可选 SPL Falcon Mode（系统调试定型后）**：先完成分区号去硬编码（统一改用 `PARTLABEL=`/`LABEL=`），待底层与功能稳定后再切为 `uboot` / `boot(FIT)` / `rootfs` 独立分区并适配 Web OTA 刷写；SPL Falcon Mode 单独评估（核对开源 SPL `CONFIG_SPL_OS_BOOT`/`CONFIG_SPL_ATF`/`CONFIG_SPL_LOAD_FIT`、SRAM 余量，以及权衡跳过 U-Boot Proper 导致失去早期 Bootlogo 与按键回退的代价）。
+- [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：Wave 1–4 已将 FluxUI 压至 `1334–1338ms`（逼近 KMSDRM + 完整动画下限）；若后续还需压榨 U-Boot/内核段，可跟进 U-Boot `0010` 透传 `rcupdate.rcu_expedited=1 mitigations=off`、排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
 
 ## 已完成归档
 
