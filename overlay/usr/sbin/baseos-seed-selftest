@@ -8,12 +8,13 @@ SRC="/usr/share/baseos/selftest-frontend"
 [ -e "$MARKER" ] && exit 0
 [ -d "$SRC" ] || exit 0
 [ -s /run/usb-storage-device ] && exit 0
-[ -b /dev/mmcblk1p4 ] || exit 0
+DATA_DEV="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+[ -b "$DATA_DEV" ] || exit 0
 
 TMPMNT="/tmp/.seed-selftest-mnt"
 mkdir -p "$TMPMNT"
-if mount -t vfat -o rw,utf8,noatime,shortname=mixed /dev/mmcblk1p4 "$TMPMNT" 2>/dev/null ||
-   mount -t auto -o rw,noatime /dev/mmcblk1p4 "$TMPMNT" 2>/dev/null; then
+if mount -t vfat -o rw,utf8,noatime,shortname=mixed "$DATA_DEV" "$TMPMNT" 2>/dev/null ||
+   mount -t auto -o rw,noatime "$DATA_DEV" "$TMPMNT" 2>/dev/null; then
 	mkdir -p "$TMPMNT/Frontends" 2>/dev/null || :
 	if [ -d "$TMPMNT/Frontends" ] && [ -z "$(ls -A "$TMPMNT/Frontends" 2>/dev/null)" ]; then
 		if cp -r "$SRC" "$TMPMNT/Frontends/BaseOS-SelfTest" 2>/dev/null; then
