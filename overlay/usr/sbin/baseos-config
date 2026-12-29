@@ -123,7 +123,7 @@ printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n' \
 # Remember where persistent settings must be written back.
 case "$CONFIG" in
 	/dev/null) printf '%s\n' /dev/null > "$RUN/baseos-config-target" ;;
-	/mnt/system/baseos.conf) printf '%s\n' /dev/mmcblk1p4 > "$RUN/baseos-config-target" ;;
+	/mnt/system/baseos.conf) printf '%s\n' "$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')" > "$RUN/baseos-config-target" ;;
 	*) printf '%s\n' "$CONFIG" > "$RUN/baseos-config-target" ;;
 esac
 "$HOSTNAME_BIN" "$name"
