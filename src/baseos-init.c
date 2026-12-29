@@ -42,6 +42,9 @@ static void kmsg_log(const char *msg)
 	close(fd);
 }
 
+static const char *resolve_tf_part(const char *partname, const char *fallback,
+				   char *out, size_t out_sz);
+
 static int write_sysfs(const char *path, const char *text)
 {
 	int fd = open(path, O_WRONLY | O_CLOEXEC);
@@ -545,10 +548,12 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 		 headphone_pop_fix ? "true" : "false");
 	write_new_file(path, content, 0644);
 
+	char part_buf[64];
 	const char *target = "/dev/null";
 	if (cfg_path) {
 		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0)
-			target = "/dev/mmcblk1p4";
+			target = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+						 part_buf, sizeof(part_buf));
 		else
 			target = cfg_path;
 	}
@@ -562,13 +567,76 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	}
 }
 
+/* Resolve a TF-card (mmcblk1) partition by GPT PARTNAME via sysfs uevent.
+ * Strictly scans only mmcblk1p* entries (never mmcblk0* internal eMMC) and
+ * falls back to `fallback` if PARTNAME is absent. */
+static const char *resolve_tf_part_in(const char *sys_block,
+				      const char *partname,
+				      const char *fallback,
+				      char *out, size_t out_sz)
+{
+	if (!out || out_sz < 16)
+		return fallback;
+	DIR *d = opendir(sys_block);
+	if (d) {
+		struct dirent *de;
+		while ((de = readdir(d)) != NULL) {
+			if (strncmp(de->d_name, "mmcblk1p", 8) != 0 ||
+			    strlen(de->d_name) >= 24)
+				continue;
+			char uevent_path[512];
+			int un = snprintf(uevent_path, sizeof(uevent_path),
+					  "%s/%.24s/uevent", sys_block, de->d_name);
+			if (un <= 0 || (size_t)un >= sizeof(uevent_path))
+				continue;
+			FILE *fp = fopen(uevent_path, "r");
+			if (!fp)
+				continue;
+			char line[256];
+			bool matched = false;
+			while (fgets(line, sizeof(line), fp)) {
+				if (strncmp(line, "PARTNAME=", 9) == 0) {
+					size_t l = strlen(line);
+					while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
+						line[--l] = '\0';
+					if (strcmp(line + 9, partname) == 0) {
+						matched = true;
+						break;
+					}
+				}
+			}
+			fclose(fp);
+			if (matched) {
+				int dn = snprintf(out, out_sz, "/dev/%.24s", de->d_name);
+				if (dn > 0 && (size_t)dn < out_sz) {
+					closedir(d);
+					return out;
+				}
+			}
+		}
+		closedir(d);
+	}
+	snprintf(out, out_sz, "%s", fallback);
+	return out;
+}
+
+static const char *resolve_tf_part(const char *partname, const char *fallback,
+				   char *out, size_t out_sz)
+{
+	return resolve_tf_part_in("/sys/class/block", partname, fallback, out, out_sz);
+}
+
 static void mount_tf_p4(void)
 {
 	ensure_dir("/mnt/sdcard", 0755);
 	if (!is_mountpoint("/mnt/sdcard")) {
-		static const char *const candidates[] = {
-			"/dev/mmcblk1p4",
+		char data_part[64];
+		const char *resolved = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+						       data_part, sizeof(data_part));
+		const char *candidates[] = {
+			resolved,
 			"/dev/disk/by-label/BASEOS-AIS",
+			"/dev/mmcblk1p4",
 			NULL
 		};
 		for (int i = 0; candidates[i] != NULL; i++) {
@@ -953,9 +1021,12 @@ int main(int argc, char **argv)
 	const char *const udevd_argv[] = { "/usr/sbin/baseos-udevd", "--daemon", NULL };
 	pid_t udevd_pid = spawn_cmd_async(udevd_argv, false);
 
-	/* 5. Persistent /data partition on TF card (/dev/mmcblk1p3), ro before first frame. */
+	/* 5. Persistent /data partition on TF card (PARTLABEL=userdata), ro before first frame. */
 	ensure_dir("/data", 0755);
-	if (mount("/dev/mmcblk1p3", "/data", "ext4", MS_RDONLY | MS_NOATIME, NULL) != 0)
+	char userdata_part[64];
+	const char *userdata_dev = resolve_tf_part("userdata", "/dev/mmcblk1p3",
+						   userdata_part, sizeof(userdata_part));
+	if (mount(userdata_dev, "/data", "ext4", MS_RDONLY | MS_NOATIME, NULL) != 0)
 		mount("tmpfs", "/data", "tmpfs", 0, NULL);
 
 	/* 6. Start joystick RGB LED daemon in background. */
@@ -981,11 +1052,16 @@ int main(int argc, char **argv)
 	}
 
 	if (ums_enter) {
+		char ums_part[64];
+		char ums_line[80];
+		const char *ums_dev = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+						      ums_part, sizeof(ums_part));
+		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
 		mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
 		unlink("/data/usb-storage-next-boot");
-		write_new_file("/run/usb-storage-device", "/dev/mmcblk1p4\n", 0644);
+		write_new_file("/run/usb-storage-device", ums_line, 0644);
 		const char *const ums_start[] = {
-			"/usr/sbin/baseos-usb-storage", "--start", "/dev/mmcblk1p4", NULL
+			"/usr/sbin/baseos-usb-storage", "--start", ums_dev, NULL
 		};
 		run_cmd(ums_start, true, false);
 	}

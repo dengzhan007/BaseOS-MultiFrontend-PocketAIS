@@ -35,10 +35,10 @@
 # with no sensitive data on them.
 
 DISK=/dev/mmcblk1
-BOOT_PART=/dev/mmcblk1p1
+BOOT_PART="$(/usr/sbin/baseos-partdev boot /dev/mmcblk1p1 2>/dev/null || printf '/dev/mmcblk1p1')"
 case "$DISK" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $DISK" >&2; exit 2 ;; esac
 case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $BOOT_PART" >&2; exit 2 ;; esac
-OWN_FAT=/dev/mmcblk1p4
+OWN_FAT="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 OWN_MNT=/tmp/.baseos-own
 OWN_MOUNTED=0
 BOOT_MNT=/tmp/.baseos-boot

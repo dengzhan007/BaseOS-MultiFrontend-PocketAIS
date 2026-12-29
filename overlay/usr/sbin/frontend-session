@@ -128,7 +128,8 @@ if [ ! -e /run/sdcard-mounted ]; then
 			CARD_MISSING=1
 			break
 		fi
-		for dev in /dev/mmcblk1p4 /dev/disk/by-label/BASEOS-AIS; do
+		data_dev="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+		for dev in "$data_dev" /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
 			[ -b "$dev" ] || continue
 			mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" "$SD" 2>/dev/null && break
 			mount -t exfat -o rw,noatime "$dev" "$SD" 2>/dev/null && break
