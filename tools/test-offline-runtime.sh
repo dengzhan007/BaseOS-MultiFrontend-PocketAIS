@@ -161,3 +161,22 @@ for legacy in baseos-frontend-discovery baseos-frontend-manager baseos-frontend-
   grep -q "$legacy" "$HERE/build-rootfs.sh"
 done
 echo "unified single-OS FluxUI staging & direct-boot wiring OK"
+
+echo "=== 8. Verify baseos-partdev PARTLABEL resolution & eMMC isolation ==="
+PARTDEV="$HERE/overlay/usr/sbin/baseos-partdev"
+chmod +x "$PARTDEV"
+MOCK_SYS="$TMP/mock-sys-block"
+mkdir -p "$MOCK_SYS/mmcblk0p1" "$MOCK_SYS/mmcblk1p1" "$MOCK_SYS/mmcblk1p3" "$MOCK_SYS/mmcblk1p4"
+printf 'DEVNAME=mmcblk0p1\nPARTNAME=BASEOS-AIS\n' > "$MOCK_SYS/mmcblk0p1/uevent"
+printf 'DEVNAME=mmcblk1p1\nPARTNAME=BASEOS-AIS\n' > "$MOCK_SYS/mmcblk1p1/uevent"
+printf 'DEVNAME=mmcblk1p3\nPARTNAME=userdata\n' > "$MOCK_SYS/mmcblk1p3/uevent"
+printf 'DEVNAME=mmcblk1p4\nPARTNAME=boot\n' > "$MOCK_SYS/mmcblk1p4/uevent"
+test "$(BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" BASEOS-AIS /dev/mmcblk1p4)" = "/dev/mmcblk1p1"
+test "$(BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" userdata /dev/mmcblk1p3)" = "/dev/mmcblk1p3"
+test "$(BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" boot /dev/mmcblk1p1)" = "/dev/mmcblk1p4"
+test "$(BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" nonexistent /dev/mmcblk1p4)" = "/dev/mmcblk1p4"
+if BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" nonexistent /dev/mmcblk0p1 >/dev/null 2>&1; then
+  echo "baseos-partdev must refuse /dev/mmcblk0* fallback" >&2
+  exit 1
+fi
+echo "baseos-partdev tests OK"
