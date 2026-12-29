@@ -5,22 +5,15 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-28 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #150 / `c21b41fa`）+ `dengzhan007/FluxUI`（`main` @ PR #148 / `792c395c`）
+- **校对基线**：2026-12-29 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #454 / `main @ 0870ee46`）+ `dengzhan007/FluxUI`（`main @ PR #150 / 153a146`）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
-## 下一轮真机待复核（代码已合入 `main`）
+## 下一轮真机待复核 / 待修复
 
-- [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：触发并 OTA/刷入含 `FluxOS` PR #147–#150 + `FluxUI` PR #140–#148 的最新固件，删除 `/data/fluxui-override/fluxui`（及旧备份），核验 eMMC 写计数 `0/0/0/0`，并实机复核：
-  - `160ms` crossfade 冷启过渡无黑闪；
-  - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
-  - 7 组预设强调色（相邻平台无同色）、Ports 冰白强调色 + 默认彩虹摇杆灯、设置页任意平台自定义摇杆灯（含彩虹）；
-  - 全局 `HOME + 音量键` 调亮度（主界面 / 直启核心 / 外置模拟器）与帮助页热键提示；
-  - SD 卡关机掉电放电（`FluxOS` PR #150 `vcc_sd` 150ms 放电）。
-- [ ] **FluxUI PR #135 局内存档哈希保护**：真机更新某款游戏的 `.srm` 后重启游戏，确认跳过旧 `.resume.state` 并弹出 3 秒 Toast「检测到局内存档已更新，已跳过旧自动存档」。
-- [ ] **P2 · `baseos_panel` 实时刷新率单次锁频复核**：`FluxOS` PR #135（`0004` 单次 VPLL 锁频）与 PR #137（`safe_min_mhz` 收紧至 `55000 mHz`）已合入 `main`，待实机复核 59.727 Hz（GBA）/ 60.098 Hz（NTSC）切换无画面偏移与水波纹。
-- [ ] **`rk817` 电量 `dsoc`/`rsoc` 自动对齐**：`FluxOS` PR #135 已合入更新后的 `0010` 补丁，待真机冷启确认 `dsoc` 与健康库仑计 `rsoc`（偏差 ≥ 25%）自动一次性对齐。
-- [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，待实机验证 `ruffle-leafos` 流畅度及 `HOME`/`BACK` 按键适配（收口自 `docs/PORTING-CHECKLIST.md`）。
+- [ ] **【Bug · PR #150 复测】修复 TF 卡外置主题发现路径并复测全要素主题一期**：Run #454 实机验证 `/mnt/sdcard/Mods/acceptance-motion/` 未被 `/api/themes` 发现，需修复：① `launch.sh` 导出 `FLUXUI_MODS_DIR=/mnt/sdcard/Mods`；② `flux-app/src/ui/state.rs:1027,3161` 与 `flux-web/src/lib.rs:2320` 遍历全部 `mods_roots`（而非仅 `mods_roots[0]`）；③ 更新 `FluxUI/docs/THEME_LAYOUT.md`（补充 `mod.toml` 说明或支持裸 `scheme.toml`）。修复后直接用机内已建测试主题复测 `[motion]`、`enter`/`focus`/`idle`、`[overlay]`/`[osd]`/`[dialog]`。
+- [ ] **【Minor】Web `/api/status` 中 `lan_ip` 返回 `127.0.0.1`**：实机 `wlan0` 已获 `192.168.10.154`，待排查 `lan_ip` 探测逻辑。
+- [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，但 Run #454 固件、`/run/emmc-sys/usr/bin/` 与 TF 卡均未预装 `ruffle_desktop` / `ruffle-leafos`，也无 `Games/flash` 或 `Roms/flash`，待补齐二进制与测试 `.swf` 后复核。
 
 ## P1 · 核心扩展包与老旧默认核心替换
 
@@ -31,13 +24,13 @@
 ## P1 · 底层硬件与续航专项
 
 - [ ] **原厂 AISOS 系统无法识别 FluxOS TF 卡（无法共用游戏和存档）**：排查原厂 eMMC AISOS 挂载 TF 卡的分区表/文件系统/卷标或挂载规则要求（对比原厂识别条件与当前 FluxOS TF 卡分区布局），修复后实现原厂 AISOS 与 FluxOS 共用 TF 卡游戏与存档。
-- [ ] **S3 深度休眠待机功耗实测**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
+- [ ] **S3 深度休眠长待机功耗实测**：短休眠唤醒恢复已通过 Run #454 验证（`IRQ 69 rk817` 唤醒，`wlan0`、`mmc1` SDR104、`ledd`/音频/FluxUI 全恢复）；待拔掉 USB-C 实测 2h+ 或过夜待机掉电率。
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
-- [ ] **全要素主题一期（动效与弹窗主题化）**：补齐全局 `[motion]` 动效（`page_transition` / `easing` / `duration_ms` / `cursor_glide` / `launch_transition`）、元素级动画（`enter` / `focus` / `idle`），以及 `[overlay]` / `[osd]` / `[dialog]` 弹窗主题化。
+- [~] **全要素主题一期（动效与弹窗主题化）**：代码已合入 `FluxUI` PR #150（`153a146`），Run #454 实机验证内置主题零回归，但 TF 卡外置主题发现路径存在 Bug（见「下一轮真机待复核 / 待修复」）。
 - [ ] **全要素主题二期（图标 / 音效 / 九宫格覆写）**：支持主题包 `assets/icons/` 与 `assets/keys/` 素材覆写、`sfx/` 主题音效覆写，以及九宫格（9-slice）边框贴图。
 - [ ] **全要素主题三期（动态背景）**：支持轻量 GLES 动态背景 Shader 预设（`aurora` / `grid` / `starfield` / `waves` / `crt`）与低帧率 GIF / APNG 序列帧动态背景。
 
@@ -53,6 +46,17 @@
 - [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：Wave 1–4 已将 FluxUI 压至 `1334–1338ms`（逼近 KMSDRM + 完整动画下限）；若后续还需压榨 U-Boot/内核段，可跟进 U-Boot `0010` 透传 `rcupdate.rcu_expedited=1 mitigations=off`、排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
 
 ## 已完成归档
+
+### 近期已完成（2026-12-29 Run #454 实机验收归档）
+
+- [x] **Run #454 整包刷机、override 清理与 eMMC 零写入复核**（`0870ee46`）：`slot A → B` OTA 成功，删除 `fluxui.run351.bak`，全程 `mmcblk0*` 写计数 `0/0/0/0`。
+- [x] **TF 卡 `PARTLABEL=` 去硬编码与 UMS 复核**（`FluxOS` PR #153）：`baseos-partdev` 解析 `userdata/BASEOS-AIS/boot` 与拒绝 `mmcblk0*` 均 PASS，`baseos-config-save` 与 UMS 进退正常（`/run/baseos-config-target` 正常挂载时为 `/mnt/sdcard/baseos.conf`，见 `docs/HANDOFF.md`）。
+- [x] **冷启动、160ms crossfade 与 SD 卡关机放电实机通过**（`FluxOS` PR #150）：连续 3 次关机重开 `2.06 s` / `2.03 s` / `2.01 s`，无掉卡无黑闪。
+- [x] **局内存档 CRC32 哈希保护实机通过**（`FluxUI` PR #135）：`S 桑塔.srm` 尾字节篡改后精准拦截 `bf008b48 -> 920264c5`，跳过旧 `.resume.state` 且未覆盖新 `.srm`。
+- [x] **`baseos_panel` 单次 VPLL 锁频实机通过**（`FluxOS` PR #135 / #137）：`safe_min_mhz=55000`，`gba/ntsc` 精确锁 `59727`/`60098 mHz`，开 `auto_refresh_rate` 实测 `GBC/GBA/FC` 画面稳定无波纹/撕裂。
+- [x] **`rk817` 电量 `dsoc`/`rsoc` 冷启自动对齐核验通过**（`FluxOS` PR #135 `0010`）：无 ≥25% 偏差重对齐告警，读数平稳（`100%` / `4233–4269 mV`）。
+- [x] **S3 深度休眠短休眠唤醒实机通过**：经 `IRQ 69 (rk817)` 唤醒后 Wi-Fi、`mmc1` SDR104、`ledd`、音频、FluxUI 完整恢复。
+- [x] **呼吸灯节奏、7 色平台配色、`ports` 彩虹灯与 `HOME + 音量键` 实机通过**（`FluxOS` PR #147–#149 + `FluxUI` PR #140–#148）：Web API 彩虹热更新、波谷换色、三端调亮度与帮助页均 PASS。
 
 ### 近期已完成（2026-12-28 校对归档）
 
