@@ -1,0 +1,56 @@
+#!/bin/sh
+# baseos-partdev -- Resolve a TF-card (mmcblk1) partition device by GPT PARTLABEL.
+#
+# Safety guarantees:
+#   - Strictly scans ONLY mmcblk1p* sysfs entries (NEVER /dev/mmcblk0* eMMC).
+#   - Pure POSIX sh: zero forks, zero udev/blkid dependency, safe in early boot.
+#   - Falls back to an optional legacy /dev/mmcblk1pN path if PARTNAME is absent.
+#
+# Usage:
+#   baseos-partdev <partlabel> [fallback_dev]
+#
+# Environment overrides (for offline unit tests):
+#   BASEOS_SYS_BLOCK  (default: /sys/class/block)
+#   BASEOS_DEV_DIR    (default: /dev)
+set -eu
+
+want="${1:-}"
+fallback="${2:-}"
+[ -n "$want" ] || exit 1
+
+sys_block="${BASEOS_SYS_BLOCK:-/sys/class/block}"
+dev_dir="${BASEOS_DEV_DIR:-/dev}"
+
+for uevent in "$sys_block"/mmcblk1p*/uevent; do
+	[ -r "$uevent" ] || continue
+	partname=""
+	devname=""
+	while IFS='=' read -r k v; do
+		case "$k" in
+			PARTNAME) partname="$v" ;;
+			DEVNAME)  devname="$v" ;;
+		esac
+	done < "$uevent"
+	if [ "$partname" = "$want" ]; then
+		if [ -z "$devname" ]; then
+			parent="${uevent%/uevent}"
+			devname="${parent##*/}"
+		fi
+		case "$devname" in
+			mmcblk1p*)
+				printf '%s/%s\n' "$dev_dir" "$devname"
+				exit 0
+				;;
+		esac
+	fi
+done
+
+case "$fallback" in
+	""|/dev/mmcblk0|/dev/mmcblk0p*)
+		exit 1
+		;;
+	*)
+		printf '%s\n' "$fallback"
+		exit 0
+		;;
+esac
