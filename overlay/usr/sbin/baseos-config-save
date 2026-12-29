@@ -85,9 +85,9 @@ case "$target" in
     echo "BaseOS configuration source is unavailable on this boot" >&2
     exit 1
     ;;
-  /dev/mmcblk1p4)
+  /dev/mmcblk1p*)
     MOUNT=${BASEOS_CONFIG_MOUNT:-/mnt/system}
-    DEVICE=${BASEOS_CONFIG_DEVICE:-/dev/mmcblk1p4}
+    DEVICE=${BASEOS_CONFIG_DEVICE:-$target}
     mkdir -p "$MOUNT"
     owned_mount=no
     remounted_ro=no
