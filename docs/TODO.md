@@ -5,16 +5,16 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-28 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #150 / `c21b41fa`）+ `dengzhan007/FluxUI`（`main` @ PR #148 / `792c395c`）
+- **校对基线**：2026-12-29 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #164 / `180d7b5c`）+ `dengzhan007/FluxUI`（`main` @ PR #161 / `d92ebea6`）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **FluxUI PR #159 实机复核遗留修复**：Run #465 已完成 A/B 刷入、override 清理、`eMMC 0/0/0/0`、FBO 着色器缓存（`dynamic_bg_blit_v1.bin`）、画面方向色彩及 `sys_menu` 滚动验证，待修复以下 3 项后复核：
-  - `dynamic_bg.rs` 中 `mediump float u_time` + 未取模 `time_secs` 导致数分钟后 fp16 步进塌缩成 2–4 FPS（改 `highp` + wrap，并评估默认 `30 → 60 FPS`）；
-  - `ui/mod.rs:1639`（`PowerButton`）与 `ui/mod.rs:1778`（电源菜单休眠）硬编码 `allow_deep_sleep = true`，导致插 USB-C 手动休眠仍进真 S3（应改为 `!hwctrl::is_external_power_or_charging()`），并补测 `led_enabled = false` 软休眠；
-  - 软休眠 `breath_w` 受限于 MCU 硬件 `~2s` 固定周期（决定保留并改文案，或在 `baseos-ledd` 做软件慢呼吸）。
+- [ ] **FluxUI PR #161 实机验收（Run #474）**：刷入最新双仓整合固件后联合验证：
+  - `led_enabled = false`（关灯）状态下插 USB-C 进入软休眠，确认不再短暂闪绿灯，直接进入白灯 `bri 4` 慢呼吸；
+  - `AveyondFly/bezels`（ROCKNIX）10 平台 `1024×768` 遮罩（`gb`/`gbc`/`gba`/`ngp`/`nds`/`fc`/`sfc`/`wsc`/`ws`/`psp`）OTA 首启自动替换至 `/mnt/sdcard/Bezels/`（`.seeded-rocknix-v1`）；
+  - 直连核心默认「保持比例（`AspectFit`）」与「智能点对点」模式下，GBA/GB/GBC/FC/SFC/WSC 画面均精确贴合遮罩透明镂空且 0px 边缘裁切，PSP 自动缩放对齐 `1024×580` 镂空。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
   - `160ms` crossfade 冷启过渡无黑闪；
   - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
@@ -39,12 +39,10 @@
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
-- [ ] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**：从 [AveyondFly/distribution_rocknix](https://github.com/AveyondFly/distribution_rocknix) 对接各平台游戏遮罩（替代或补充当前 CI 拉取的 dArkOS 4:3 遮罩），适配 Pocket AIS `1024×768` 屏幕与透明开孔检测。
+- [x] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**（`FluxUI` PR #161 `d92ebea6`，代码已合入，待 Run #474 实机验收）：切换至 `AveyondFly/bezels`（10 平台 `1024×768` 遮罩 + 镂空校验 + `.seeded-rocknix-v1` 迁移 + `AspectFit` 镂空贴合）。
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
-- [ ] **全要素主题一期（动效与弹窗主题化）**：补齐全局 `[motion]` 动效（`page_transition` / `easing` / `duration_ms` / `cursor_glide` / `launch_transition`）、元素级动画（`enter` / `focus` / `idle`），以及 `[overlay]` / `[osd]` / `[dialog]` 弹窗主题化。
-- [ ] **全要素主题二期（图标 / 音效 / 九宫格覆写）**：支持主题包 `assets/icons/` 与 `assets/keys/` 素材覆写、`sfx/` 主题音效覆写，以及九宫格（9-slice）边框贴图。
-- [ ] **全要素主题三期（动态背景）**：支持轻量 GLES 动态背景 Shader 预设（`aurora` / `grid` / `starfield` / `waves` / `crt`）与低帧率 GIF / APNG 序列帧动态背景。
+- [x] **全要素主题一期～三期（动效/弹窗、图标/音效/九宫格、60 FPS `highp` 动态背景）**（`FluxUI` PR #159 / #160，Run #465 & Run #469 真机验收 PASS）。
 
 ## P2 · 仓库清理与可选优化
 
@@ -59,7 +57,9 @@
 
 ## 已完成归档
 
-### 近期已完成（2026-12-28 校对归档）
+### 近期已完成（2026-12-28 ～ 2026-12-29 校对归档）
+
+- [x] **动态壁纸 60 FPS `highp` 修复、USB 手动软休眠 `bri 4` 慢呼吸与诊断页移除**（`FluxUI` PR #160 `85acea5f` + `FluxOS` PR #162 `28223172`，Run #469 真机 4/4 PASS、eMMC `0/0/0/0`）：动态壁纸 `dynamic_bg_v2.bin` 稳定 ~59 FPS 且 5m53s 长期运行零 fp16 崩塌；USB 软休眠 `PowerButton`/电源菜单/`led_enabled=false` 全路径通过且拔线正常进真 S3；`frontend-session` 彻底移除诊断页兜底，单次崩溃自动重拉、30s 内连续 3 次崩溃触发 `baseos-reboot`。
 
 - [x] **呼吸灯节奏与切平台波谷换色**（`FluxOS` PR #147 `33acbdc9` / PR #148 `f1c7648a` / PR #149 `0ab69a51` + `FluxUI` PR #141 `678ad195` / PR #142 `dca2654e` / PR #144 `22195fe0`）：实现 `ledd` 切平台波谷对齐换色、分档呼吸周期标定与漂移重同步、`test_switch` 预览锁、唤醒/音频超时保持当前灯效模式、`audio_bri` 单色律动及摇杆灯菜单重构。
 - [x] **默认开机时呼吸灯频率调整**（`FluxOS` PR #147 `33acbdc9` + `FluxUI` PR #140 `dae1c8a5`）：将系统默认开机及进游戏过渡阶段呼吸灯周期统一对齐至 `2500ms`，并修复 Web UI 标签显示。
