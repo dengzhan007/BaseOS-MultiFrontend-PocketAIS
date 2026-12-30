@@ -5,23 +5,26 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #518 `45220ae3` slot `A` `committed` + 夜间待合 PR #185–#188）+ `dengzhan007/FluxUI`（PR #170 `d2914e4e` + 夜间待合 PR #171–#175）
-- **夜间总览与交接**：详见 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md) 与 [`docs/HANDOFF.md`](HANDOFF.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #518 `45220ae3` slot `A` `committed` + 待合 PR #185–#189）+ `dengzhan007/FluxUI`（PR #170 `d2914e4e` + 待合 PR #171–#177）
+- **汇总报告与交接**：详见 [`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)、[`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md) 与 [`docs/HANDOFF.md`](HANDOFF.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
-## 夜间 Swarm PR 已就绪（CI 全绿，待用户审阅合并）
+## 待合并 PR（CI 全绿，待用户审阅合并）
 
-- [ ] **合并 `FluxUI` PR #171–#175 & `FluxOS` PR #186–#188（详见 `docs/HANDOFF.md` 推荐合并顺序）**：
+- [ ] **合并 `FluxUI` PR #171–#177 & `FluxOS` PR #186–#189（详见 `docs/HANDOFF.md` 推荐合并顺序）**：
   - `FluxUI` [#171](https://github.com/dengzhan007/FluxUI/pull/171)（异步封面防闪现，**已真机实测 PASS**，PR 待合入）
   - `FluxUI` [#172](https://github.com/dengzhan007/FluxUI/pull/172)（8 个现代 `aarch64` 核心 + `.fxp` 打包器，CI 18/18 PASS，PR 待合入）
-  - `FluxUI` [#173](https://github.com/dengzhan007/FluxUI/pull/173)（Web ES-DE `gamelist.xml` 导入器，CI 2/2 PASS，PR 待合入）
+  - `FluxUI` [#173](https://github.com/dengzhan007/FluxUI/pull/173)（Web ES-DE `gamelist.xml` 导入器，CI 2/2 PASS，PR 待合入；合并 #177 后挂载至 `sub-lib-col`）
   - `FluxUI` [#174](https://github.com/dengzhan007/FluxUI/pull/174)（内置 **Atelier Unslop** 主题 `id="unslop"`，CI 2/2 PASS，PR 待合入）
   - `FluxUI` [#175](https://github.com/dengzhan007/FluxUI/pull/175)（Phase 2 代码审查、安全加固、0 Rust 警告、`[flash]` 接线，CI 2/2 PASS，PR 待合入）
+  - `FluxUI` [#176](https://github.com/dengzhan007/FluxUI/pull/176)（**掌机端设置菜单 IA 重构**：6 分类、`L1/R1`、三级摇杆灯效、`风扇模式` & `时光回溯`、`START` 快捷弹窗滚动重构，CI [52793650601](https://github.com/dengzhan007/FluxUI/actions/runs/52793650601) 2/2 PASS，PR 待合入）
+  - `FluxUI` [#177](https://github.com/dengzhan007/FluxUI/pull/177)（**Web `:8080` Atelier Unslop + 3×7 IA 重构**：暖中性主题 + Light 切换、统一保存、`is-dirty`、折叠高级设置，CI [52793704880](https://github.com/dengzhan007/FluxUI/actions/runs/52793704880) 2/2 PASS，PR 待合入）
   - `FluxOS` [#186](https://github.com/dengzhan007/FluxOS/pull/186)（解耦旧 `packaging/baseos/` 外壳，CI 5/5 PASS，PR 待合入）
   - `FluxOS` [#187](https://github.com/dengzhan007/FluxOS/pull/187)（`docs/03-aisos-tf-compatibility.md` 原厂 AISOS 根因与方案，CI 5/5 PASS，PR 待合入）
   - `FluxOS` [#188](https://github.com/dengzhan007/FluxOS/pull/188)（Phase 2 代码审查、eMMC 防护加固、`baseos-launch-flash` 原生 KMSDRM Ruffle `0.8.6`，CI 5/5 PASS，PR 待合入）
-  - `FluxOS` [#185](https://github.com/dengzhan007/FluxOS/pull/185)（原 `TODO.md` 同步 PR，与本交接 PR 内容重叠，合并时注意取舍）
+  - `FluxOS` [#189](https://github.com/dengzhan007/FluxOS/pull/189)（本汇总交接 PR，含 `FEATURE_GAP_ANALYSIS_2026-12-31.md` / `COMPLETION_REPORT_2026-12-31.md` / `OVERNIGHT_REPORT_2026-12-30.md` / `HANDOFF.md` / `TODO.md`；合入后可关闭 [#185](https://github.com/dengzhan007/FluxOS/pull/185)）
+- [ ] **审阅功能差距分析并拍板 P0/P1/P2 路线**：见 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)（对标 `llj503/dArkOS-PokectAis` 及 OnionOS / muOS / MinUI·NextUI / ROCKNIX / Knulli / CrossMix / Spruce / ES-DE，**待人工审阅确认**后排期）。
 - [ ] **合并后整机 OTA 回归**：合入双仓 PR 后重编 `.aisupd` 并刷入验证 `A → B` 切槽、0 警告运行态与 eMMC `0 0 0 0`。
 
 ## 下一轮真机待复核
