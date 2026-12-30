@@ -148,5 +148,20 @@
    - 删除 `/mnt/sdcard/Bezels/fit/gba/test_style.png` 后，整数缩放仍显示绿框，切回保持比例自动回退至默认 `fit/gba.png`（无红框、无绿框，不串套）。
    - **清理结果**：已删除 `integer/gba/test_style.png` 与 `fit/gba/test_style.png` 及临时空目录，`integer/`（10 张）与 `fit/`（8 张）已恢复原状；`user.toml` 中 `[platform_bezels] gba = "test_style.png"` 因当时游戏运行中未强制覆写，不影响使用（无文件时自动回退至 `gba.png`，可在 `HOME + A` 中切回默认）。
 
-7. **待上游确认 / 阻塞项**
-   - 无阻塞项，本轮 6 项验收全部通过。
+7. **待上游确认 / 新发现问题（交回 Gemini-Web 云端修复）**
+   - **本轮 6 项指定验收均已 PASS**，但实机回归中**新发现 2 项问题**，交回 `Gemini-Web` 在云端排查修复：
+     - **问题 A：退出游戏时黑屏后再闪一下游戏画面**
+       - **现象**：退出游戏返回主菜单时，屏幕先黑屏，随后**闪一帧游戏画面**再进入主菜单（`黑屏 → 闪一帧游戏画面 → 主菜单`）。
+       - **日志核查**：`/tmp/fluxui.log` 在退出阶段无报错，仅见正常的 `auto-saved resume.state on exit` 记录。
+       - **排查线索（仅供上游参考，本轮未做源码修改）**：疑似直驱 libretro 退出返回主菜单时，Mali-G52 KMSDRM 双/三缓冲 swapchain 中残留上一帧游戏画面（如退出过渡仅清空/绘制了一个 buffer，随后 `swap` 将仍持游戏画面的旧 backbuffer 翻上屏幕一次）。建议排查直驱退出与返回菜单的清屏/过渡/`dirty_frames` 同步顺序。
+     - **问题 B：主菜单动效疑似不满帧（CPU/GPU/DMC 频率被锁低）**
+       - **现象**：用户反馈动效又出现不满帧感（当前配置：`animation_speed = "fast"`、`dynamic_bg_shader = "waves"`、`perf_profile = "auto"`、`auto_refresh_rate = true`）。
+       - **实机采样（非过热、非低电、DRM 模式正常）**：
+         - DRM 显示模式：`1024x768p60`（正常）
+         - 温度：`thermal_zone0 = 52426`（52.4°C，trip points `75000 / 85000 / 115000`，未触发热节流）；电池：`100% / Full`
+         - 启动与进游戏时日志均显示：`cpu=performance@2016MHz`
+         - **回到主菜单后实测**：
+           - `cpu0..cpu3`: `gov=schedutil`，`cur=1008000`，**`scaling_max_freq=1008000`（被锁在 2.016 GHz 的 50%）**
+           - `ff320000.gpu`: `gov=simple_ondemand`，`cur=300000000`（最低档），**`max_freq=400000000`（被锁在 900 MHz 的 44%）**
+           - `dmc`: `gov=dmc_ondemand`，`cur=528000000`，**`max_freq=528000000`（最高 798 MHz）**
+       - **排查线索（仅供上游参考，本轮未做源码修改）**：疑似主菜单/退出游戏后的 `perf_profile = "auto"` 省电挡位将 CPU/GPU/DMC 上限压得过低（CPU 1.0GHz / GPU 300–400MHz / DMC 528MHz），或动效/切页/`waves` 动态背景激活期间未做临时升频（boost），导致 UI 光栅化与动态着色器掉帧。建议上游排查菜单态频率上限与动效期间的升频策略（以及是否回退了此前的满帧优化）。
