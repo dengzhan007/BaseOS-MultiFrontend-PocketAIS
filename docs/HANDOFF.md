@@ -1,6 +1,6 @@
 # Pocket AIS FluxOS + FluxUI PR #165 & PR #173 实机验收交接单
 
-- **Current Owner**: `Gemini-Web`（已完成 Run #497 实机联合验收，回填 5 项结果、180 点频点采样、eMMC 零写入与两项待排查问题，交回上游跟进）
+- **Current Owner**: `Gemini-Web`（已完成 Run #497 实机联合验收，回填 5 项结果、180 点频点采样、`FLUXUI_BENCH_FPS=1` 实时帧率日志 359 组样本、eMMC 零写入与两项根因线索，交回上游跟进）
 - **Active Build**:
   - `dengzhan007/FluxOS` `main` 最新绿灯 `Build Pocket AIS` 产物（合入 PR #173 `.seeded-community-v5` 自动清理旧 `rocknix.png`）
   - 内含 `dengzhan007/FluxUI` [PR #165](https://github.com/dengzhan007/FluxUI/pull/165)（遮罩精简 v5 + 缩放模式严格隔离与 GBA 原生比例修复 + `waves` 翻页 `MenuAnim→Max` 提速 + 进出游戏滤镜/校色过渡同步 + 统一「背景壁纸」单入口与通用「背景暗化遮罩」）
@@ -83,11 +83,11 @@
 - **测试设备**：Pocket AIS (RK3562)
 - **验收日期**：`2026-12-30`
 - **实刷固件**：`Run #497 (52691544846)` / `BASEOS_BUILD=0817d9389cf1620832320e204d4e3f2c0268ceea`（内含 `FluxUI main @ bb9c84ea923d0f19663b591d00915133bdc16139`，PR #165）/ `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`132,270,080` B，SHA-256 `b3247f23a20ef11bc1e03d175496eee9e63744a510bebec8900abfee8b0c8492`；manifest `image-sha256=c5d16d8335414f3c9a65631aa301a49172062c39db88e5f5aabedc090a62b991`、`uimage-sha256=1e26a6021727a4aa8aaa21aaabda619022f399425b633b737a4fb4983f7fdc96`）
-- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：全程严格 **`0 / 0 / 0 / 0`**（刷前、OTA 首启、二次冷启、频点采样收尾及 GPU 负载复查 5 次核验全部为 0）
+- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：全程严格 **`0 / 0 / 0 / 0`**（刷前、OTA 首启、二次冷启、频点采样收尾、GPU 负载复查、帧率采集前/中/还原后全部为 0）
 - **各项结果**：
-  1. OTA 刷入 / `.seeded-community-v5` 清理 6 张 `rocknix.png` / 冷启耗时 / eMMC 零写入：**PASS**
+  1. OTA 刷入 / `.seeded-community-v5` 清理 6 张 `rocknix.png` / 冷启耗时 / eMMC 零写入：**PASS**（复核确认 `/mnt/sdcard/Bezels/.seeded-community-v5` 存在，总 PNG `152` 张，6 个旧 `rocknix.png` 全删）
   2. 遮罩缩放模式隔离 & GBA `mugwomp_gba`/`mugwomp_gba_sp` 原生比例：**PASS**（用户实测「项 2 全正常」；IHDR 核验均为原生 `1024×768`）
-  3. `waves` 动态背景快速翻页满帧 & `MenuAnim→Max` / 停手回落 / 退游戏恢复：**部分通过 / 体感仍不满帧**（调频策略完全生效，停手与退游戏后均正常回落无锁低；但体感「看起来不像满帧」，待上游排查 CPU 软栅格化/上传瓶颈并建议增加主菜单 FPS 调试日志）
+  3. `waves` 动态背景快速翻页满帧 & `MenuAnim→Max` / 停手回落 / 退游戏恢复：**部分通过 / 实测重翻页跌至 47.7–55.2 FPS**（调频策略完全生效，停手与退游戏后均正常回落无锁低；**实时 `FLUXUI_BENCH_FPS=1` 已锁定瓶颈**：`waves` 静置满帧 **`59.3 FPS`**，但快速翻页期间 CPU `render` 飙升至 **`10.09–14.88ms`** 叠加 `present` **`5.60–7.61ms`**，总耗时 **`16.45–20.62ms`** 超出 `16.67ms` 帧预算，导致体感不满帧）
   4. 进/出游戏过渡着色器、掌机校色/GB 调色板与遮罩一致性（及退出无回闪）：**部分通过 / 发现新现象**（防闪帧有效无回闪，但**所有平台进出游戏均有轻微亮度提高 / 疑似暖色叠加的感觉**，请上游重点核查过渡路径是否漏叠加 `blue_light` / 亮度对比度 / gamma）
   5. 统一「背景壁纸」单入口切换 & 动态/静态通用「背景暗化遮罩」：**PASS**（用户实测「项五正常」）
 - **详细记录与补充反馈**：
@@ -106,6 +106,8 @@
   - OTA 首启：`3863 144 12508 576 0 0 0 0 ...`
   - 二次冷启：`3863 144 12508 589 0 0 0 0 ...`
   - 采样收尾 & GPU 复查：`3921 151 16804 622 0 0 0 0 ...`
+  - 帧率采集期间（`FLUXUI_BENCH_FPS=1` 启用）：`4386 251 69290 997 0 0 0 0 ...`
+  - 清理临时 wrapper 还原后：`4424 318 72352 1021 0 0 0 0 ...`
 
 ### 2. `waves` 动态背景频点采样（180 点 × 0.5s，`06:24:07–06:25:39`）
 采样前配置确认：`animation_speed = "fast"`、`perf_profile = "auto"`、`dynamic_bg_shader = "waves"`、`wallpaper_dim = 0.3`、`blue_light = "medium"`、`brightness = 0`、`contrast = 100`、`color_temp = 0`、`handheld_color = "auto"`、`gb_palette = "amber"`。
@@ -121,9 +123,54 @@
 
 - **排查线索（供上游参考）**：
   - 实际硬件 GPU `Max` 满频为 **`900 MHz`**（而非交接单预期的 `800 MHz`）；
-  - `waves` 待机时 `/sys/class/devfreq/ff320000.gpu/load` 连续 5 次采样仅 **`22–26% @ 300 MHz`**（`cpu=1416/1416`），说明 GPU 算力并非瓶颈，快速翻页「不像满帧」更可能源于主菜单 CPU 软栅格化/整屏 `1024×768` 纹理上传或帧调度节奏；
-  - 当前 `/tmp/fluxui.log` 与 `debugfs` 不记录主菜单历史实测 FPS，建议上游增加可选的主菜单 FPS / 帧耗时埋点日志便于下轮定量验收；
+  - `waves` 待机时 `/sys/class/devfreq/ff320000.gpu/load` 连续 5 次采样仅 **`22–26% @ 300 MHz`**（`cpu=1416/1416`），说明 GPU 算力并非瓶颈，快速翻页「不像满帧」根因已由下方实时帧率采样定量证实；
   - `S86–S93` 出现 8 点 `1008/400 MHz` 暂态（用户未记住当时具体操作，推测为瞬时切换至静态/无动态菜单状态），随后 `S94` 瞬时恢复 `2016/900 MHz`、`S95–S180` 稳定回到 `MenuDynamic` `1416/600 MHz`，退出 GB/GBA 后无锁低。
+
+### 2b. `waves` 实时帧率采样（`FLUXUI_BENCH_FPS=1`，359 组 × 20f = 7,180 帧）
+- **重要说明（脚本差异）**：Run #497（`0817d938` / `FluxUI bb9c84ea`）的 `/usr/sbin/frontend-session` 与 `/opt/fluxui/launch.sh` **均未接入 `/run/fluxui-bench-fps` 哨兵文件**；`FluxUI` 实际仅读取环境变量 `FLUXUI_BENCH_FPS=1`（`crates/flux-app/src/ui/mod.rs:714`、`ingame.rs:1340`）。本次采集通过 TF 卡 `/data/fluxui-override/fluxui` 临时 3 行 wrapper（`export FLUXUI_BENCH_FPS=1 && exec /opt/fluxui/bin/fluxui "$@"`）无损开启，测完间隔 >118s 已删除 wrapper 并 `killall fluxui` 还原验证（`/data/fluxui-override/` 已清空、环境无 `FLUXUI_BENCH_FPS`、eMMC 第 5–8 列仍为 `0/0/0/0`）。
+- **统计口径**：`FluxUI perf` 日志里的 `~XXX FPS` 为 `1000 / (render + present)`，不含 vsync 等待时间；**真实墙钟帧率 = `20000 / wall_ms`**。
+
+| 场景 | 样本数 (20f/组) | `render` (min/avg/max) | `present` (min/avg/max) | `total` (min/avg/max) | `wall` 20f (min/avg/max) | **真实墙钟 FPS** (min/avg/max) | 日志 `~FPS` (min/avg/max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `waves` 静置（`render=0.00ms`） | **299** | `0.00 / 0.00 / 0.00 ms` | `5.37 / 6.52 / 14.58 ms` | `5.37 / 6.52 / 14.58 ms` | `333 / 337 / 344 ms` | `58.1 / 59.3 / 60.1` | `68.6 / 157.6 / 186.1` |
+| 翻页活跃（`render>0`） | **60** | `1.60 / 9.08 / 14.88 ms` | `3.59 / 7.07 / 15.53 ms` | `6.48 / 16.15 / 20.62 ms` | `324 / 365 / 524 ms` | `38.2 / 55.2 / 61.7` | `48.5 / 65.4 / 154.4` |
+| 重翻页突发（`render≥10ms`） | **30** | **`10.09 / 12.09 / 14.88 ms`** | **`5.60 / 6.09 / 7.61 ms`** | **`16.45 / 18.17 / 20.62 ms`** | **`346 / 372 / 419 ms`** | **`47.7 / 54.0 / 57.8`** | `48.5 / 55.3 / 60.8` |
+
+- **结论**：`waves` 静置走 `shader_only_tick` 纯 GPU 合成稳跑 **`59.3 FPS`**（GPU `300 MHz` 负载仅 `24%`）；但快速连续翻页时 CPU `render_frame`（`10.09–14.88ms`）+ 整屏纹理上传/合成 `present`（`5.60–7.61ms`）合计 **`16.45–20.62ms`**（均值 `18.17ms`），明显超出 `16.67ms` 预算，导致实测墙钟帧率跌至 **`47.7–55.2 FPS`**（首个冷帧 `wall=524ms` / `38.2 FPS`）。瓶颈在 **CPU 软渲染 `render_frame`（占 ~66%）**，而非 GPU 动态背景着色器。
+- **原始日志摘录（最后 18 条翻页 + 最后 12 条静置）**：
+```text
+FluxUI perf (20f): render=10.09ms present=6.72ms total=16.81ms (~59.5 FPS, wall=356ms)
+FluxUI perf (20f): render=6.49ms present=9.87ms total=16.35ms (~61.1 FPS, wall=346ms)
+FluxUI perf (20f): render=10.61ms present=6.75ms total=17.35ms (~57.6 FPS, wall=355ms)
+FluxUI perf (20f): render=2.85ms present=4.10ms total=6.95ms (~143.8 FPS, wall=324ms)
+FluxUI perf (20f): render=10.96ms present=5.71ms total=16.67ms (~60.0 FPS, wall=379ms)
+FluxUI perf (20f): render=12.74ms present=7.61ms total=20.36ms (~49.1 FPS, wall=419ms)
+FluxUI perf (20f): render=10.19ms present=6.45ms total=16.64ms (~60.1 FPS, wall=346ms)
+FluxUI perf (20f): render=10.50ms present=6.86ms total=17.36ms (~57.6 FPS, wall=351ms)
+FluxUI perf (20f): render=14.00ms present=5.80ms total=19.81ms (~50.5 FPS, wall=401ms)
+FluxUI perf (20f): render=11.94ms present=5.83ms total=17.77ms (~56.3 FPS, wall=361ms)
+FluxUI perf (20f): render=11.70ms present=5.97ms total=17.66ms (~56.6 FPS, wall=358ms)
+FluxUI perf (20f): render=11.66ms present=5.89ms total=17.54ms (~57.0 FPS, wall=354ms)
+FluxUI perf (20f): render=9.70ms present=8.27ms total=17.97ms (~55.6 FPS, wall=405ms)
+FluxUI perf (20f): render=3.39ms present=9.14ms total=12.53ms (~79.8 FPS, wall=344ms)
+FluxUI perf (20f): render=9.15ms present=5.24ms total=14.39ms (~69.5 FPS, wall=343ms)
+FluxUI perf (20f): render=11.62ms present=5.65ms total=17.27ms (~57.9 FPS, wall=350ms)
+FluxUI perf (20f): render=2.80ms present=11.30ms total=14.10ms (~70.9 FPS, wall=333ms)
+FluxUI perf (20f): render=3.10ms present=8.95ms total=12.05ms (~83.0 FPS, wall=392ms)
+FluxUI perf (20f): render=0.00ms present=5.77ms total=5.77ms (~173.4 FPS, wall=337ms)
+FluxUI perf (20f): render=0.00ms present=8.63ms total=8.63ms (~115.9 FPS, wall=339ms)
+FluxUI perf (20f): render=0.00ms present=5.98ms total=5.98ms (~167.3 FPS, wall=336ms)
+FluxUI perf (20f): render=0.00ms present=5.46ms total=5.46ms (~183.3 FPS, wall=336ms)
+FluxUI perf (20f): render=0.00ms present=5.57ms total=5.57ms (~179.5 FPS, wall=337ms)
+FluxUI perf (20f): render=0.00ms present=5.77ms total=5.77ms (~173.5 FPS, wall=338ms)
+FluxUI perf (20f): render=0.00ms present=8.82ms total=8.82ms (~113.4 FPS, wall=339ms)
+FluxUI perf (20f): render=0.00ms present=5.89ms total=5.89ms (~169.9 FPS, wall=337ms)
+FluxUI perf (20f): render=0.00ms present=5.73ms total=5.73ms (~174.7 FPS, wall=338ms)
+FluxUI perf (20f): render=0.00ms present=5.72ms total=5.72ms (~174.9 FPS, wall=337ms)
+FluxUI perf (20f): render=0.00ms present=7.68ms total=7.68ms (~130.3 FPS, wall=341ms)
+FluxUI perf (20f): render=0.00ms present=6.21ms total=6.21ms (~161.0 FPS, wall=336ms)
+```
+- **附加建议**：建议上游在 `frontend-session` / `launch.sh` 中正式接入 `[ -e /run/fluxui-bench-fps ] && export FLUXUI_BENCH_FPS=1`，方便后续零 wrapper 一键开关帧率采集。
 
 ### 3. 项 4 补充线索（全平台进出游戏轻微提亮）
 - 日志确认本轮多次进/出 GB（`gambatte_libretro.so`，`load 11–13ms`）与 GBA（`mgba_libretro.so`，`load 117–275ms`，`dim_ms=157–159ms`）。
