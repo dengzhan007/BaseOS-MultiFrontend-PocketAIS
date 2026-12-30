@@ -11,17 +11,8 @@
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **双仓基础新特性逐项回归**：刷机、override 清理、冷启 `1239ms` 与 `eMMC 0/0/0/0` 已在 Run #518 实机通过；余下新特性待逐项确认：
-  - `160ms` crossfade 冷启过渡无黑闪；
-  - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
-  - 7 组预设强调色（相邻平台无同色）、Ports 冰白强调色 + 默认彩虹摇杆灯、设置页任意平台自定义摇杆灯（含彩虹）；
-  - 全局 `HOME + 音量键` 调亮度（主界面 / 直启核心 / 外置模拟器）与帮助页热键提示；
-  - SD 卡关机掉电放电（`FluxOS` PR #150 `vcc_sd` 150ms 放电）。
 - [ ] **异步封面加载（`fluxui-cover`）大批量真实封面滚动观感补测**：Run #514 仅用单张 PNG 验证了懒加载线程正常 spawn，待在有大量未缓存封面 PNG 的 TF 卡上补充滚动观感验收。
-- [ ] **FluxUI PR #135 局内存档哈希保护**：真机更新某款游戏的 `.srm` 后重启游戏，确认跳过旧 `.resume.state` 并弹出 3 秒 Toast「检测到局内存档已更新，已跳过旧自动存档」。
-- [ ] **P2 · `baseos_panel` 实时刷新率单次锁频复核**：`FluxOS` PR #135（`0004` 单次 VPLL 锁频）与 PR #137（`safe_min_mhz` 收紧至 `55000 mHz`）已合入 `main`（`safe_min_mhz=55000` 已生效），待实机目视复核 59.727 Hz（GBA）/ 60.098 Hz（NTSC）切换无画面偏移与水波纹。
-- [ ] **`rk817` 电量 `dsoc`/`rsoc` 自动对齐**：`FluxOS` PR #135 已合入更新后的 `0010` 补丁，待真机冷启确认 `dsoc` 与健康库仑计 `rsoc`（偏差 ≥ 25%）自动一次性对齐。
-- [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，待实机验证 `ruffle-leafos` 流畅度及 `HOME`/`BACK` 按键适配（收口自 `docs/PORTING-CHECKLIST.md`）。
+- [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，但固件/eMMC/TF 卡均未预装 `ruffle_desktop`/`ruffle-leafos` 二进制，待补齐二进制与测试 `.swf` 后复核。
 
 ## P1 · 核心扩展包与老旧默认核心替换
 
@@ -32,7 +23,7 @@
 ## P1 · 底层硬件与续航专项
 
 - [ ] **原厂 AISOS 系统无法识别 FluxOS TF 卡（无法共用游戏和存档）**：排查原厂 eMMC AISOS 挂载 TF 卡的分区表/文件系统/卷标或挂载规则要求（对比原厂识别条件与当前 FluxOS TF 卡分区布局），修复后实现原厂 AISOS 与 FluxOS 共用 TF 卡游戏与存档。
-- [ ] **S3 深度休眠待机功耗实测**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
+- [ ] **S3 深度休眠长待机功耗实测**：短休眠唤醒恢复已通过 Run #454 验证（`IRQ 69 rk817` 唤醒，`wlan0`、`mmc1` SDR104、`ledd`/音频/FluxUI 全恢复）；待拔掉 USB-C 实测 2h+ 或过夜待机掉电率。
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
@@ -47,8 +38,8 @@
 ## P3 · 中远期加分项
 
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，并沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
-- [ ] **切换 `boot_fit` 独立分区与可选 SPL Falcon Mode（系统调试定型后）**：先完成分区号去硬编码（统一改用 `PARTLABEL=`/`LABEL=`），待底层与功能稳定后再切为 `uboot` / `boot(FIT)` / `rootfs` 独立分区并适配 Web OTA 刷写；SPL Falcon Mode 单独评估（核对开源 SPL `CONFIG_SPL_OS_BOOT`/`CONFIG_SPL_ATF`/`CONFIG_SPL_LOAD_FIT`、SRAM 余量，以及权衡跳过 U-Boot Proper 导致失去早期 Bootlogo 与按键回退的代价）。
-- [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：Wave 1–4 已将 FluxUI 压至 `1334–1338ms`（逼近 KMSDRM + 完整动画下限）；若后续还需压榨 U-Boot/内核段，可跟进 U-Boot `0010` 透传 `rcupdate.rcu_expedited=1 mitigations=off`、排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
+- [ ] **切换 `boot_fit` 独立分区与可选 SPL Falcon Mode（系统调试定型后）**：`PARTLABEL=`/`LABEL=` 去硬编码已于 `FluxOS` PR #153 落地并通过 Run #454 验收，待底层与功能定型后再切为 `uboot` / `boot(FIT)` / `rootfs` 独立分区并适配 Web OTA 刷写；SPL Falcon Mode 单独评估（核对开源 SPL `CONFIG_SPL_OS_BOOT`/`CONFIG_SPL_ATF`/`CONFIG_SPL_LOAD_FIT`、SRAM 余量，以及权衡跳过 U-Boot Proper 导致失去早期 Bootlogo 与按键回退的代价）。
+- [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：当前基线已达 `FluxUI total = 1239ms` / Run #518 `boot-first-frame = 3.25s`（Run #454 关机重开 `2.01–2.06s`）；若后续还需压榨 U-Boot/内核段，可跟进 U-Boot `0010` 透传 `rcupdate.rcu_expedited=1 mitigations=off`、排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
 
 ## 已完成归档
 
@@ -61,6 +52,7 @@
 - [x] **Run #484 / #491 / #497 实机验收 · 双套多样式社区遮罩合集与交互收口**（`FluxUI` PR #161–#165 + `FluxOS` PR #171–#174）：双目录自动遮罩（`Bezels/integer/` + `Bezels/fit/`）、`.seeded-community-v5` 152 张社区遮罩（已替换并精简旧 ROCKNIX `gb`/`gba`/`psp` 遮罩）、缩放模式隔离、退出防闪帧、统一「背景壁纸」入口与 5 档摇杆灯控制全部 PASS。
 - [x] **全要素主题一期～三期（动效/弹窗、图标/音效/九宫格、60 FPS `highp` 动态背景）**（`FluxUI` PR #159 / #160，Run #465 & Run #469 真机验收 PASS）。
 - [x] **动态壁纸 60 FPS `highp` 修复、USB 手动软休眠 `bri 4` 慢呼吸与诊断页移除**（`FluxUI` PR #160 `85acea5f` + `FluxOS` PR #162 `28223172`，Run #469 真机 4/4 PASS、eMMC `0/0/0/0`）：动态壁纸 `dynamic_bg_v2.bin` 稳定 ~59 FPS 且 5m53s 长期运行零 fp16 崩塌；USB 软休眠 `PowerButton`/电源菜单/`led_enabled=false` 全路径通过且拔线正常进真 S3；`frontend-session` 彻底移除诊断页兜底，单次崩溃自动重拉、30s 内连续 3 次崩溃触发 `baseos-reboot`。
+- [x] **Run #454 全量实机验收**（`FluxOS` `0870ee46`，原 PR #154 记录，eMMC 全程 `0/0/0/0`）：`PARTLABEL=` 去硬编码与 UMS（PR #153）、`160ms` crossfade 与 PR #150 SD 卡 150ms 关机放电（3 次关机重开 `2.06/2.03/2.01s`）、局内存档 CRC32 哈希保护（`FluxUI` PR #135，`bf008b48 -> 920264c5` 精准拦截）、`baseos_panel` 单次 VPLL 锁频（`FluxOS` PR #135/#137，`safe_min_mhz=55000`、`gba 59727`/`ntsc 60098 mHz` 无水波纹）、`rk817` `dsoc`/`rsoc` 核验（`100% / 4233–4269 mV`）、S3 短休眠唤醒恢复（`IRQ 69 rk817`），以及呼吸灯/7色/`ports`彩虹/`HOME+音量键`实机通过。
 
 - [x] **呼吸灯节奏与切平台波谷换色**（`FluxOS` PR #147 `33acbdc9` / PR #148 `f1c7648a` / PR #149 `0ab69a51` + `FluxUI` PR #141 `678ad195` / PR #142 `dca2654e` / PR #144 `22195fe0`）：实现 `ledd` 切平台波谷对齐换色、分档呼吸周期标定与漂移重同步、`test_switch` 预览锁、唤醒/音频超时保持当前灯效模式、`audio_bri` 单色律动及摇杆灯菜单重构。
 - [x] **默认开机时呼吸灯频率调整**（`FluxOS` PR #147 `33acbdc9` + `FluxUI` PR #140 `dae1c8a5`）：将系统默认开机及进游戏过渡阶段呼吸灯周期统一对齐至 `2500ms`，并修复 Web UI 标签显示。
@@ -71,7 +63,7 @@
 ### 历史已完成（FluxOS 底座 & FluxUI M1–M19）
 
 - [x] **P1 · 冷启动优化专项（Wave 1–4 实机收官）**（`FluxOS` PR #141 / #144 / #145 + `FluxUI` PR #136 / #137 / #138，eMMC 写计数全程 `0/0/0/0`）：通过 LZ4-HC `usr-lib.sqfs` + 冷启排序与 24 MiB 预读、handoff `fb0` 预上传（`upload_ms` `291ms → 2ms`）、`160ms` crossfade、`state_thread` 提前并行与 `scanner.rs` 单遍目录/封面索引，将 `FluxUI total` 由 `2016ms` 压至 **`1334–1338ms`（`-33.8%`）**，常态 `uptime_ui` 由 `3120ms` 降至 **`2520ms`**（通电→UI 约 `3.57s`），`state` 主线程等待降至 **`2ms`**（详见 `docs/HANDOFF.md`）。
-- [x] **P2 · `baseos_panel` 单次 VPLL 锁频与 `safe_min_mhz=55000` 保护 & `rk817` `dsoc` 自动对齐代码落地**（`FluxOS` PR #135 / #137，已合入 `main`，待真机复核）。
+- [x] **P2 · `baseos_panel` 单次 VPLL 锁频与 `safe_min_mhz=55000` 保护 & `rk817` `dsoc` 自动对齐代码落地**（`FluxOS` PR #135 / #137，已于 Run #454 真机验收 PASS）。
 - [x] **P1 · 局内存档哈希保护**（`FluxUI` PR #135 / `48e06bf3`，CI Run #636 PASS）：内置 IEEE 802.3 CRC32（64 KiB 分块流式计算）与旁路 `.guard.json`，完全不依赖 `mtime`，覆盖直驱与 RetroArch 回退路径。
 - [x] **电源灯 `led-3562` 绑定 `battery`**（`FluxOS` PR #133 补丁 `0011`，Run #407 首启与冷启均绿灯常亮 PASS）。
 - [x] **冷启动 Bootlogo 交接与平滑淡入**（`FluxUI` PR #121 / #131–#134 + `FluxOS` PR #123 / #125 / #127，Run #401 真机 `FLUX_DRM_HANDOFF_MODE=skip1` `3/3 PASS`）。
