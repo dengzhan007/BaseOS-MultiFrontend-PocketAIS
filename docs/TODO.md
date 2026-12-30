@@ -5,16 +5,16 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（PR #172 Run #491 实机验收归档 + PR #173 `.seeded-community-v5`）+ `dengzhan007/FluxUI`（PR #165 Run #491 四项问题收口）
+- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（PR #174 Run #497 实机验收归档 + `/run/fluxui-bench-fps` 开关）+ `dengzhan007/FluxUI`（PR #166 GPU 暗化 + `MenuAnim→Performance` + GPU 直出掌机过渡帧）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **FluxUI PR #165 + FluxOS PR #173 实机遗留两项待修（Run #497 验收后收口）**：
-  - **主菜单快速翻页 CPU `render_frame` 优化（目标稳 60 FPS）**：`FLUXUI_BENCH_FPS=1` 实测（359 组 / 7,180 帧）显示 `waves` 静置 **`59.3 FPS`**（GPU `300 MHz` 负载仅 `24%`），但快速翻页突发时 CPU `render` 飙至 **`10.09–14.88ms`**（均 `12.09ms`）+ `present` **`5.60–7.61ms`**（均 `6.09ms`），合计 **`16.45–20.62ms`** 超出 `16.67ms` 帧预算，真实墙钟帧率跌至 **`47.7–55.2 FPS`**（需优化主菜单 CPU 软渲染热路径或局部脏区上传）；
-  - **进/出游戏过渡帧轻微提亮/暖色叠加**：防闪帧有效无回闪，但所有平台进出游戏过渡均有轻微亮度提高；现场启用了 `blue_light = "medium"`，需核查 `blit_styled_game_frame_to_canvas` 与 GLES2 片元着色器在 `blue_light` / 亮度对比度 / gamma 或 `dim` 叠层上的一致性；
-  - **（可选）`frontend-session` / `launch.sh` 接入 `/run/fluxui-bench-fps` 开关**：Run #497 当前未接入该哨兵文件（仅支持 `FLUXUI_BENCH_FPS=1` 环境变量），建议补上以便免 wrapper 一键开关。
+- [ ] **FluxUI PR #166 + FluxOS `/run/fluxui-bench-fps` 实机复核（Run #497 遗留 2 项收口）**：
+  - **`waves` 动态背景快速翻页流畅度 & `MenuAnim→Performance`（不锁 GPU 900 MHz）**：已将动态背景 `wallpaper_dim` 迁至 GPU 片元着色器（`u_color_a.a` / `dynamic_bg_v3.bin`），CPU 画布保持纯 `0x0000_0000`（`da == 0`），彻底消除全屏 `da=76` 触发的 3×`div_by_u8` Porter-Duff 慢路径；并在 `Canvas::darken_span` 增加纯黑阴影叠层零除法快路径，同时将 `MenuAnim` 从 `Max` 回落至 `Performance`（GPU 保持 `simple_ondemand` `300–600 MHz`）。待实机用 `/run/fluxui-bench-fps` 复测快速翻页 `render_ms` 与真实墙钟 FPS；
+  - **全平台进/出游戏过渡帧零提亮/零色偏**：掌机平台（`HandheldLcd`）进/出游戏过渡改为直走实时 GLES2 游戏管线（`present_game_frame_with_bg` 缩放 `u_color_tint`），与游戏画面 100% 像素一致；CRT 平台延迟并柔化收束辉光增亮（`t1 > 0.25`、峰值 `150→85`）；游戏内切换 `blue_light` 同步刷新 `sdl.ui_color`。待实机复核 GB/GBA 及家用机进出过渡无提亮与暖色跳变；
+  - **`/run/fluxui-bench-fps` 零 wrapper 实时帧率开关**：已在 `overlay/usr/sbin/frontend-session` 接入 `[ -e /run/fluxui-bench-fps ] && export FLUXUI_BENCH_FPS=1`，待实机一键验证。
 - [x] **Run #497 联合验收（FluxUI PR #165 + FluxOS PR #173 `.seeded-community-v5`）**（`BASEOS_BUILD=0817d938` / `FluxUI bb9c84ea`，OTA `A→B`，eMMC 全程 `0/0/0/0`，二次冷启 `1229ms`）：项 1（`.seeded-community-v5` 清理 6 张 `rocknix.png` / 152 张 PNG）、项 2（缩放模式隔离 & GBA `mugwomp_gba`/`mugwomp_gba_sp` 原生 `1024×768` 比例）、项 5（统一「背景壁纸」单入口 & 动态/静态共享暗化）均 **PASS**；项 3/4 部分通过并已定位上述两项待修根因（详见 `docs/HANDOFF.md`）。
 - [x] **Run #491 联合验收（FluxUI PR #163 防闪帧 + PR #164 社区遮罩合集 `.seeded-community-v4`）**（`FluxOS` PR #172 `6652488b`：OTA `B→A` 切槽、eMMC `0/0/0/0`、冷启 `1245ms`、退出游戏防闪帧 PASS、158 张遮罩零差异释放 PASS；遗留 4 项细节已由 PR #165 收口）。
 - [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
