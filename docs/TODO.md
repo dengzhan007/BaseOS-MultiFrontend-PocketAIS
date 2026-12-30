@@ -14,8 +14,8 @@
 - [ ] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（注：Run #474 已验收 PASS `led_enabled = false` USB 软休眠无闪绿灯与冷启 `1243ms`）：
   - 摇杆灯控制方案 A：方向键左右连续调节 `关闭 ↔ 1 ↔ 2 ↔ 3 ↔ 4`（1 档按左关灯、关灯按右开灯至 1 档），`A` 键一键开关；
   - 游戏内 `HOME + A` 首次唤出显示面板立即渲染（不再空白需按方向键）；
-  - 画面比例精简为「保持比例 / 整数缩放 / 满屏」3 档：FC/SFC 等 4:3 主机在「保持比例」下 `1024×768` 满屏无窄黑边且无遮罩裁切，掌机（GB/GBC/GBA/NGP/WSC/WS/PSP/NDS）自动热切换 `Bezels/fit/<plat>.png`（保持比例）与 `Bezels/<plat>.png`（整数缩放）；
-  - `frontend-session` OTA 首启自动以 `.seeded-rocknix-v2` 覆盖释放 `/mnt/sdcard/Bezels/*.png` 与 `/mnt/sdcard/Bezels/fit/*.png`。
+  - 画面比例精简为「保持比例 / 整数缩放 / 满屏」3 档：FC/SFC 等 4:3 主机在「保持比例」下 `1024×768` 满屏无窄黑边且无遮罩裁切，掌机（GB/GBC/GBA/NGP/WSC/WS/PSP/NDS）及用户自添加的任意平台单游戏/多样式遮罩按对称目录 `Bezels/integer/` 与 `Bezels/fit/` 自动匹配当前缩放模式并热切换；
+  - `frontend-session` OTA 首启自动以 `.seeded-rocknix-v3` 覆盖释放 `/mnt/sdcard/Bezels/integer/*.png` 与 `/mnt/sdcard/Bezels/fit/*.png`。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
   - `160ms` crossfade 冷启过渡无黑闪；
   - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
@@ -40,7 +40,7 @@
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
-- [x] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**（`FluxUI` PR #161 `d92ebea6` + PR #162）：切换至 `AveyondFly/bezels` 10 平台 `1024×768` 遮罩并升级为双套遮罩自动匹配（整数缩放 `Bezels/<plat>.png` + 保持比例 `Bezels/fit/<plat>.png` + `.seeded-rocknix-v2` 迁移）。
+- [x] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**（`FluxUI` PR #161 `d92ebea6` + PR #162）：切换至 `AveyondFly/bezels` 10 平台 `1024×768` 遮罩并升级为对称双目录自动匹配（整数缩放 `Bezels/integer/` + 保持比例 `Bezels/fit/`，含单游戏与多样式自动识别及 `.seeded-rocknix-v3` 迁移）。
 - [ ] **重绘调整 GB、GBA 游戏遮罩**：当前 `AveyondFly/bezels` 的 `gb.png`（纯橄榄色简框）与 `gba.png` 视觉样式有待优化，后续针对 1024×768 整数缩放与保持比例两套尺寸分别重绘更精致的 GB、GBA 遮罩。
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
