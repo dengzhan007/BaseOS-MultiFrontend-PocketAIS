@@ -6,6 +6,33 @@ if [ -x /usr/sbin/baseos-config ] && [ -r /run/baseos-config-target ]; then
 	read -r _cfg_target < /run/baseos-config-target 2>/dev/null || _cfg_target=
 	if [ -f "$_cfg_target" ]; then
 		/usr/sbin/baseos-config --shadow-only "$_cfg_target" 2>/dev/null || :
+	elif [ -b "$_cfg_target" ]; then
+		case "$_cfg_target" in
+			/dev/mmcblk0|/dev/mmcblk0[!0-9]*) ;;
+			*)
+				_cfg_mnt="$(awk -v d="$_cfg_target" '$1 == d { print $2; exit }' /proc/mounts 2>/dev/null || true)"
+				_cfg_own=0
+				if [ -z "$_cfg_mnt" ]; then
+					_cfg_mnt="$(mktemp -d /tmp/dev-cfg.XXXXXX 2>/dev/null || :)"
+					if [ -n "$_cfg_mnt" ] && mount -o ro "$_cfg_target" "$_cfg_mnt" 2>/dev/null; then
+						_cfg_own=1
+					else
+						[ -n "$_cfg_mnt" ] && rmdir "$_cfg_mnt" 2>/dev/null || :
+						_cfg_mnt=""
+					fi
+				fi
+				if [ -n "$_cfg_mnt" ] && [ -f "$_cfg_mnt/baseos.conf" ]; then
+					/usr/sbin/baseos-config --shadow-only "$_cfg_mnt/baseos.conf" 2>/dev/null || :
+				fi
+				if [ "$_cfg_own" -eq 1 ]; then
+					umount "$_cfg_mnt" 2>/dev/null || :
+					rmdir "$_cfg_mnt" 2>/dev/null || :
+				fi
+				;;
+		esac
+	fi
+	if [ ! -e /run/shadow ]; then
+		/usr/sbin/baseos-config --shadow-only /dev/null 2>/dev/null || :
 	fi
 fi
 
@@ -13,7 +40,15 @@ fi
 mkdir -p /data/dropbear
 for t in rsa ed25519; do
 	k=/data/dropbear/dropbear_${t}_host_key
-	[ -f "$k" ] || dropbearkey -t "$t" -f "$k" >/dev/null 2>&1
+	if [ ! -s "$k" ]; then
+		rm -f "$k" "$k.tmp.$$"
+		if dropbearkey -t "$t" -f "$k.tmp.$$" >/dev/null 2>&1; then
+			sync
+			mv -f "$k.tmp.$$" "$k"
+		else
+			rm -f "$k.tmp.$$"
+		fi
+	fi
 done
 
 # SSH daemon (root password from baseos.conf; default root — dev images only).

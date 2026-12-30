@@ -38,9 +38,16 @@ if [ ! -f "$PORT_SCRIPT" ]; then
 fi
 [ -f "$PORT_SCRIPT" ] || { echo "baseos-launch-portmaster: port script not found: $PORT_SCRIPT" >&2; exit 1; }
 
-# Map TF-card path into chroot /storage/roms/ports/... when using eMMC bridge.
-PORT_BASE="$(basename "$PORT_SCRIPT")"
-BRIDGE_SCRIPT="/storage/roms/ports/$PORT_BASE"
+# Map TF-card path into chroot /storage/roms/ports/... when using eMMC bridge,
+# preserving subdirectories (e.g. Celeste/Celeste.sh).
+PORT_REL=""
+for pdir in "$TF_ROOT/Roms/PORTS" "$TF_ROOT/Roms/ports" "$TF_ROOT/Games/Ports"; do
+  case "$PORT_SCRIPT" in
+    "$pdir"/*) PORT_REL="${PORT_SCRIPT#$pdir/}"; break ;;
+  esac
+done
+[ -n "$PORT_REL" ] || PORT_REL="$(basename "$PORT_SCRIPT")"
+BRIDGE_SCRIPT="/storage/roms/ports/$PORT_REL"
 
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"

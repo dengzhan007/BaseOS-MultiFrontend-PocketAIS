@@ -111,7 +111,9 @@ fi
     $HASH_CMD wifi/rk915_fw.bin wifi/rk915_patch.bin >> SHA256SUMS
   fi
   for ko in modules/5.10.226/*.ko; do
-    [ -f "$ko" ] && $HASH_CMD "$ko" >> SHA256SUMS
+    if [ -f "$ko" ]; then
+      $HASH_CMD "$ko" >> SHA256SUMS
+    fi
   done
 )
 cat "$FW_DIR/SHA256SUMS"

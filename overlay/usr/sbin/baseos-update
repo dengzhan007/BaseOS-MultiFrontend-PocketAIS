@@ -431,9 +431,9 @@ evaluate() {
 		EV_REASON="slot geometry ${ev_slot}s/${ev_size}B does not fit ${SLOT_SECTORS}s"
 		return 2
 	fi
+	[ "${#EV_SHA}" -eq 64 ] || { EV_REASON="no usable image-sha256"; return 2; }
 	case "$EV_SHA" in
-		[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
-		*) EV_REASON="no usable image-sha256"; return 2 ;;
+		*[!0-9a-f]*) EV_REASON="no usable image-sha256"; return 2 ;;
 	esac
 	if [ -n "$EV_UIMAGE_SIZE" ] || [ -n "$EV_UIMAGE_SHA" ]; then
 		case "$EV_UIMAGE_SIZE" in
@@ -570,6 +570,12 @@ apply() {
 	update_log "installing $version ($build) from ${payload##*/}"
 	splash "$WRITE_FROM" "UPDATING SYSTEM"
 
+	if [ $((SLOT_INACTIVE_START % 2048)) -ne 0 ] || [ $((SLOT_SECTORS % 2048)) -ne 0 ]; then
+		fail_selected_payload "slot geometry (${SLOT_INACTIVE_START}s, ${SLOT_SECTORS}s) is not 1 MiB aligned"
+		splash -1 "UPDATE FAILED"
+		cleanup
+		return 1
+	fi
 	seek_mb=$((SLOT_INACTIVE_START / 2048))
 	count_mb=$((SLOT_SECTORS / 2048))
 	# Write in chunks so the pill can track real bytes. `iflag=fullblock` is
@@ -687,7 +693,9 @@ boot_check() {
 	[ -f "$STATE" ] || return 0
 	attempts="$(field "$STATE" attempts)"
 	trial_version="$(field "$STATE" trial)"
-	[ -n "$attempts" ] || attempts=0
+	case "$attempts" in
+		''|*[!0-9]*) attempts=0 ;;
+	esac
 	attempts=$((attempts + 1))
 	if [ "$attempts" -ge "$MAX_TRIAL_BOOTS" ]; then
 		update_log "slot failed to reach a frontend session in $attempts boots — restoring;"

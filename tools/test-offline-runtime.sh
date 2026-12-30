@@ -57,6 +57,20 @@ echo "$out_pm_fb" | grep -qx "MODE=tf-native"
 
 out_swf="$("$HERE/overlay/usr/sbin/baseos-launch-flash" --dry-run demo.swf)"
 echo "$out_swf" | grep -qx "MODE=emmc-bridge"
+echo "$out_swf" | grep -qx "ARGS=--fullscreen --renderer opengl-es"
+if echo "$out_swf" | grep -qE -- '--graphics|--power'; then
+  echo "baseos-launch-flash must not emit legacy --graphics/--power flags" >&2
+  exit 1
+fi
+
+mkdir -p "$TMP/Roms/applyCenter/.ruffle-flash" "$TMP/Saves/flash/controls"
+printf '#!/bin/sh\necho mock-ruffle\n' > "$TMP/Roms/applyCenter/.ruffle-flash/ruffle"
+chmod +x "$TMP/Roms/applyCenter/.ruffle-flash/ruffle"
+printf 'ttf' > "$TMP/Roms/applyCenter/.ruffle-flash/MiSans-Normal.ttf"
+out_swf_native="$("$HERE/overlay/usr/sbin/baseos-launch-flash" --dry-run demo.swf)"
+echo "$out_swf_native" | grep -qx "MODE=tf-native"
+echo "$out_swf_native" | grep -qx "BIN=$TMP/Roms/applyCenter/.ruffle-flash/ruffle"
+echo "$out_swf_native" | grep -qx "ARGS=--fullscreen --renderer opengl-es"
 
 out_tc="$(BASEOS_MOCK_EMMC_BRIDGE=1 "$HERE/overlay/usr/sbin/baseos-launch-toolchain" --dry-run demo.sh)"
 echo "$out_tc" | grep -qx "MODE=emmc-bridge"

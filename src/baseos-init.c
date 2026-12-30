@@ -1057,7 +1057,8 @@ int main(int argc, char **argv)
 		const char *ums_dev = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
 						      ums_part, sizeof(ums_part));
 		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
-		mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+		if (mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL) != 0)
+			kmsg_log("baseos-init: remount /data rw failed for UMS flag cleanup");
 		unlink("/data/usb-storage-next-boot");
 		write_new_file("/run/usb-storage-device", ums_line, 0644);
 		const char *const ums_start[] = {
@@ -1092,8 +1093,10 @@ int main(int argc, char **argv)
 		}
 		if (need_expand && access("/usr/sbin/expand-storage", X_OK) == 0) {
 			const char *const exp_argv[] = { "/usr/sbin/expand-storage", NULL };
-			run_cmd(exp_argv, true, true);
-			write_new_file("/run/baseos-mark-storage-expanded", "", 0644);
+			if (run_cmd(exp_argv, true, true) == 0)
+				write_new_file("/run/baseos-mark-storage-expanded", "", 0644);
+			else
+				kmsg_log("baseos-init: expand-storage failed; will retry on next boot");
 		}
 
 		mount_tf_p4();

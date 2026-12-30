@@ -438,13 +438,13 @@ static int panel_rotation(void) {
 
 static uint32_t make_pixel(const struct fb_var_screeninfo *v, uint8_t r, uint8_t g, uint8_t b) {
 	uint32_t px = 0;
-	if (v->red.length)
+	if (v->red.length && v->red.length <= 8 && v->red.offset < 32)
 		px |= ((uint32_t)(r >> (8 - v->red.length))) << v->red.offset;
-	if (v->green.length)
+	if (v->green.length && v->green.length <= 8 && v->green.offset < 32)
 		px |= ((uint32_t)(g >> (8 - v->green.length))) << v->green.offset;
-	if (v->blue.length)
+	if (v->blue.length && v->blue.length <= 8 && v->blue.offset < 32)
 		px |= ((uint32_t)(b >> (8 - v->blue.length))) << v->blue.offset;
-	if (v->transp.length)
+	if (v->transp.length && v->transp.length < 32 && v->transp.offset < 32)
 		px |= ((1u << v->transp.length) - 1u) << v->transp.offset;
 	return px;
 }
@@ -818,7 +818,13 @@ int main(int argc, char **argv) {
 	if (v.bits_per_pixel != 16 && v.bits_per_pixel != 24 && v.bits_per_pixel != 32)
 		goto cleanup;
 
-	map_len = f.smem_len ? (size_t)f.smem_len : (size_t)f.line_length * (size_t)v.yres;
+	if (v.xres == 0 || v.yres == 0 ||
+	    f.line_length < (uint32_t)v.xres * (uint32_t)(v.bits_per_pixel / 8))
+		goto cleanup;
+	size_t min_page_bytes = (size_t)f.line_length * (size_t)v.yres;
+	map_len = f.smem_len ? (size_t)f.smem_len : min_page_bytes;
+	if (map_len < min_page_bytes)
+		goto cleanup;
 	fb = mmap(NULL, map_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (fb == MAP_FAILED)
 		goto cleanup;
@@ -888,7 +894,9 @@ int main(int argc, char **argv) {
 	x_edge_lut = calloc((size_t)dst_w, 1u);
 	y_edge_lut = calloc((size_t)dst_h, 1u);
 	row_buf = malloc((size_t)dst_w * sizeof(uint32_t));
-	if (x_edge_lut && y_edge_lut && sl.cell > 0) {
+	if (!x_edge_lut || !y_edge_lut || !row_buf)
+		goto cleanup;
+	if (sl.cell > 0) {
 		for (int x = 0; x < dst_w; x++)
 			x_edge_lut[x] = (uint8_t)((x % sl.cell) == (sl.cell - 1));
 		for (int y = 0; y < dst_h; y++)

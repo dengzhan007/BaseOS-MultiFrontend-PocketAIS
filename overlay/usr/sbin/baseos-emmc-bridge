@@ -17,7 +17,9 @@ SYS_ROOT=/run/emmc-sys
 STATE_FILE=/run/emmc-bridge.state
 SD_ROOT=/mnt/sdcard
 
-is_mounted() { grep -q " $1 " /proc/mounts 2>/dev/null; }
+is_mounted() {
+	awk -v m="$1" '$2 == m { found=1; exit } END { exit !found }' /proc/mounts 2>/dev/null
+}
 
 mount_emmc_ro() {
 	part="$1"

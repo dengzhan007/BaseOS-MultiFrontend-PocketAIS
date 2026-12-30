@@ -9,13 +9,18 @@ while read -r device target rest; do
     if [ "$device" = "$DATA_DEV" ] || [ "$target" = /mnt/sdcard ]; then TF1=$target; break; fi
 done < "$MOUNTS"
 if [ -z "$TF1" ]; then
-    TF1="$RUN/startup-sound-tf1"
-    mkdir -p "$TF1" || exit 0
-    mount -t vfat -o ro "$DATA_DEV" "$TF1" || exit 0
+    TF1="$(mktemp -d "$RUN/startup-sound-tf1.XXXXXX" 2>/dev/null)" || exit 0
+    if ! mount -t vfat -o ro "$DATA_DEV" "$TF1" 2>/dev/null; then
+        rmdir "$TF1" 2>/dev/null || :
+        exit 0
+    fi
     OWN_MOUNT=1
 fi
 cleanup() {
-    [ "$OWN_MOUNT" -eq 0 ] || umount "$TF1"
+    if [ "$OWN_MOUNT" -eq 1 ]; then
+        umount "$TF1" 2>/dev/null || :
+        rmdir "$TF1" 2>/dev/null || :
+    fi
 }
 trap cleanup EXIT
 SOUND="$TF1/startup_sound.wav"
