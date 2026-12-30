@@ -15,7 +15,8 @@
   - **遮罩精简（`.seeded-community-v5`）**：OTA 首启自动清理旧 TF 卡残留 `{integer,fit}/{gb,gba,psp}/rocknix.png`（6 张）并写入 `.seeded-community-v5`（总计 152 张 PNG），二次冷启无回退且 eMMC `0/0/0/0`；
   - **遮罩缩放模式隔离与 GBA 原生比例**：主菜单与游戏内 `HOME + A` 遮罩列表严格按当前 `AspectMode`（`integer` / `fit`）隔离互不串台，跨模式回退显示「自动」，GBA 保持比例下 `mugwomp_gba` / `mugwomp_gba_sp` 底部 LOGO 清晰无纵向压扁；
   - **`waves` 动态背景快速翻页满帧**：`MenuAnim` 交互突发窗口提至 `Max` + 动态背景单次像素填充优化，实测 `waves` + `animation_speed = "fast"` 下快速切页顺滑满帧、停手回落 `MenuDynamic`、退出游戏回主菜单后频率无锁低；
-  - **进/出游戏过渡着色器与校色一致性**：直启游戏（GB/GBC/GBA/FC）进出过渡帧同步带当前滤镜、掌机 LCD 校色 / GB 调色板与遮罩，不再短暂露出原始未滤镜/未校色画面。
+  - **进/出游戏过渡着色器与校色一致性**：直启游戏（GB/GBC/GBA/FC）进出过渡帧同步带当前滤镜、掌机 LCD 校色 / GB 调色板与遮罩，不再短暂露出原始未滤镜/未校色画面；
+  - **背景壁纸菜单统一入口与通用暗化遮罩**：外观菜单合并原「动态壁纸」与「背景壁纸」为单一「背景壁纸」项（`动态 · 极光/网格/星海/波纹/CRT` ↔ `静态 · 内置深空光带` ↔ `图片 · <文件>` 单选循环、所见即所得），「背景暗化遮罩」同时对静态与动态背景实时生效。
 - [x] **Run #491 联合验收（FluxUI PR #163 防闪帧 + PR #164 社区遮罩合集 `.seeded-community-v4`）**（`FluxOS` PR #172 `6652488b`：OTA `B→A` 切槽、eMMC `0/0/0/0`、冷启 `1245ms`、退出游戏防闪帧 PASS、158 张遮罩零差异释放 PASS；遗留 4 项细节已由 PR #165 收口）。
 - [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
