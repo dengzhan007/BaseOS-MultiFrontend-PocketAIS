@@ -3,7 +3,7 @@
 - **Current Owner**: `Antigravity`（等待合并 PR #165 / #173 后由 `FluxOS` `main` 最新绿灯 `Build Pocket AIS` 产物刷机实测，并回填结果）
 - **Active Build**:
   - `dengzhan007/FluxOS` `main` 最新绿灯 `Build Pocket AIS` 产物（合入 PR #173 `.seeded-community-v5` 自动清理旧 `rocknix.png`）
-  - 内含 `dengzhan007/FluxUI` [PR #165](https://github.com/dengzhan007/FluxUI/pull/165)（遮罩精简 v5 + 缩放模式严格隔离与 GBA 原生比例修复 + `waves` 翻页 `MenuAnim→Max` 提速 + 进出游戏滤镜/校色过渡同步）
+  - 内含 `dengzhan007/FluxUI` [PR #165](https://github.com/dengzhan007/FluxUI/pull/165)（遮罩精简 v5 + 缩放模式严格隔离与 GBA 原生比例修复 + `waves` 翻页 `MenuAnim→Max` 提速 + 进出游戏滤镜/校色过渡同步 + 统一「背景壁纸」单入口与通用「背景暗化遮罩」）
 - **唯一待办来源**：[`docs/TODO.md`](TODO.md)
 - **交接日期**：`2026-12-30`
 
@@ -43,7 +43,7 @@
   - `PerfContext::MenuAnim`（1000ms 交互突发窗口）从 `Performance`（`schedutil` + GPU `simple_ondemand` 滞留 `500 MHz`）提升至 **`Max`**（瞬时钉满 CPU `2016 MHz` + GPU `800 MHz` + DMC `798 MHz`），消除快速翻页时的调频爬坡掉帧；停手后自动回落 `MenuDynamic`（`Balanced`）或 `Menu`（`PowerSave`）。
   - 动态背景帧前清屏 + 暗化由 `clear_transparent()` + 786k 逐像素 alpha 混合改为单次 `canvas.pixels.fill((dim_alpha as u32) << 24)`。
 - **验收步骤**：
-  1. 开启 `dynamic_bg_shader = "waves"`、`animation_speed = "fast"`、`perf_profile = "auto"`。
+  1. 开启 `背景壁纸 = 动态 · 波纹`（`waves`）、`animation_speed = "fast"`、`perf_profile = "auto"`。
   2. 连续快速左右切平台与上下翻列表，同步高频采样 CPU/GPU/DMC 频点与温度：
      ```powershell
      adb shell 'for i in $(seq 1 20); do echo "S$i $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor) $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)/$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq) gpu=$(cat /sys/class/devfreq/ff320000.gpu/governor):$(cat /sys/class/devfreq/ff320000.gpu/cur_freq)/$(cat /sys/class/devfreq/ff320000.gpu/max_freq) dmc=$(cat /sys/class/devfreq/dmc/cur_freq)/$(cat /sys/class/devfreq/dmc/max_freq) temp=$(cat /sys/class/thermal/thermal_zone0/temp)"; sleep 0.5; done'
@@ -62,12 +62,19 @@
      - 退出游戏息屏/渐暗动画全程保持校色、滤镜与遮罩，**不再先撤掉着色器露出原始颜色**；
      - 退出游戏防闪帧（PR #163）仍保持无回闪。
 
+### 5. 统一「背景壁纸」单入口与「背景暗化遮罩」验收（FluxUI PR #165）
+- **改动说明**：外观设置页移除独立的「动态壁纸」行，合并为单一「背景壁纸」循环列表（`动态 · 极光 / 网格 / 星海 / 波纹 / CRT` ↔ `静态 · 内置深空光带` ↔ `图片 · <文件名>`），消除两行隐式互斥；「背景暗化遮罩」同步控制静态与动态背景的压暗层。
+- **验收步骤**：
+  1. 打开系统设置 → 显示与外观，确认仅保留 **1 行「背景壁纸」** + **1 行「背景暗化遮罩」**（无冗余「动态壁纸」行）。
+  2. 左右切换「背景壁纸」，确认可顺畅循环经过 5 款动态预设 → `静态 · 内置深空光带`（画面真实切到静态内置壁纸，不再被极光盖住）→ 自定义图片（如有），显示文案与实际画面完全一致。
+  3. 分别在动态壁纸（如 `波纹`）与静态壁纸下调节「背景暗化遮罩」，确认设置页实时压暗/提亮生效。
+
 ---
 
 ## 上一轮归档摘要（Run #491 · 2026-12-30）
 
 - 固件：`Run #491 (52679178953)` / `FluxOS main @ 18346779`（PR #172 归档 `6652488b`），OTA `B → A`，eMMC 全程 `0/0/0/0`，二次冷启 `1245ms`。
-- 结果：退出游戏防闪帧 **PASS**；`.seeded-community-v4` 158 张遮罩零差异释放 **PASS**；发现的 4 项问题（精简 GB/GBA/PSP `rocknix`、保持比例混入整数缩放遮罩/GBA 变形、`waves` 翻页未满帧、进出游戏过渡露出原始颜色）已在本轮 PR #165 / PR #173 全量修复。
+- 结果：退出游戏防闪帧 **PASS**；`.seeded-community-v4` 158 张遮罩零差异释放 **PASS**；发现的 4 项问题 + 菜单壁纸/动态壁纸互斥重构已在本轮 PR #165 / PR #173 全量收口。
 
 ---
 
@@ -82,4 +89,5 @@
   2. 遮罩缩放模式隔离 & GBA `mugwomp_gba`/`mugwomp_gba_sp` 原生比例：
   3. `waves` 动态背景快速翻页满帧 & `MenuAnim→Max` / 停手回落 / 退游戏恢复：
   4. 进/出游戏过渡着色器、掌机校色/GB 调色板与遮罩一致性（及退出无回闪）：
+  5. 统一「背景壁纸」单入口切换 & 动态/静态通用「背景暗化遮罩」：
 - **详细记录与补充反馈**：
