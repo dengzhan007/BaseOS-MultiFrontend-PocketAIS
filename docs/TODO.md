@@ -5,32 +5,21 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #510 实机归档 `429b0b6c` + Run #511 交接单）+ `dengzhan007/FluxUI`（PR #169 `16edc777` 全按键防误触 + 60 FPS 三槽纹理环/单遍合成/异步封面/VSync 自适应节拍）
+- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #518 / PR #184 实机归档，slot A `45220ae3`，二次冷启 `1239ms` / `3.25s`，eMMC `0 0 0 0`）+ `dengzhan007/FluxUI`（`main @ d2914e4e` / PR #170 全场景锁定 60 FPS + 全按键防误触）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **Run #511 实机验收（FluxUI PR #169 `16edc777` 全按键防误触 + 60 FPS 管线优化）**：
-  - OTA `A → B` 切槽、二次冷启（对照 `1269ms`）、eMMC `0 0 0 0`、`fluxui-raster-1..3` / `fluxui-cover` 线程与 `dynamic_bg_composite_v1.bin` 缓存核验；
-  - `waves`（`wallpaper_dim=0.30`，`perf_profile="auto"`）满 60 FPS 回归（静态待机、`md`/`GBA`/`ps1/ss/dc` `DOWN/UP`、Phase B `RIGHT/LEFT`、手工快滚对照 Run #510）；
-  - 全按键组合与松手防误触（`SELECT`/`HOME`/`POWER`/`Y`/肩键与功能键）+ 实体十字键/左摇杆长按连发 + 异步封面观感（详见 `docs/HANDOFF.md`）。
-- [x] **Run #510 实机验收（FluxUI PR #168 `72b36fc0` 4 核并行光栅 + 交互节拍）**（`FluxOS` PR #180 `429b0b6c` / slot A `72950777`，eMMC `0 0 0 0`，二次冷启 `1269ms`）：`waves` 待机 `59.14 FPS`、`md` `59.28 FPS`、`GBA` `57.79 FPS`、光盘 `55.6–55.7 FPS`、Phase B `55.96 FPS`、手工快滚 `56.91 FPS`；定位到 `SELECT + D-Pad` 松手误触发收藏及 VSync+sleep 双重节流/纹理阻塞瓶颈，已由 `FluxUI` PR #169 收口。
-- [ ] **FluxUI PR #166 + FluxOS `/run/fluxui-bench-fps` 实机复核（Run #497 遗留 2 项收口）**：
-  - **`waves` 动态背景快速翻页流畅度 & `MenuAnim→Performance`（不锁 GPU 900 MHz）**：已将动态背景 `wallpaper_dim` 迁至 GPU 片元着色器（`u_color_a.a` / `dynamic_bg_v3.bin`），CPU 画布保持纯 `0x0000_0000`（`da == 0`），彻底消除全屏 `da=76` 触发的 3×`div_by_u8` Porter-Duff 慢路径；并在 `Canvas::darken_span` 增加纯黑阴影叠层零除法快路径，同时将 `MenuAnim` 从 `Max` 回落至 `Performance`（GPU 保持 `simple_ondemand` `300–600 MHz`）。待实机用 `/run/fluxui-bench-fps` 复测快速翻页 `render_ms` 与真实墙钟 FPS；
-  - **全平台进/出游戏过渡帧零提亮/零色偏**：掌机平台（`HandheldLcd`）进/出游戏过渡改为直走实时 GLES2 游戏管线（`present_game_frame_with_bg` 缩放 `u_color_tint`），与游戏画面 100% 像素一致；CRT 平台延迟并柔化收束辉光增亮（`t1 > 0.25`、峰值 `150→85`）；游戏内切换 `blue_light` 同步刷新 `sdl.ui_color`。待实机复核 GB/GBA 及家用机进出过渡无提亮与暖色跳变；
-  - **`/run/fluxui-bench-fps` 零 wrapper 实时帧率开关**：已在 `overlay/usr/sbin/frontend-session` 接入 `[ -e /run/fluxui-bench-fps ] && export FLUXUI_BENCH_FPS=1`，待实机一键验证。
-- [x] **Run #497 联合验收（FluxUI PR #165 + FluxOS PR #173 `.seeded-community-v5`）**（`BASEOS_BUILD=0817d938` / `FluxUI bb9c84ea`，OTA `A→B`，eMMC 全程 `0/0/0/0`，二次冷启 `1229ms`）：项 1（`.seeded-community-v5` 清理 6 张 `rocknix.png` / 152 张 PNG）、项 2（缩放模式隔离 & GBA `mugwomp_gba`/`mugwomp_gba_sp` 原生 `1024×768` 比例）、项 5（统一「背景壁纸」单入口 & 动态/静态共享暗化）均 **PASS**；项 3/4 部分通过并已定位上述两项待修根因（详见 `docs/HANDOFF.md`）。
-- [x] **Run #491 联合验收（FluxUI PR #163 防闪帧 + PR #164 社区遮罩合集 `.seeded-community-v4`）**（`FluxOS` PR #172 `6652488b`：OTA `B→A` 切槽、eMMC `0/0/0/0`、冷启 `1245ms`、退出游戏防闪帧 PASS、158 张遮罩零差异释放 PASS；遗留 4 项细节已由 PR #165 收口）。
-- [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
-- [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
+- [ ] **双仓基础新特性逐项回归**：刷机、override 清理、冷启 `1239ms` 与 `eMMC 0/0/0/0` 已在 Run #518 实机通过；余下新特性待逐项确认：
   - `160ms` crossfade 冷启过渡无黑闪；
   - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
   - 7 组预设强调色（相邻平台无同色）、Ports 冰白强调色 + 默认彩虹摇杆灯、设置页任意平台自定义摇杆灯（含彩虹）；
   - 全局 `HOME + 音量键` 调亮度（主界面 / 直启核心 / 外置模拟器）与帮助页热键提示；
   - SD 卡关机掉电放电（`FluxOS` PR #150 `vcc_sd` 150ms 放电）。
+- [ ] **异步封面加载（`fluxui-cover`）大批量真实封面滚动观感补测**：Run #514 仅用单张 PNG 验证了懒加载线程正常 spawn，待在有大量未缓存封面 PNG 的 TF 卡上补充滚动观感验收。
 - [ ] **FluxUI PR #135 局内存档哈希保护**：真机更新某款游戏的 `.srm` 后重启游戏，确认跳过旧 `.resume.state` 并弹出 3 秒 Toast「检测到局内存档已更新，已跳过旧自动存档」。
-- [ ] **P2 · `baseos_panel` 实时刷新率单次锁频复核**：`FluxOS` PR #135（`0004` 单次 VPLL 锁频）与 PR #137（`safe_min_mhz` 收紧至 `55000 mHz`）已合入 `main`，待实机复核 59.727 Hz（GBA）/ 60.098 Hz（NTSC）切换无画面偏移与水波纹。
+- [ ] **P2 · `baseos_panel` 实时刷新率单次锁频复核**：`FluxOS` PR #135（`0004` 单次 VPLL 锁频）与 PR #137（`safe_min_mhz` 收紧至 `55000 mHz`）已合入 `main`（`safe_min_mhz=55000` 已生效），待实机目视复核 59.727 Hz（GBA）/ 60.098 Hz（NTSC）切换无画面偏移与水波纹。
 - [ ] **`rk817` 电量 `dsoc`/`rsoc` 自动对齐**：`FluxOS` PR #135 已合入更新后的 `0010` 补丁，待真机冷启确认 `dsoc` 与健康库仑计 `rsoc`（偏差 ≥ 25%）自动一次性对齐。
 - [ ] **`ruffle-leafos`（Flash 平台 `Games/flash`）实机运行复核**：`overlay/usr/sbin/baseos-launch-flash` 与 `platforms.toml` 已配置，待实机验证 `ruffle-leafos` 流畅度及 `HOME`/`BACK` 按键适配（收口自 `docs/PORTING-CHECKLIST.md`）。
 
@@ -47,11 +36,8 @@
 
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
-- [x] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**（`FluxUI` PR #161 `d92ebea6` + PR #162）：切换至 `AveyondFly/bezels` 10 平台 `1024×768` 遮罩并升级为对称双目录自动匹配（整数缩放 `Bezels/integer/` + 保持比例 `Bezels/fit/`，含单游戏与多样式自动识别及 `.seeded-rocknix-v3` 迁移）。
-- [x] **替换/精简 GB、GBA、PSP 游戏遮罩**（`FluxUI` PR #164 + PR #165）：已由 `SkyWalker541` / `mugwomp93` / `KrutzOtrem` / `KNULLI` 精选 1024×768 社区遮罩全面替代并移除旧 ROCKNIX `gb`/`gba`/`psp` 遮罩。
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
-- [x] **全要素主题一期～三期（动效/弹窗、图标/音效/九宫格、60 FPS `highp` 动态背景）**（`FluxUI` PR #159 / #160，Run #465 & Run #469 真机验收 PASS）。
 
 ## P2 · 仓库清理与可选优化
 
@@ -66,8 +52,14 @@
 
 ## 已完成归档
 
-### 近期已完成（2026-12-28 ～ 2026-12-29 校对归档）
+### 近期已完成（2026-12-28 ～ 2026-12-30 校对归档）
 
+- [x] **Run #518 实机验收 · 全场景 60 FPS 基线收官**（`FluxUI` PR #170 `d2914e4e` + `FluxOS` PR #184 `45220ae3`）：`O(r)` `stroke_circle`/`stroke_round_rect` 与 `draw_drop_shadow` 圆形镂空彻底修复光盘平台帧率天花板；`ps1/ss/dc` `56.10 → 59.89–59.90 FPS`（`render 0.95–1.00ms`）、Phase B 快速切平台 `56.68 → 59.88 FPS`（重帧 `24 → 0`）、手工快滚活跃段 `57.04 → 59.79 FPS`（重帧 `6 → 0`）、待机/`md`/`GBA`/`pce`/`n64` `59.79–59.90 FPS`，二次冷启 `1239ms` / `3.25s`，视觉与防误触抽检 PASS，eMMC 全程 `0 0 0 0`。
+- [x] **Run #514 实机验收 · 全按键防误触与 60 FPS 渲染管线重构**（`FluxUI` PR #169 `16edc777` + `FluxOS` PR #182 `eb013dd5`）：三槽纹理环、单遍动态壁纸合成（`dynamic_bg_composite_v1.bin`）、`fluxui-cover` 异步封面线程、VSync 自适应节拍，以及全按键组合/松手防误触（`SELECT` 20/20 PASS、`HOME` 12/12 PASS、`POWER+Vol` PASS），二次冷启 `1242ms` / `3.29s`，eMMC `0 0 0 0`。
+- [x] **Run #506 / Run #510 实机验收 · 4 核并行光栅化与零克隆浏览**（`FluxUI` PR #167 `844347d6` / PR #168 `72b36fc0` + `FluxOS` PR #178 / PR #180）：`canvas_mt` 4 核行条带并行光栅（`fluxui-raster-1..3`）、零克隆浏览与导航偏好防抖、实体方向键/摇杆长按连发。
+- [x] **Run #502 实机验收 · GPU 动态背景暗化、全平台进出过渡色温一致与 `/run/fluxui-bench-fps` 开关**（`FluxUI` PR #166 `6c7d136b` + `FluxOS` PR #175/#176 `c0542e9b`）：`wallpaper_dim` 迁至 GPU 着色器、`MenuAnim→Performance`（不锁 GPU 900 MHz）、掌机/主机进出游戏与游戏内 `BlueLight` 切换零提亮/零色偏/零白闪、`/run/fluxui-bench-fps` 零 wrapper 开关验证 PASS，二次冷启 `1236ms`。
+- [x] **Run #484 / #491 / #497 实机验收 · 双套多样式社区遮罩合集与交互收口**（`FluxUI` PR #161–#165 + `FluxOS` PR #171–#174）：双目录自动遮罩（`Bezels/integer/` + `Bezels/fit/`）、`.seeded-community-v5` 152 张社区遮罩（已替换并精简旧 ROCKNIX `gb`/`gba`/`psp` 遮罩）、缩放模式隔离、退出防闪帧、统一「背景壁纸」入口与 5 档摇杆灯控制全部 PASS。
+- [x] **全要素主题一期～三期（动效/弹窗、图标/音效/九宫格、60 FPS `highp` 动态背景）**（`FluxUI` PR #159 / #160，Run #465 & Run #469 真机验收 PASS）。
 - [x] **动态壁纸 60 FPS `highp` 修复、USB 手动软休眠 `bri 4` 慢呼吸与诊断页移除**（`FluxUI` PR #160 `85acea5f` + `FluxOS` PR #162 `28223172`，Run #469 真机 4/4 PASS、eMMC `0/0/0/0`）：动态壁纸 `dynamic_bg_v2.bin` 稳定 ~59 FPS 且 5m53s 长期运行零 fp16 崩塌；USB 软休眠 `PowerButton`/电源菜单/`led_enabled=false` 全路径通过且拔线正常进真 S3；`frontend-session` 彻底移除诊断页兜底，单次崩溃自动重拉、30s 内连续 3 次崩溃触发 `baseos-reboot`。
 
 - [x] **呼吸灯节奏与切平台波谷换色**（`FluxOS` PR #147 `33acbdc9` / PR #148 `f1c7648a` / PR #149 `0ab69a51` + `FluxUI` PR #141 `678ad195` / PR #142 `dca2654e` / PR #144 `22195fe0`）：实现 `ledd` 切平台波谷对齐换色、分档呼吸周期标定与漂移重同步、`test_switch` 预览锁、唤醒/音频超时保持当前灯效模式、`audio_bri` 单色律动及摇杆灯菜单重构。
