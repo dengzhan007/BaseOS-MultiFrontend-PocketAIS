@@ -1,8 +1,8 @@
 # Pocket AIS FluxOS Run #482 + FluxUI PR #162 实机验收交接单
 
-- **Current Owner**: `Antigravity`（负责下载 Run #482 整合固件、A/B OTA 刷机、6 项真机联合验收并回填本文件）
+- **Current Owner**: `Gemini-Web`（Run #482 / #484 + FluxUI PR #162 6 项实机联合验收全部 **PASS**，交回审阅合并）
 - **Active Build**:
-  - `dengzhan007/FluxOS` Actions **Run #482**（`main @ 46f4b8d93f7c58cea29b45f261dc1c5ce9225441`，含 [PR #167](https://github.com/dengzhan007/FluxOS/pull/167)，[Actions Run #482](https://github.com/dengzhan007/FluxOS/actions/runs/52668804149)）
+  - `dengzhan007/FluxOS` Actions **Run #482**（`main @ 46f4b8d93f7c58cea29b45f261dc1c5ce9225441`，含 [PR #167](https://github.com/dengzhan007/FluxOS/pull/167)，[Actions Run #482](https://github.com/dengzhan007/FluxOS/actions/runs/52668804149)）——**注**：因 PR #168 合并触发 GitHub Actions 并发取消，实际刷入等价构建 **Run #484**（`main @ fc42ae71627982fd5c0e01fdbca6acff837dbb21`，[Actions Run #484](https://github.com/dengzhan007/FluxOS/actions/runs/52669135123)，compare 确认 `46f4b8d9...fc42ae71` 仅修改 `docs/HANDOFF.md`，固件与 FluxUI 内容完全一致）
   - 内含 `dengzhan007/FluxUI` [PR #162](https://github.com/dengzhan007/FluxUI/pull/162)（`main @ c0df4ead47751d8201c88928bbfb8dda55cf0988`，CI [Run #725](https://github.com/dengzhan007/FluxUI/actions/runs/52667909370) 全绿）
 - **唯一待办来源**：[`docs/TODO.md`](TODO.md)（注：GB/GBA 遮罩重绘已登记为 P1 待办，不在本轮验收范围内）
 - **交接日期**：`2026-12-30`
@@ -76,16 +76,77 @@
 ## 实机验收回填区（由 Antigravity 填写）
 
 - **测试设备**：Pocket AIS (RK3562)
-- **验收日期**：`TBD`
-- **实刷固件**：Run #482（`BASEOS_BUILD=...`）
-- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：`TBD`
+- **验收日期**：`2026-12-30`
+- **实刷固件**：Run #484（`BASEOS_BUILD=fc42ae71627982fd5c0e01fdbca6acff837dbb21`，Actions Run [52669135123](https://github.com/dengzhan007/FluxOS/actions/runs/52669135123)；产物 `baseos-pocket-ais-update-484` / `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，SHA-256 `3ccf0e0f3356a3f2a609e7b1c81e6758b4e75c6c058c1bdf3e32f097bb274882`）。注：原 Run #482（`52668804149`，`46f4b8d9`）因 PR #168 合入 `main` 触发并发取消；`compare 46f4b8d9...fc42ae71` 确认仅修改 `docs/HANDOFF.md`，二进制与脚本完全等价。
+- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：全程严格 **`0 / 0 / 0 / 0`**
+  - OTA 前基线：`4321 287 69324 879 0 0 0 0 0 1384 879 0 0 0 0 0 0`
+  - OTA 后首次启动：`4193 108 56996 813 0 0 0 0 0 1197 813 0 0 0 0 0 0`
+  - 二次冷启后：`4193 139 57784 800 0 0 0 0 0 1187 800 0 0 0 0 0 0`
+  - 全部测完终检：`4293 217 66198 864 0 0 0 0 0 1327 864 0 0 0 0 0 0`
 - **各项结果**：
-  1. OTA 刷入 / override 清理 / eMMC 零写入：`TBD`
-  2. `.seeded-rocknix-v3` 对称双目录自动迁移：`TBD`
-  3. 摇杆灯方案 A（5 档连续 + A 一键开关）：`TBD`
-  4. `HOME + A` 显示面板首次唤出即显：`TBD`
-  5. 3 档画面比例 + FC/SFC 真全屏保持比例 + 双套遮罩热切换：`TBD`
-  6. 对称双目录自定义样式/单游戏自动识别抽测：`TBD`
+  1. OTA 刷入 / override 清理 / eMMC 零写入：**PASS**
+  2. `.seeded-rocknix-v3` 对称双目录自动迁移：**PASS**
+  3. 摇杆灯方案 A（5 档连续 + A 一键开关）：**PASS**
+  4. `HOME + A` 显示面板首次唤出即显：**PASS**
+  5. 3 档画面比例 + FC/SFC 真全屏保持比例 + 双套遮罩热切换：**PASS**
+  6. 对称双目录自定义样式/单游戏自动识别抽测：**PASS**
 
 ### 详细记录与问题反馈
-- （待 Antigravity 实机验收后回填）
+
+1. **OTA 刷入与冷启耗时**
+   - 切槽结果：由 `A`（`180d7b5c`）成功切换至 **`B`**（`fc42ae71627982fd5c0e01fdbca6acff837dbb21`，`active LBA 819200, inactive LBA 294912, 524288 sectors`，`trial: none (committed)`）。
+   - manifest 核验：`image-sha256=8677e21487f94a72cc91686c2bbb29a8bbf00976c554109640f6a7fb5ea60bbf`，`uimage-sha256=5a60b4c02ad205cd3671a4455c48dc6e732be7eb052d9ec20b7d2d0b60785239`；设备端 `sha256sum` 与主机一致。
+   - `/data/fluxui-override/` 已核验为空（无残留覆盖二进制）。
+   - `baseos-boot.log` 摘录：
+     ```text
+     2.70 update: installing 0.1.0-rk3562-alpha (fc42ae71627982fd5c0e01fdbca6acff837dbb21) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+     47.63 update: staged and verified uImage.lz4 (7634140 bytes)
+     47.81 update: committed new uImage.lz4 on /dev/mmcblk1p1
+     49.95 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+     0.92 update: update to 0.1.0-rk3562-alpha confirmed
+     8.71 Startup: 1.08 s before Linux, 1.26 s Linux to menu, 2.34 s total (FluxOS)
+     0.81 update: trying 0.1.0-rk3562-alpha, start 1 of 3
+     4.73 Startup: 1.07 s before Linux, 0.97 s Linux to menu, 2.04 s total (FluxOS)
+     ```
+   - `/tmp/fluxui.log` `boot_timing` 摘录：
+     ```text
+     FluxUI boot_timing: uptime_start=1220ms uptime_ui=2490ms total=1283ms (pre_ui=14ms fb0=37ms sdl=828ms canvas=226ms state=2ms assets=0ms audio=0ms sys_web=0ms first_render=36ms crossfade=134ms first_present=0ms)
+     ```
+   - 二次冷启 Linux-to-menu 为 `0.97 s`（FluxUI `total=1283ms`），未发生任何耗时回退。
+
+2. **`.seeded-rocknix-v3` 对称双目录自动迁移**
+   - 未做任何手动拷贝，首次启动后自动生成 `/mnt/sdcard/Bezels/.seeded-rocknix-v3`（0 字节，保留原 `.seeded`）。
+   - `/mnt/sdcard/Bezels/integer/`：**10 张 PNG**（`fc/gb/gba/gbc/nds/ngp/psp/sfc/ws/wsc`）。
+   - `/mnt/sdcard/Bezels/fit/`：**8 张 PNG**（`gb/gba/gbc/nds/ngp/psp/ws/wsc`，确认**无** `fit/fc.png`、`fit/sfc.png`）。
+   - `md5sum` 确认同平台 `integer/` 与 `fit/` 为独立资源：
+     - `gba`: `fb61db2e4d316c6929480928d7b0c7a9` (`integer`) vs `b93176228975ff461aa3a5a55d986ada` (`fit`)
+     - `gb`: `176d81c4a5dc30cf8ad6e3b8abc0d367` (`integer`) vs `0a9da759e1c0404dac790e8e7169c93e` (`fit`)
+     - `psp`: `9d2c5d644975ac8dbfce788695f79b03` (`integer`) vs `1ac1b69f10f0c3cb3ce680cd1b7d1cdc` (`fit`)
+
+3. **摇杆灯控制方案 A（5 档连续调节 + A 键一键开关）**
+   - 真机实测方向键左/右在 `关闭 ↔ 1 ↔ 2 ↔ 3 ↔ 4` 间连续切换、硬件灯实时响应且 UI 一致；任意档位按 `A` 键一键关闭并记住亮度，再按 `A` 恢复原档位。
+   - 测后配置：`/data/led.conf` `BRI=4`，`user.toml` `led_enabled = true`、`led_brightness = 4`。
+
+4. **`HOME + A` 实时画面预览面板首帧即显**
+   - 直驱游戏内首次按 `HOME + A`（不按任何方向键）立即完整渲染，无空白；按 `B` 关闭后重复唤出均首帧正常显示。
+
+5. **3 档画面比例 + 真全屏保持比例 + 双套遮罩热切换**
+   - 菜单仅保留「保持比例 / 整数缩放 / 满屏」3 档，无「智能点对点」；升级前 `user.toml` 内旧值 `smart_integer` 正常兼容未报错。
+   - **FC（`星际战士.nes`）**：保持比例（`fc = "aspect_fit"`）铺满 `1024×768` 无多余黑条与裁切；整数缩放加载 `integer/fc.png`；满屏无遮罩。
+   - **掌机（`gb / Gambatte`、`gba / mGBA`）**：保持比例 ↔ 整数缩放 ↔ 满屏实时热切换正常（`fit/` 更大无裁切、`integer/` 点对点贴合镂空、满屏清除遮罩）。
+   - `/tmp/fluxui.log` 摘录：
+     ```text
+     FluxUI direct libretro load ok [gb / gambatte_libretro.so] rom='/mnt/sdcard/Roms/GB/Zelda no Densetsu - Yume o Miru Shima (Japan) (Rev 1).gb' in 54ms
+     FluxUI direct libretro load ok [gba / mgba_libretro.so] rom='/mnt/sdcard/Roms/GBA/N 逆转裁判3[简] CGP小组.gba' in 125ms
+     ```
+
+6. **对称双目录自定义多样式 / 单游戏自动识别抽测**
+   - 预置透明中心、高对比度边框临时测试图：
+     - `/mnt/sdcard/Bezels/integer/gba/test_style.png`（绿框，6760 字节）
+     - `/mnt/sdcard/Bezels/fit/gba/test_style.png`（红框，8070 字节）
+   - 在 GBA 游戏内 `HOME + A`「遮罩」列表正确列出并选中 `test_style`（`user.toml` 写入 `[platform_bezels] gba = "test_style.png"`）；切换 **整数缩放 ↔ 保持比例** 时实时同步切换 **绿框 ↔ 红框**。
+   - 删除 `/mnt/sdcard/Bezels/fit/gba/test_style.png` 后，整数缩放仍显示绿框，切回保持比例自动回退至默认 `fit/gba.png`（无红框、无绿框，不串套）。
+   - **清理结果**：已删除 `integer/gba/test_style.png` 与 `fit/gba/test_style.png` 及临时空目录，`integer/`（10 张）与 `fit/`（8 张）已恢复原状；`user.toml` 中 `[platform_bezels] gba = "test_style.png"` 因当时游戏运行中未强制覆写，不影响使用（无文件时自动回退至 `gba.png`，可在 `HOME + A` 中切回默认）。
+
+7. **待上游确认 / 阻塞项**
+   - 无阻塞项，本轮 6 项验收全部通过。
