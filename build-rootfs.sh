@@ -90,10 +90,11 @@ fi
 # Stage unified single-system FluxOS bundle into /opt/fluxui/ when present.
 FLUXUI_SRC="${FLUXUI_BUNDLE_DIR:-$WORK/fluxui}"
 BASEOS_UNIFIED_FLUXUI=0
-if [ -f "$FLUXUI_SRC/launch.sh" ] && [ -f "$FLUXUI_SRC/bin/fluxui" ]; then
+if [ -f "$FLUXUI_SRC/bin/fluxui" ] && [ -f "$FLUXUI_SRC/config/platforms.toml" ]; then
   mkdir -p "$STAGE/opt/fluxui"
   cp -a "$FLUXUI_SRC/." "$STAGE/opt/fluxui/"
-  chmod 0755 "$STAGE/opt/fluxui/launch.sh" "$STAGE/opt/fluxui/bin/fluxui"
+  rm -rf "$STAGE/opt/fluxui/launch.sh" "$STAGE/opt/fluxui/baseos-frontend.conf" "$STAGE/opt/fluxui/profiles"
+  chmod 0755 "$STAGE/opt/fluxui/bin/fluxui"
   [ ! -f "$STAGE/opt/fluxui/bin/linksave" ] || chmod 0755 "$STAGE/opt/fluxui/bin/linksave"
   BASEOS_UNIFIED_FLUXUI=1
   echo "Bundled unified FluxOS into /opt/fluxui ($(du -sh "$STAGE/opt/fluxui" | cut -f1))"
