@@ -228,6 +228,9 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	export BASEOS_GAMES_DIR BASEOS_SAVES_DIR BASEOS_BIOS_DIR BASEOS_CHEATS_DIR
 	export BASEOS_OVERLAYS_DIR BASEOS_SHADERS_DIR BASEOS_LAUNCHER BASEOS_UNIFIED_FLUXUI
 	export FLUXUI_GAMES_DIR FLUXUI_SAVES_DIR FLUXUI_BIOS_DIR FLUXUI_INSTANCE_DIR FLUXUI_LED_SOCKET
+	# Zero-overhead live FPS telemetry toggle: `touch /run/fluxui-bench-fps && killall fluxui`
+	# enables `FLUXUI_BENCH_FPS=1` logging to `/tmp/fluxui.log` without any override wrapper.
+	[ -e /run/fluxui-bench-fps ] && export FLUXUI_BENCH_FPS=1
 
 	# Ensure /dev/mali0 is ready before launching graphics (0ms when built-in).
 	m=0
