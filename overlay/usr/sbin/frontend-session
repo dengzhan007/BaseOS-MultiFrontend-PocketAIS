@@ -199,15 +199,23 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	FLUXUI_INSTANCE_DIR=$BASEOS_INSTANCE_DIR
 	FLUXUI_LED_SOCKET=/run/baseos-led.sock
 
-	# Seed bundled bezels once; fast-skip on steady-state boots.
-	if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded" ]; then
-		if mkdir -p "$SD/Bezels" 2>/dev/null; then
+	# Seed bundled ROCKNIX dual bezel sets (integer *.png + AspectFit fit/*.png) once;
+	# versioned marker (.seeded-rocknix-v2) forces one-time migration over older bezels on OTA.
+	if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded-rocknix-v2" ]; then
+		if mkdir -p "$SD/Bezels" "$SD/Bezels/fit" 2>/dev/null; then
 			for bz in /opt/fluxui/assets/bezels/*.png; do
 				[ -f "$bz" ] || continue
 				base="${bz##*/}"
-				[ -f "$SD/Bezels/$base" ] || cp "$bz" "$SD/Bezels/$base" 2>/dev/null || :
+				cp -f "$bz" "$SD/Bezels/$base" 2>/dev/null || :
 			done
-			: > "$SD/Bezels/.seeded" 2>/dev/null || :
+			if [ -d /opt/fluxui/assets/bezels/fit ]; then
+				for bz in /opt/fluxui/assets/bezels/fit/*.png; do
+					[ -f "$bz" ] || continue
+					base="${bz##*/}"
+					cp -f "$bz" "$SD/Bezels/fit/$base" 2>/dev/null || :
+				done
+			fi
+			: > "$SD/Bezels/.seeded-rocknix-v2" 2>/dev/null || :
 		else
 			export FLUXUI_BEZELS_DIR=/opt/fluxui/assets/bezels
 		fi
