@@ -149,7 +149,7 @@ if [ -d /sys/class/net/wlan0 ]; then
 	ap_cnt=0
 	if command -v iw >/dev/null 2>&1; then
 		scan_out="$(iw dev wlan0 scan 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | grep -v '^$' | sort -u)"
-		ap_cnt="$(printf '%s\n' "$scan_out" | grep -c . 2>/dev/null || echo 0)"
+		ap_cnt="$(printf '%s\n' "$scan_out" | awk 'NF{n++} END{print n+0}')"
 		{
 			echo "--- Wi-Fi scan ($ap_cnt SSIDs) ---"
 			printf '%s\n' "$scan_out" | head -n 15

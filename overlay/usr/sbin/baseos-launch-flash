@@ -1,9 +1,10 @@
 #!/bin/sh
-# baseos-launch-flash -- Launch Adobe Flash (.swf) games via Ruffle (ruffle-leafos)
-# on AISLPC Pocket AIS (RK3562, 1024x768 4:3 IPS).
+# baseos-launch-flash -- Launch Adobe Flash (.swf / .zip) games via Ruffle
+# (ruffle-pocketais 0.8.6+ / ruffle-leafos) on AISLPC Pocket AIS
+# (RK3562, 1024x768 4:3 IPS, native KMSDRM + Mali-G52 GLES2/GLES3.2).
 #
 # Usage:
-#   baseos-launch-flash [--dry-run] <game.swf> [extra-ruffle-args...]
+#   baseos-launch-flash [--dry-run] <game.swf|game.zip> [extra-ruffle-args...]
 set -eu
 
 DRY_RUN=0
@@ -13,21 +14,32 @@ if [ "${1:-}" = "--dry-run" ]; then
 fi
 
 SWF="${1:-}"
-[ -n "$SWF" ] || { echo "usage: baseos-launch-flash [--dry-run] <game.swf> [args...]" >&2; exit 2; }
+[ -n "$SWF" ] || { echo "usage: baseos-launch-flash [--dry-run] <game.swf|game.zip> [args...]" >&2; exit 2; }
 shift
 
-TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
+if [ -n "${BASEOS_TF_ROOT:-}" ]; then
+  TF_ROOT="$BASEOS_TF_ROOT"
+elif [ -d /mnt/sdcard ]; then
+  TF_ROOT=/mnt/sdcard
+else
+  TF_ROOT=/mnt/mmc
+fi
 BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
 
-[ -f "$SWF" ] || [ -f "$TF_ROOT/Roms/flash/$SWF" ] || {
-  echo "baseos-launch-flash: SWF file not found: $SWF" >&2
-  exit 1
-}
-[ -f "$SWF" ] || SWF="$TF_ROOT/Roms/flash/$SWF"
+if [ ! -f "$SWF" ]; then
+  if [ -f "$TF_ROOT/Roms/flash/$SWF" ]; then
+    SWF="$TF_ROOT/Roms/flash/$SWF"
+  else
+    echo "baseos-launch-flash: Flash file not found: $SWF" >&2
+    exit 1
+  fi
+fi
 
+RUFFLE_DIR="$TF_ROOT/Roms/applyCenter/.ruffle-flash"
 RUFFLE_BIN=""
 for cand in \
   "${BASEOS_RUFFLE_BIN:-}" \
+  "$RUFFLE_DIR/ruffle" \
   "$TF_ROOT/Apps/ruffle/ruffle_desktop" \
   "$TF_ROOT/Apps/ruffle/ruffle" \
   "/usr/bin/ruffle_desktop" \
@@ -35,30 +47,72 @@ for cand in \
   [ -n "$cand" ] && [ -x "$cand" ] && { RUFFLE_BIN="$cand"; break; }
 done
 
+# Native KMSDRM + Mali-G52 GLES + ALSA environment (verified on Pocket AIS).
+# Intentionally do NOT set AISOS SDL_GAMECONTROLLERCONFIG: FluxOS exposes
+# rk3562-joystick which SDL2 auto-maps with matching A/B/Guide bindings.
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-opengles2}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
-export WINIT_UNIX_BACKEND="${WINIT_UNIX_BACKEND:-kmsdrm}"
+export RUFFLE_POCKET_AIS="${RUFFLE_POCKET_AIS:-1}"
+export RUFFLE_SWAP_AB="${RUFFLE_SWAP_AB:-0}"
+export RUFFLE_SYSTEM_LANGUAGE="${RUFFLE_SYSTEM_LANGUAGE:-zh}"
+
+ASSET_DIR="$RUFFLE_DIR"
+if [ -n "$RUFFLE_BIN" ]; then
+  bin_dir="$(dirname "$RUFFLE_BIN")"
+  [ -f "$bin_dir/MiSans-Normal.ttf" ] && ASSET_DIR="$bin_dir"
+fi
+
+if [ -z "${RUFFLE_MENU_FONT:-}" ] && [ -f "$ASSET_DIR/MiSans-Normal.ttf" ]; then
+  RUFFLE_MENU_FONT="$ASSET_DIR/MiSans-Normal.ttf"
+fi
+[ -n "${RUFFLE_MENU_FONT:-}" ] && export RUFFLE_MENU_FONT
+
+if [ -z "${RUFFLE_FONT_FILE:-}" ] && [ -f "$ASSET_DIR/MiSans-Normal.ttf" ]; then
+  RUFFLE_FONT_FILE="$ASSET_DIR/MiSans-Normal.ttf"
+fi
+[ -n "${RUFFLE_FONT_FILE:-}" ] && export RUFFLE_FONT_FILE
+
+if [ -z "${RUFFLE_STORAGE_DIR:-}" ]; then
+  if [ -d "$TF_ROOT/Saves/flash" ]; then
+    RUFFLE_STORAGE_DIR="$TF_ROOT/Saves/flash"
+  elif [ -d "$ASSET_DIR/storage" ]; then
+    RUFFLE_STORAGE_DIR="$ASSET_DIR/storage"
+  fi
+fi
+[ -n "${RUFFLE_STORAGE_DIR:-}" ] && export RUFFLE_STORAGE_DIR
+
+if [ -z "${RUFFLE_CONTROLS_DIR:-}" ]; then
+  if [ -d "$TF_ROOT/Saves/flash/controls" ]; then
+    RUFFLE_CONTROLS_DIR="$TF_ROOT/Saves/flash/controls"
+  elif [ -d "$ASSET_DIR/controls" ]; then
+    RUFFLE_CONTROLS_DIR="$ASSET_DIR/controls"
+  fi
+fi
+[ -n "${RUFFLE_CONTROLS_DIR:-}" ] && export RUFFLE_CONTROLS_DIR
 
 if [ -n "$RUFFLE_BIN" ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "MODE=tf-native"
     echo "BIN=$RUFFLE_BIN"
     echo "SWF=$SWF"
+    echo "ARGS=--fullscreen --renderer opengl-es"
     exit 0
   fi
-  exec "$RUFFLE_BIN" --fullscreen --graphics gles --power high "$SWF" "$@"
+  exec "$RUFFLE_BIN" --fullscreen --renderer opengl-es "$SWF" "$@"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "MODE=emmc-bridge"
   echo "BIN=/usr/bin/ruffle_desktop"
   echo "SWF=$SWF"
+  echo "ARGS=--fullscreen --renderer opengl-es"
   exit 0
 fi
 
 if [ -x "$BRIDGE" ] && "$BRIDGE" probe >/dev/null 2>&1; then
-  exec "$BRIDGE" exec /usr/bin/ruffle_desktop --fullscreen --graphics gles --power high "$SWF" "$@"
+  exec "$BRIDGE" exec /usr/bin/ruffle_desktop --fullscreen --renderer opengl-es "$SWF" "$@"
 fi
 
-echo "baseos-launch-flash: ruffle_desktop not found on TF card or eMMC bridge" >&2
+echo "baseos-launch-flash: ruffle not found on TF card or eMMC bridge" >&2
 exit 127

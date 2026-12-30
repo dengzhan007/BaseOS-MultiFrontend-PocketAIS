@@ -12,8 +12,10 @@
 // of 128 bytes at LBA 2-3, first usable LBA 4; backup entries at total-3..-2,
 // backup header at total-1, last usable = total-4.
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -48,16 +50,30 @@ static void wr64(uint8_t *p, uint64_t v) {
 	for (int i = 0; i < 8; i++) { p[i] = v & 0xff; v >>= 8; }
 }
 static uint32_t rd32(const uint8_t *p) {
-	return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	       ((uint32_t)p[3] << 24);
 }
 static void wr32(uint8_t *p, uint32_t v) {
 	for (int i = 0; i < 4; i++) { p[i] = v & 0xff; v >>= 8; }
 }
 
+static int path_is_internal_emmc(const char *p) {
+	if (!p || strncmp(p, "/dev/mmcblk0", 12) != 0) return 0;
+	char next = p[12];
+	return next == '\0' || next < '0' || next > '9';
+}
+
+static int is_internal_emmc(const char *path) {
+	if (path_is_internal_emmc(path)) return 1;
+	char resolved[PATH_MAX];
+	if (realpath(path, resolved) && path_is_internal_emmc(resolved)) return 1;
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	if (argc < 2) { fprintf(stderr, "usage: gptgrow /dev/blk\n"); return 2; }
-	if (strcmp(argv[1], "/dev/mmcblk0") == 0) {
-		fprintf(stderr, "gptgrow: REFUSING to modify internal eMMC /dev/mmcblk0\n");
+	if (is_internal_emmc(argv[1])) {
+		fprintf(stderr, "gptgrow: REFUSING to modify internal eMMC %s\n", argv[1]);
 		return 2;
 	}
 	crc32_init();
@@ -66,23 +82,30 @@ int main(int argc, char **argv) {
 	if (fd < 0) { perror("open"); return 2; }
 
 	off_t bytes = lseek(fd, 0, SEEK_END);
-	if (bytes <= 0) { fprintf(stderr, "cannot size device\n"); return 2; }
+	if (bytes <= 0) { fprintf(stderr, "cannot size device\n"); close(fd); return 2; }
 	uint64_t total = (uint64_t)bytes / SECTOR;
+	if (total < 8) { fprintf(stderr, "device too small for GPT (%llu sectors)\n", (unsigned long long)total); close(fd); return 2; }
 
 	uint8_t hdr[SECTOR];
-	if (pread(fd, hdr, SECTOR, 1 * SECTOR) != SECTOR) { perror("read gpt"); return 2; }
-	if (memcmp(hdr, "EFI PART", 8) != 0) { fprintf(stderr, "no primary GPT\n"); return 2; }
+	if (pread(fd, hdr, SECTOR, 1 * SECTOR) != SECTOR) { perror("read gpt"); close(fd); return 2; }
+	if (memcmp(hdr, "EFI PART", 8) != 0) { fprintf(stderr, "no primary GPT\n"); close(fd); return 2; }
 
 	uint64_t entries_lba = rd64(hdr + 72);
 	uint32_t n_entries = rd32(hdr + 80), esz = rd32(hdr + 84);
 	if (n_entries != NUM_ENTRIES || esz != ENTRY_SIZE) {
 		fprintf(stderr, "unexpected GPT shape %u x %u\n", n_entries, esz);
+		close(fd);
+		return 2;
+	}
+	if (entries_lba < 2 || entries_lba > total - 2 || entries_lba > (uint64_t)INT64_MAX / SECTOR) {
+		fprintf(stderr, "invalid GPT entries LBA %llu\n", (unsigned long long)entries_lba);
+		close(fd);
 		return 2;
 	}
 
 	uint8_t table[NUM_ENTRIES * ENTRY_SIZE];
-	if (pread(fd, table, sizeof(table), entries_lba * SECTOR) != (ssize_t)sizeof(table)) {
-		perror("read entries"); return 2;
+	if (pread(fd, table, sizeof(table), (off_t)(entries_lba * SECTOR)) != (ssize_t)sizeof(table)) {
+		perror("read entries"); close(fd); return 2;
 	}
 
 	// Highest-numbered non-empty partition = the one we grow.
@@ -93,7 +116,7 @@ int main(int argc, char **argv) {
 		for (int j = 0; j < 16; j++) if (e[j]) { empty = 0; break; }
 		if (!empty) last = i;
 	}
-	if (last < 0) { fprintf(stderr, "no partitions\n"); return 2; }
+	if (last < 0) { fprintf(stderr, "no partitions\n"); close(fd); return 2; }
 
 	uint64_t last_usable = total - 4;
 	uint8_t *e = table + last * ENTRY_SIZE;
@@ -102,9 +125,10 @@ int main(int argc, char **argv) {
 	if (cur_end >= last_usable) {
 		printf("p%d already fills disk (end=%llu, last_usable=%llu)\n",
 		       last + 1, (unsigned long long)cur_end, (unsigned long long)last_usable);
+		close(fd);
 		return 1;
 	}
-	if (start >= last_usable) { fprintf(stderr, "partition start past disk end\n"); return 2; }
+	if (start >= last_usable) { fprintf(stderr, "partition start past disk end\n"); close(fd); return 2; }
 
 	wr64(e + 40, last_usable);
 
@@ -130,17 +154,21 @@ int main(int argc, char **argv) {
 		wr32(out + 88, table_crc);
 		wr32(out + 16, crc32(out, 92));
 		uint64_t at = (copy == 0) ? 1 : backup_hdr_lba;
-		if (pwrite(fd, out, SECTOR, at * SECTOR) != SECTOR) { perror("write hdr"); return 2; }
+		if (pwrite(fd, out, SECTOR, (off_t)(at * SECTOR)) != SECTOR) { perror("write hdr"); close(fd); return 2; }
 	}
-	if (pwrite(fd, table, sizeof(table), 2 * SECTOR) != (ssize_t)sizeof(table)) { perror("write pri entries"); return 2; }
-	if (pwrite(fd, table, sizeof(table), backup_entries_lba * SECTOR) != (ssize_t)sizeof(table)) { perror("write bak entries"); return 2; }
+	if (pwrite(fd, table, sizeof(table), 2 * SECTOR) != (ssize_t)sizeof(table)) { perror("write pri entries"); close(fd); return 2; }
+	if (pwrite(fd, table, sizeof(table), (off_t)(backup_entries_lba * SECTOR)) != (ssize_t)sizeof(table)) { perror("write bak entries"); close(fd); return 2; }
 
 	// Protective MBR: cover the whole disk.
 	uint8_t mbr[SECTOR];
 	if (pread(fd, mbr, SECTOR, 0) == SECTOR) {
 		uint32_t sz = total - 1 > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)(total - 1);
 		wr32(mbr + 446 + 12, sz);
-		pwrite(fd, mbr, SECTOR, 0);
+		if (pwrite(fd, mbr, SECTOR, 0) != SECTOR) {
+			perror("write protective mbr");
+			close(fd);
+			return 2;
+		}
 	}
 
 	fsync(fd);

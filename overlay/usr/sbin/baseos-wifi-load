@@ -114,20 +114,29 @@ try_aic8800_sdio() {
 		fi
 	fi
 	# 3. Read-only fallback: extract matching 5.10.226 AIC8800 SDIO modules from stock eMMC SYSTEM.
-	EMMC_MNT=/tmp/.emmc-wifi-ro
-	SYS_MNT=/tmp/.emmc-wifi-sys
+	WIFI_TMP="$(mktemp -d /tmp/emmc-wifi.XXXXXX 2>/dev/null || mktemp -d)" || return 1
+	EMMC_MNT="$WIFI_TMP/ro"
+	SYS_MNT="$WIFI_TMP/sys"
+	BSP_TMP="$WIFI_TMP/aic8800_bsp.ko"
+	FDRV_TMP="$WIFI_TMP/aic8800_fdrv.ko"
 	mkdir -p "$EMMC_MNT" "$SYS_MNT"
+	_wifi_cleanup() {
+		umount "$SYS_MNT" 2>/dev/null || :
+		umount "$EMMC_MNT" 2>/dev/null || :
+		rm -rf "$WIFI_TMP" 2>/dev/null || :
+	}
+	trap _wifi_cleanup EXIT HUP INT TERM
 	for part in /dev/mmcblk0p3 /dev/mmcblk0p2 /dev/mmcblk0p1; do
 		[ -b "$part" ] || continue
 		fstype="$(blkid -s TYPE -o value "$part" 2>/dev/null || true)"
 		case "$fstype" in
-			ext3|ext4) mount -t "$fstype" -o ro,noload "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
-			*)         mount -o ro "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
+			ext3|ext4) mount -t "$fstype" -o ro,noload,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
+			*)         mount -o ro,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
 		esac
 		search_root="$EMMC_MNT"
 		sys_mounted=0
 		for sq in "$EMMC_MNT/SYSTEM" "$EMMC_MNT/AISROCK_SYSTEM" "$EMMC_MNT/AISOS_SYSTEM"; do
-			if [ -f "$sq" ] && mount -t squashfs -o loop,ro "$sq" "$SYS_MNT" 2>/dev/null; then
+			if [ -f "$sq" ] && mount -t squashfs -o loop,ro,nosuid,nodev "$sq" "$SYS_MNT" 2>/dev/null; then
 				search_root="$SYS_MNT"
 				sys_mounted=1
 				break
@@ -137,29 +146,30 @@ try_aic8800_sdio() {
 		fdrv="$(find "$search_root" -name 'aic8800_fdrv.ko' 2>/dev/null | head -n 1)"
 		copied=0
 		if [ -n "$bsp" ] && [ -n "$fdrv" ]; then
-			cp -f "$bsp" /tmp/aic8800_bsp.ko 2>/dev/null && \
-			cp -f "$fdrv" /tmp/aic8800_fdrv.ko 2>/dev/null && copied=1
+			cp -f "$bsp" "$BSP_TMP" 2>/dev/null && \
+			cp -f "$fdrv" "$FDRV_TMP" 2>/dev/null && copied=1
 		fi
 		[ "$sys_mounted" -eq 1 ] && umount "$SYS_MNT" 2>/dev/null || :
 		umount "$EMMC_MNT" 2>/dev/null || :
 		if [ "$copied" -eq 1 ]; then
-			patch_vermagic /tmp/aic8800_bsp.ko
-			patch_vermagic /tmp/aic8800_fdrv.ko
-			if insmod_aic_sdio_pair /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko; then
+			patch_vermagic "$BSP_TMP"
+			patch_vermagic "$FDRV_TMP"
+			if insmod_aic_sdio_pair "$BSP_TMP" "$FDRV_TMP"; then
 				if [ -w /data ] && mkdir -p "$MODCACHE" 2>/dev/null; then
-					cp -f /tmp/aic8800_bsp.ko "$MODCACHE/aic8800_bsp.ko" 2>/dev/null || :
-					cp -f /tmp/aic8800_fdrv.ko "$MODCACHE/aic8800_fdrv.ko" 2>/dev/null || :
+					cp -f "$BSP_TMP" "$MODCACHE/aic8800_bsp.ko" 2>/dev/null || :
+					cp -f "$FDRV_TMP" "$MODCACHE/aic8800_fdrv.ko" 2>/dev/null || :
 					printf '%s\n' "$ksig" > "$MODCACHE/.ksig" 2>/dev/null || :
 					sync 2>/dev/null || :
 				fi
-				rm -f /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko
-				rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
+				_wifi_cleanup
+				trap - EXIT HUP INT TERM
 				return 0
 			fi
-			rm -f /tmp/aic8800_bsp.ko /tmp/aic8800_fdrv.ko
+			rm -f "$BSP_TMP" "$FDRV_TMP"
 		fi
 	done
-	rmdir "$SYS_MNT" "$EMMC_MNT" 2>/dev/null || :
+	_wifi_cleanup
+	trap - EXIT HUP INT TERM
 	return 1
 }
 

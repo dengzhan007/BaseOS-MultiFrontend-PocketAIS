@@ -68,6 +68,12 @@ case "${1:-}" in
     CONFIRM="${3:-}"
     [ -f "$BAK" ] && [ "$CONFIRM" = "--i-have-rkdevtool-backup" ] || usage
     require_env
+    sz="$(wc -c < "$BAK")"
+    max=$((SPL_COUNT * 512))
+    [ "$sz" -gt 0 ] && [ "$sz" -le "$max" ] || {
+      echo "baseos-emmc-spl-install: invalid backup size $sz (max $max)" >&2
+      exit 1
+    }
     if [ -f "$BAK.sha256" ]; then
       (cd "$(dirname "$BAK")" && sha256sum -c "$(basename "$BAK.sha256")")
     fi

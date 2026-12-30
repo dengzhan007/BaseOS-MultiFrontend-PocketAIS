@@ -45,8 +45,15 @@ for uevent in "$sys_block"/mmcblk1p*/uevent; do
 	fi
 done
 
+resolved_fb=""
+if [ -n "$fallback" ] && { [ -e "$fallback" ] || [ -L "$fallback" ]; }; then
+	resolved_fb="$(readlink -f "$fallback" 2>/dev/null || true)"
+fi
+case "$resolved_fb" in
+	/dev/mmcblk0|/dev/mmcblk0[!0-9]*) exit 1 ;;
+esac
 case "$fallback" in
-	""|/dev/mmcblk0|/dev/mmcblk0p*)
+	""|/dev/mmcblk0|/dev/mmcblk0[!0-9]*)
 		exit 1
 		;;
 	*)

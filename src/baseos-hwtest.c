@@ -304,7 +304,7 @@ static int run_audio_test(void)
     pfn_snd_pcm_close psnd_pcm_close = (pfn_snd_pcm_close)dlsym(alsa, "snd_pcm_close");
     pfn_snd_strerror psnd_strerror = (pfn_snd_strerror)dlsym(alsa, "snd_strerror");
 
-    if (!psnd_pcm_open || !psnd_pcm_set_params || !psnd_pcm_writei) {
+    if (!psnd_pcm_open || !psnd_pcm_set_params || !psnd_pcm_writei || !psnd_pcm_close) {
         fprintf(stderr, "AUDIO_FAIL: missing ALSA symbols\n");
         dlclose(alsa);
         return 1;
@@ -360,10 +360,14 @@ static int run_audio_test(void)
     }
 
     unsigned long written = 0;
+    int retries = 0;
     while (written < total_frames) {
         long n = psnd_pcm_writei(pcm, buf + written * 2, total_frames - written);
         if (n < 0) {
-            if (psnd_pcm_prepare && psnd_pcm_prepare(pcm) == 0) continue;
+            if (retries < 5 && psnd_pcm_prepare && psnd_pcm_prepare(pcm) == 0) {
+                retries++;
+                continue;
+            }
             fprintf(stderr, "AUDIO_FAIL: snd_pcm_writei failed: %s\n",
                     psnd_strerror ? psnd_strerror((int)n) : "unknown");
             free(buf);
@@ -371,6 +375,17 @@ static int run_audio_test(void)
             dlclose(alsa);
             return 1;
         }
+        if (n == 0) {
+            if (retries++ >= 5) {
+                fprintf(stderr, "AUDIO_FAIL: snd_pcm_writei stalled\n");
+                free(buf);
+                psnd_pcm_close(pcm);
+                dlclose(alsa);
+                return 1;
+            }
+            continue;
+        }
+        retries = 0;
         written += (unsigned long)n;
     }
 

@@ -73,7 +73,15 @@ run_supervisor() {
 		if [ -s "$PID_FILE" ]; then
 			IFS= read -r old_pid < "$PID_FILE" || true
 		fi
+		if [ -z "$old_pid" ]; then
+			# Give a racing creator a brief window to write its PID before treating as stale.
+			sleep 0.1 2>/dev/null || sleep 1
+			if [ -s "$PID_FILE" ]; then
+				IFS= read -r old_pid < "$PID_FILE" || true
+			fi
+		fi
 		managed_pid "$old_pid" && return 0
+		[ -n "$old_pid" ] || return 1
 		rm -f "$PID_FILE"
 		rmdir "$LOCK_DIR" 2>/dev/null || return 1
 		mkdir "$LOCK_DIR" 2>/dev/null || return 1

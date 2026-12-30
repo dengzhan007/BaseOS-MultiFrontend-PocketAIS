@@ -23,13 +23,16 @@ if [ -f "$DISABLED_FLAG" ] && [ "$FORCE_ARG" != "--force" ]; then
 	exit 0
 fi
 
+case "$IFACE" in
+	''|*[!A-Za-z0-9._-]*) exit 2 ;;
+esac
 [ -d "/sys/class/net/$IFACE" ] || exit 1
 command -v wpa_supplicant >/dev/null 2>&1 || exit 1
 
 sanitize_wpa_conf() {
 	src="$1"
 	dst="$2"
-	tmp="${dst}.tmp"
+	tmp="${dst}.tmp.$$"
 	{
 		grep -q '^[[:space:]]*ctrl_interface=' "$src" 2>/dev/null || echo "ctrl_interface=/run/wpa_supplicant"
 		grep -q '^[[:space:]]*update_config=' "$src" 2>/dev/null || echo "update_config=1"
@@ -88,6 +91,9 @@ merge_sd_conf() {
 	ssid="${ssid#\"}"; ssid="${ssid%\"}"
 	psk="${psk#\"}"; psk="${psk%\"}"
 	[ -n "$ssid" ] || return 1
+	# Escape backslash and double quote to prevent wpa_supplicant.conf directive injection.
+	ssid_esc="$(printf '%s' "$ssid" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+	psk_esc="$(printf '%s' "$psk" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 
 	if [ ! -f "$RUN_CONF" ]; then
 		{
@@ -95,12 +101,12 @@ merge_sd_conf() {
 			echo "update_config=1"
 		} > "$RUN_CONF"
 	fi
-	if ! grep -Fq "ssid=\"$ssid\"" "$RUN_CONF" 2>/dev/null; then
+	if ! grep -Fq -- "ssid=\"$ssid_esc\"" "$RUN_CONF" 2>/dev/null; then
 		{
 			echo "network={"
-			printf '    ssid="%s"\n' "$ssid"
+			printf '    ssid="%s"\n' "$ssid_esc"
 			if [ -n "$psk" ]; then
-				printf '    psk="%s"\n' "$psk"
+				printf '    psk="%s"\n' "$psk_esc"
 			else
 				echo "    key_mgmt=NONE"
 			fi
@@ -149,7 +155,15 @@ command -v wpa_cli >/dev/null 2>&1 && wpa_cli -i "$IFACE" enable_network all >/d
 
 # Start DHCP client in background.
 if [ -f "/run/udhcpc-$IFACE.pid" ]; then
-	kill "$(cat "/run/udhcpc-$IFACE.pid" 2>/dev/null)" 2>/dev/null || :
+	old_pid="$(cat "/run/udhcpc-$IFACE.pid" 2>/dev/null || true)"
+	case "$old_pid" in
+		''|*[!0-9]*) ;;
+		*)
+			if [ -r "/proc/$old_pid/cmdline" ] && tr '\000' ' ' < "/proc/$old_pid/cmdline" | grep -q 'udhcpc'; then
+				kill "$old_pid" 2>/dev/null || :
+			fi
+			;;
+	esac
 fi
 udhcpc -i "$IFACE" -b -p "/run/udhcpc-$IFACE.pid" -s /usr/share/udhcpc/default.script >/dev/null 2>&1 &
 echo "connecting" > "$STATUS_FILE"

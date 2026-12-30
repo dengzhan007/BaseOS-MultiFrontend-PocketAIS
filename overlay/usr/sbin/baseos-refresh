@@ -38,12 +38,15 @@ parse_target_mhz() {
 			# Decimal Hz -> mHz (e.g. 59.727 -> 59727, 50.0 -> 50000)
 			whole="${1%%.*}"
 			frac="${1#*.}"
+			case "$whole" in ''|*[!0-9]*) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
+			case "$frac" in ''|*[!0-9]*) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
 			frac="${frac}000"
 			frac="${frac%"${frac#???}"}"
 			echo $(( whole * 1000 + 1${frac} - 1000 ))
 			;;
 		*)
-			if [ "$1" -le 200 ] 2>/dev/null; then
+			case "$1" in ''|*[!0-9]*|0) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
+			if [ "$1" -le 200 ]; then
 				echo $(( $1 * 1000 ))
 			else
 				echo "$1"
@@ -88,7 +91,9 @@ case "$cmd" in
 				--unsafe) unsafe=1 ;;
 				--revert-ms)
 					shift
-					revert_ms="${1:-7000}"
+					[ $# -ge 1 ] || { echo "baseos-refresh: --revert-ms requires a number" >&2; exit 2; }
+					case "$1" in ''|*[!0-9]*) echo "baseos-refresh: invalid --revert-ms: $1" >&2; exit 2 ;; esac
+					revert_ms="$1"
 					;;
 				*)
 					echo "baseos-refresh: unknown option: $1" >&2

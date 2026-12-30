@@ -87,9 +87,12 @@ static const Glyph *glyph_for(char c) {
 
 static uint32_t make_pixel(struct fb_var_screeninfo *v, uint8_t r, uint8_t g, uint8_t b) {
 	uint32_t pixel = 0;
-	pixel |= ((uint32_t)(r >> (8 - v->red.length))) << v->red.offset;
-	pixel |= ((uint32_t)(g >> (8 - v->green.length))) << v->green.offset;
-	pixel |= ((uint32_t)(b >> (8 - v->blue.length))) << v->blue.offset;
+	if (v->red.length && v->red.length <= 8 && v->red.offset < 32)
+		pixel |= ((uint32_t)(r >> (8 - v->red.length))) << v->red.offset;
+	if (v->green.length && v->green.length <= 8 && v->green.offset < 32)
+		pixel |= ((uint32_t)(g >> (8 - v->green.length))) << v->green.offset;
+	if (v->blue.length && v->blue.length <= 8 && v->blue.offset < 32)
+		pixel |= ((uint32_t)(b >> (8 - v->blue.length))) << v->blue.offset;
 	return pixel;
 }
 
@@ -112,6 +115,8 @@ static void blit_rect(uint8_t *dst, const uint8_t *src, struct fb_var_screeninfo
 	if (y < 0) { h += y; y = 0; }
 	if (x + w > (int)v->xres) w = (int)v->xres - x;
 	if (y + h > (int)v->yres) h = (int)v->yres - y;
+	if (w <= 0 || h <= 0)
+		return;
 	for (int i = 0; i < h; i++) {
 		size_t off = (size_t)(y + i) * f->line_length + (size_t)x * bytes;
 		memcpy(dst + off, src + off, (size_t)w * bytes);
@@ -130,7 +135,7 @@ static uint32_t get_pixel(uint8_t *fb, struct fb_var_screeninfo *v,
 }
 
 static uint8_t pixel_channel(uint32_t pixel, struct fb_bitfield field) {
-	if (!field.length)
+	if (!field.length || field.length >= 32 || field.offset >= 32)
 		return 0;
 	uint32_t mask = (1u << field.length) - 1u;
 	uint32_t value = (pixel >> field.offset) & mask;
@@ -263,26 +268,30 @@ static void ft_draw(uint8_t *fb, struct fb_var_screeninfo *v, struct fb_fix_scre
 		if (FT_Load_Char(face, (unsigned char)*s, FT_LOAD_RENDER))
 			continue;
 		FT_Bitmap *bm = &face->glyph->bitmap;
-		int gx = pen + face->glyph->bitmap_left;
-		int gy = baseline - face->glyph->bitmap_top;
-		for (unsigned row = 0; row < bm->rows; row++) {
-			for (unsigned col = 0; col < bm->width; col++) {
-				unsigned a = bm->buffer[row * bm->pitch + col];
-				if (!a)
-					continue;
-				int ax = gx + (int)col, ay = gy + (int)row;
-				double t = ramp > 0 ? ((double)(reveal_x - ax)) / ramp + 0.5 : (ax <= reveal_x);
-				if (t < 0) t = 0;
-				if (t > 1) t = 1;
-				int tr = dim[0] + (int)(t * (bright[0] - dim[0]));
-				int tg = dim[1] + (int)(t * (bright[1] - dim[1]));
-				int tb = dim[2] + (int)(t * (bright[2] - dim[2]));
-				uint8_t br, bgc, bb;
-				bg_rgb(ay, v->yres, &br, &bgc, &bb);
-				int orr = (tr * a + br * (255 - a)) / 255;
-				int org = (tg * a + bgc * (255 - a)) / 255;
-				int orb = (tb * a + bb * (255 - a)) / 255;
-				put_pixel(fb, v, f, ax, ay, make_pixel(v, orr, org, orb));
+		if (bm->pixel_mode == FT_PIXEL_MODE_GRAY && bm->buffer) {
+			int gx = pen + face->glyph->bitmap_left;
+			int gy = baseline - face->glyph->bitmap_top;
+			unsigned stride = (unsigned)(bm->pitch < 0 ? -bm->pitch : bm->pitch);
+			for (unsigned row = 0; row < bm->rows; row++) {
+				unsigned src_row = bm->pitch < 0 ? (bm->rows - 1u - row) : row;
+				for (unsigned col = 0; col < bm->width; col++) {
+					unsigned a = bm->buffer[src_row * stride + col];
+					if (!a)
+						continue;
+					int ax = gx + (int)col, ay = gy + (int)row;
+					double t = ramp > 0 ? ((double)(reveal_x - ax)) / ramp + 0.5 : (ax <= reveal_x);
+					if (t < 0) t = 0;
+					if (t > 1) t = 1;
+					int tr = dim[0] + (int)(t * (bright[0] - dim[0]));
+					int tg = dim[1] + (int)(t * (bright[1] - dim[1]));
+					int tb = dim[2] + (int)(t * (bright[2] - dim[2]));
+					uint8_t br, bgc, bb;
+					bg_rgb(ay, v->yres, &br, &bgc, &bb);
+					int orr = (tr * a + br * (255 - a)) / 255;
+					int org = (tg * a + bgc * (255 - a)) / 255;
+					int orb = (tb * a + bb * (255 - a)) / 255;
+					put_pixel(fb, v, f, ax, ay, make_pixel(v, orr, org, orb));
+				}
 			}
 		}
 		pen += face->glyph->advance.x >> 6;
@@ -300,14 +309,18 @@ static void ft_draw_overlay(uint8_t *fb, struct fb_var_screeninfo *v,
 		if (FT_Load_Char(face, (unsigned char)*s, FT_LOAD_RENDER))
 			continue;
 		FT_Bitmap *bm = &face->glyph->bitmap;
-		int gx = pen + face->glyph->bitmap_left;
-		int gy = baseline - face->glyph->bitmap_top;
-		for (unsigned row = 0; row < bm->rows; row++) {
-			for (unsigned col = 0; col < bm->width; col++) {
-				unsigned alpha = bm->buffer[row * bm->pitch + col];
-				if (alpha)
-					blend_pixel(fb, v, f, gx + (int)col, gy + (int)row,
-					            colour[0], colour[1], colour[2], alpha);
+		if (bm->pixel_mode == FT_PIXEL_MODE_GRAY && bm->buffer) {
+			int gx = pen + face->glyph->bitmap_left;
+			int gy = baseline - face->glyph->bitmap_top;
+			unsigned stride = (unsigned)(bm->pitch < 0 ? -bm->pitch : bm->pitch);
+			for (unsigned row = 0; row < bm->rows; row++) {
+				unsigned src_row = bm->pitch < 0 ? (bm->rows - 1u - row) : row;
+				for (unsigned col = 0; col < bm->width; col++) {
+					unsigned alpha = bm->buffer[src_row * stride + col];
+					if (alpha)
+						blend_pixel(fb, v, f, gx + (int)col, gy + (int)row,
+						            colour[0], colour[1], colour[2], alpha);
+				}
 			}
 		}
 		pen += face->glyph->advance.x >> 6;
@@ -377,7 +390,7 @@ static uint8_t *under_load(const struct fb_var_screeninfo *v, UnderHeader *hdr) 
 	    !memcmp(hdr->magic, UNDER_MAGIC, sizeof(hdr->magic)) &&
 	    hdr->xres == v->xres && hdr->yres == v->yres && hdr->bpp == v->bits_per_pixel &&
 	    hdr->x >= 0 && hdr->y >= 0 && hdr->w > 0 && hdr->h > 0 &&
-	    hdr->x + hdr->w <= (int)v->xres && hdr->y + hdr->h <= (int)v->yres) {
+	    hdr->w <= (int)v->xres - hdr->x && hdr->h <= (int)v->yres - hdr->y) {
 		size_t len = (size_t)hdr->w * hdr->h * (v->bits_per_pixel / 8) * 2;
 		pixels = malloc(len);
 		if (pixels && fread(pixels, 1, len, fp) != len) {
@@ -438,16 +451,21 @@ static void render_pill(uint8_t *fb, struct fb_var_screeninfo *vp,
 	int font_size = clampi((int)(H * 0.038), 15, 26);
 	int tracking = clampi(font_size / 14, 1, 2);
 	int text_width = 0;
-	if (!FT_Init_FreeType(&lib) && !FT_New_Face(lib, FONT_PATH, 0, &face)) {
-		have_ft = 1;
-		while (font_size > 12) {
-			FT_Set_Pixel_Sizes(face, 0, font_size);
-			text_width = ft_measure(face, msg, tracking);
-			if (text_width <= W - 72)
-				break;
-			font_size--;
+	if (!FT_Init_FreeType(&lib)) {
+		if (!FT_New_Face(lib, FONT_PATH, 0, &face)) {
+			have_ft = 1;
+			while (font_size > 12) {
+				FT_Set_Pixel_Sizes(face, 0, font_size);
+				text_width = ft_measure(face, msg, tracking);
+				if (text_width <= W - 72)
+					break;
+				font_size--;
+			}
+		} else {
+			FT_Done_FreeType(lib);
 		}
-	} else {
+	}
+	if (!have_ft) {
 		font_size = W < 600 ? 2 : 3;
 		tracking = 0;
 		text_width = (int)strlen(msg) * 6 * font_size - font_size;
@@ -558,8 +576,12 @@ static void render(uint8_t *fb, struct fb_var_screeninfo *vp, struct fb_fix_scre
 	FT_Library lib;
 	FT_Face face;
 	int have_ft = 0;
-	if (!FT_Init_FreeType(&lib) && !FT_New_Face(lib, FONT_PATH, 0, &face))
-		have_ft = 1;
+	if (!FT_Init_FreeType(&lib)) {
+		if (!FT_New_Face(lib, FONT_PATH, 0, &face))
+			have_ft = 1;
+		else
+			FT_Done_FreeType(lib);
+	}
 
 	if (have_ft) {
 		int size = clampi((int)(H * 0.085), 18, 200);
@@ -921,7 +943,17 @@ int main(int argc, char **argv) {
 		close(fd);
 		return 1;
 	}
-	size_t map_len = f.smem_len ? f.smem_len : (size_t)f.line_length * v.yres;
+	if (v.xres == 0 || v.yres == 0 ||
+	    f.line_length < (uint32_t)v.xres * (uint32_t)(v.bits_per_pixel / 8)) {
+		close(fd);
+		return 1;
+	}
+	size_t min_map = (size_t)f.line_length * (size_t)v.yres;
+	size_t map_len = f.smem_len ? f.smem_len : min_map;
+	if (map_len < min_map) {
+		close(fd);
+		return 1;
+	}
 	uint8_t *fb = mmap(NULL, map_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (fb == MAP_FAILED) {
 		close(fd);

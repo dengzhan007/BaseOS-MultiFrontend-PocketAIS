@@ -479,7 +479,9 @@ PYEOF
 LD_SO="$MLIB/ld-linux-aarch64.so.1"
 LIB_PATH="$MLIB"
 for d in "$MLIB"/*/; do
-  [ -d "$d" ] && LIB_PATH="$LIB_PATH:${d%/}"
+  if [ -d "$d" ]; then
+    LIB_PATH="$LIB_PATH:${d%/}"
+  fi
 done
 for so in libmali.so.1 libSDL2-2.0.so.0 libSDL2_image-2.0.so.0 libSDL2_ttf-2.0.so.0 libSDL2_mixer-2.0.so.0 libasound.so.2 libfreetype.so.6 libcurl.so.4 libssl.so.3; do
   if "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$MLIB/$so" | grep -q "not found"; then

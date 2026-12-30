@@ -23,12 +23,19 @@ RUN_DIR="${BASEOS_RUN_DIR:-/run}"
 GADGET="/sys/kernel/config/usb_gadget/baseos_ums"
 
 refuse_emmc() {
-  case "$1" in
-    /dev/mmcblk0|/dev/mmcblk0p*)
-      echo "baseos-usb-storage: REFUSING to export internal eMMC ($1)" >&2
-      exit 2
-      ;;
-  esac
+  cand="$1"
+  resolved=""
+  if [ -e "$cand" ] || [ -L "$cand" ]; then
+    resolved="$(readlink -f "$cand" 2>/dev/null || true)"
+  fi
+  for p in "$cand" "$resolved"; do
+    case "$p" in
+      /dev/mmcblk0|/dev/mmcblk0[!0-9]*)
+        echo "baseos-usb-storage: REFUSING to export internal eMMC ($cand)" >&2
+        exit 2
+        ;;
+    esac
+  done
 }
 
 first_udc() {

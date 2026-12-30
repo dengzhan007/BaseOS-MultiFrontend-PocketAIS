@@ -26,6 +26,7 @@
  * eight-partition card.
  */
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -56,7 +57,8 @@ static int read_gpt(int fd, uint8_t *hdr, uint8_t *table) {
 	if (memcmp(hdr, "EFI PART", 8) != 0) return -1;
 	if (gpt_rd32(hdr + 80) != NUM_ENTRIES || gpt_rd32(hdr + 84) != ENTRY_SIZE) return -1;
 	uint64_t entries_lba = gpt_rd64(hdr + 72);
-	if (pread(fd, table, TABLE_BYTES, entries_lba * SECTOR) != TABLE_BYTES) return -1;
+	if (entries_lba < 2 || entries_lba > (uint64_t)INT64_MAX / SECTOR) return -1;
+	if (pread(fd, table, TABLE_BYTES, (off_t)(entries_lba * SECTOR)) != TABLE_BYTES) return -1;
 	return 0;
 }
 
@@ -92,6 +94,8 @@ static int derive(const uint8_t *table, struct slots *s) {
 	/* The partition after the slot region must start exactly two slots in.
 	 * A pre-1.0 layout puts `appfs` one slot in, so this is what makes an
 	 * old card fail closed rather than get a slot written over its data. */
+	if (s->base > UINT64_MAX - s->sectors || s->sectors > (UINT64_MAX - s->base) / 2)
+		return -1;
 	if (gpt_rd64(after + GPT_E_START) != s->base + 2 * s->sectors) return -1;
 	return 0;
 }
@@ -99,11 +103,15 @@ static int derive(const uint8_t *table, struct slots *s) {
 static int commit(int fd, uint8_t *hdr, uint8_t *table) {
 	uint32_t table_crc = gpt_crc32(table, TABLE_BYTES);
 	uint64_t backup_hdr_lba = gpt_rd64(hdr + 32);
+	if (backup_hdr_lba < 3 || backup_hdr_lba > (uint64_t)INT64_MAX / SECTOR)
+		return fail("invalid backup GPT header LBA");
 	uint64_t backup_entries_lba = backup_hdr_lba - 2;
 	uint64_t primary_entries_lba = gpt_rd64(hdr + 72);
+	if (primary_entries_lba < 2 || primary_entries_lba > (uint64_t)INT64_MAX / SECTOR)
+		return fail("invalid primary GPT entry table LBA");
 
 	uint8_t backup[SECTOR];
-	if (pread(fd, backup, SECTOR, backup_hdr_lba * SECTOR) != SECTOR ||
+	if (pread(fd, backup, SECTOR, (off_t)(backup_hdr_lba * SECTOR)) != SECTOR ||
 	    memcmp(backup, "EFI PART", 8) != 0)
 		return fail("no backup GPT header");
 	if (gpt_rd64(backup + 72) != backup_entries_lba)
@@ -122,17 +130,30 @@ static int commit(int fd, uint8_t *hdr, uint8_t *table) {
 	/* Backup copy first. If power is lost mid-commit the primary still
 	 * describes the old slot, so the device boots exactly as before —
 	 * every consumer here (boot0, U-Boot, the kernel) reads the primary. */
-	if (pwrite(fd, table, TABLE_BYTES, backup_entries_lba * SECTOR) != TABLE_BYTES)
+	if (pwrite(fd, table, TABLE_BYTES, (off_t)(backup_entries_lba * SECTOR)) != TABLE_BYTES)
 		return fail("write backup entries");
-	if (pwrite(fd, backup, SECTOR, backup_hdr_lba * SECTOR) != SECTOR)
+	if (pwrite(fd, backup, SECTOR, (off_t)(backup_hdr_lba * SECTOR)) != SECTOR)
 		return fail("write backup header");
 	if (fsync(fd) != 0) return fail("fsync backup");
 
-	if (pwrite(fd, table, TABLE_BYTES, primary_entries_lba * SECTOR) != TABLE_BYTES)
+	if (pwrite(fd, table, TABLE_BYTES, (off_t)(primary_entries_lba * SECTOR)) != TABLE_BYTES)
 		return fail("write primary entries");
 	if (pwrite(fd, hdr, SECTOR, 1 * SECTOR) != SECTOR)
 		return fail("write primary header");
 	if (fsync(fd) != 0) return fail("fsync primary");
+	return 0;
+}
+
+static int path_is_internal_emmc(const char *p) {
+	if (!p || strncmp(p, "/dev/mmcblk0", 12) != 0) return 0;
+	char next = p[12];
+	return next == '\0' || next < '0' || next > '9';
+}
+
+static int is_internal_emmc(const char *path) {
+	if (path_is_internal_emmc(path)) return 1;
+	char resolved[PATH_MAX];
+	if (realpath(path, resolved) && path_is_internal_emmc(resolved)) return 1;
 	return 0;
 }
 
@@ -151,7 +172,7 @@ int main(int argc, char **argv) {
 
 	gpt_crc32_init();
 
-	if (strcmp(dev, "/dev/mmcblk0") == 0)
+	if (is_internal_emmc(dev))
 		return fail("REFUSING to modify internal eMMC /dev/mmcblk0");
 	int fd = open(dev, flip ? O_RDWR : O_RDONLY);
 	if (fd < 0) return fail("cannot open device");

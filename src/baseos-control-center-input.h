@@ -103,18 +103,19 @@ static inline void baseos_init_stick_axis(BaseOSStickAxis *ax,
     ax->code = code;
     ax->dir = 0;
     if (max_v > min_v) {
-        half_span = (max_v - min_v) / 2;
-        ax->center = min_v + half_span;
+        int64_t span = ((int64_t)max_v - (int64_t)min_v) / 2;
+        half_span = span > 1073741823LL ? 1073741823 : (int)span;
+        ax->center = (int)((int64_t)min_v + span);
     } else {
         half_span = 4096;
         ax->center = 0;
     }
     if (half_span < 16) half_span = 1024;
     ax->half_span = half_span;
-    ax->enter_dz = half_span * 35 / 100;
+    ax->enter_dz = (int)(((int64_t)half_span * 35) / 100);
     if (flat > ax->enter_dz) ax->enter_dz = flat;
     if (ax->enter_dz < 1) ax->enter_dz = 1;
-    ax->exit_dz = ax->enter_dz * 60 / 100;
+    ax->exit_dz = (int)(((int64_t)ax->enter_dz * 60) / 100);
 }
 
 static inline void baseos_reset_stick_state(BaseOSInputState *state)
@@ -136,9 +137,10 @@ static inline int baseos_map_stick_event(BaseOSInputState *state,
     if (!state) return -1;
     for (int i = 0; i < 4; ++i) {
         BaseOSStickAxis *ax = &state->axes[i];
-        int delta, mag, new_dir;
+        int64_t delta, mag;
+        int new_dir;
         if (!ax->enabled || ax->code != (int)code) continue;
-        delta = value - ax->center;
+        delta = (int64_t)value - (int64_t)ax->center;
         mag = delta < 0 ? -delta : delta;
         new_dir = ax->dir;
         if (mag >= ax->enter_dz)
