@@ -5,18 +5,18 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #171 `.seeded-community-v4`）+ `dengzhan007/FluxUI`（`main` @ PR #163 + PR #164 社区 1024×768 多样式遮罩合集）
+- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（PR #172 Run #491 实机验收归档 + PR #173 `.seeded-community-v5`）+ `dengzhan007/FluxUI`（PR #165 Run #491 四项问题收口）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **FluxUI PR #163 退出游戏防闪帧与主菜单动态背景/动效调频实机验收**：
-  - 直启游戏（FC/GBA 等）通过快捷键或暂停菜单「退出游戏」返回主界面时，过渡平滑直达主菜单，不再出现「黑屏 → 闪一帧游戏画面 → 主菜单」；
-  - 开启 `dynamic_bg_shader = "waves"` / `animation_speed = "fast"` 时，主菜单不再被锁在 `PowerSave`（CPU `1008 MHz` / GPU `300–400 MHz` / DMC `528 MHz`）：按键与交互动效期间提升至 `MenuAnim`（`Performance`，保持 `1000ms`），动态背景待机保持 `MenuDynamic`（`Balanced`：CPU `600–1416 MHz` / GPU `300–600 MHz` / DMC `324–798 MHz`），纯静态主菜单仍回落 `PowerSave`。
-- [ ] **社区 1024×768 多平台多样式遮罩合集实机验收与筛选**（`FluxUI` PR #164 + `FluxOS` `.seeded-community-v4`）：
-  - 验收 OTA 首启自动递归释放 `/mnt/sdcard/Bezels/{integer,fit}/<plat>/*.png`（共 156 张 PNG，约 9.4 MB）与 `.seeded-community-v4` 标记，覆盖 GB/GBC/GBA/GG/LYNX/NGP/WS/WSC/PSP/PICO8/VB/POKEMINI/NDS/FC/SFC 及竖屏街机（FBNeo/MAME opt-in）；
-  - 通过 `HOME + A` → 遮罩 ◀▶ 实机预览各平台不同风格（`SkyWalker541` / `mugwomp93` / `KrutzOtrem` / `KNULLI` / `svera` / `ROCKNIX`），实机看完效果后决定各平台最终保留与精简清单。
+- [ ] **FluxUI PR #165 + FluxOS PR #173（Run #491 四项反馈修复）实机联合验收**：
+  - **遮罩精简（`.seeded-community-v5`）**：OTA 首启自动清理旧 TF 卡残留 `{integer,fit}/{gb,gba,psp}/rocknix.png`（6 张）并写入 `.seeded-community-v5`（总计 152 张 PNG），二次冷启无回退且 eMMC `0/0/0/0`；
+  - **遮罩缩放模式隔离与 GBA 原生比例**：主菜单与游戏内 `HOME + A` 遮罩列表严格按当前 `AspectMode`（`integer` / `fit`）隔离互不串台，跨模式回退显示「自动」，GBA 保持比例下 `mugwomp_gba` / `mugwomp_gba_sp` 底部 LOGO 清晰无纵向压扁；
+  - **`waves` 动态背景快速翻页满帧**：`MenuAnim` 交互突发窗口提至 `Max` + 动态背景单次像素填充优化，实测 `waves` + `animation_speed = "fast"` 下快速切页顺滑满帧、停手回落 `MenuDynamic`、退出游戏回主菜单后频率无锁低；
+  - **进/出游戏过渡着色器与校色一致性**：直启游戏（GB/GBC/GBA/FC）进出过渡帧同步带当前滤镜、掌机 LCD 校色 / GB 调色板与遮罩，不再短暂露出原始未滤镜/未校色画面。
+- [x] **Run #491 联合验收（FluxUI PR #163 防闪帧 + PR #164 社区遮罩合集 `.seeded-community-v4`）**（`FluxOS` PR #172 `6652488b`：OTA `B→A` 切槽、eMMC `0/0/0/0`、冷启 `1245ms`、退出游戏防闪帧 PASS、158 张遮罩零差异释放 PASS；遗留 4 项细节已由 PR #165 收口）。
 - [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
   - `160ms` crossfade 冷启过渡无黑闪；
@@ -43,7 +43,7 @@
 ## P1 · FluxUI 视觉重构与全要素主题路线
 
 - [x] **替换/接入 `AveyondFly/distribution_rocknix` 游戏遮罩（Bezel）**（`FluxUI` PR #161 `d92ebea6` + PR #162）：切换至 `AveyondFly/bezels` 10 平台 `1024×768` 遮罩并升级为对称双目录自动匹配（整数缩放 `Bezels/integer/` + 保持比例 `Bezels/fit/`，含单游戏与多样式自动识别及 `.seeded-rocknix-v3` 迁移）。
-- [ ] **重绘调整 GB、GBA 游戏遮罩**：当前 `AveyondFly/bezels` 的 `gb.png`（纯橄榄色简框）与 `gba.png` 视觉样式有待优化，后续针对 1024×768 整数缩放与保持比例两套尺寸分别重绘更精致的 GB、GBA 遮罩。
+- [x] **替换/精简 GB、GBA、PSP 游戏遮罩**（`FluxUI` PR #164 + PR #165）：已由 `SkyWalker541` / `mugwomp93` / `KrutzOtrem` / `KNULLI` 精选 1024×768 社区遮罩全面替代并移除旧 ROCKNIX `gb`/`gba`/`psp` 遮罩。
 - [ ] **Web 管理台兼容 ES-DE 整合包导入**：对齐现有天马 G（`metadata.pegasus.txt`）导入流程，支持 ES-DE 目录结构、`gamelist.xml` 与媒体目录映射的预演及一键导入。
 - [ ] **用 unslop 重构 FluxUI 界面**：使用 unslop 对 FluxUI 界面进行重构与视觉打磨。
 - [x] **全要素主题一期～三期（动效/弹窗、图标/音效/九宫格、60 FPS `highp` 动态背景）**（`FluxUI` PR #159 / #160，Run #465 & Run #469 真机验收 PASS）。
