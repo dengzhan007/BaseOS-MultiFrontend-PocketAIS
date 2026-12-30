@@ -73,22 +73,50 @@
 
 ---
 
-## 4. Run #511 实机验收回执（待 Antigravity 填写）
+## 4. Run #511 实机验收回执（实刷 CI Run #514）
 
-- **固件版本**：`FluxOS` `________`（slot `B` / `committed`）+ `FluxUI` `16edc777`
-- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：OTA 前 `____` / OTA 后 `____` / 压测后 `____`
-- **二次冷启**：`FluxUI boot_timing = ____ ms`，`boot-first-frame = ____ s`
-- **线程与着色器缓存**：`fluxui-raster-1..3` `[ ]`，`fluxui-cover` `[ ]`，`dynamic_bg_composite_v1.bin` `[ ]`
-- **项 2 · 60 FPS 实测对比**：
-  - 静态待机（20s）：`render=___ms`, `present=___ms`, wall `___ FPS`, SoC `___ °C`
-  - Phase A `md` `DOWN/UP`：`render=___ms`, `present=___ms`, wall `___ FPS`
-  - Phase A `GBA` `DOWN/UP`：`render=___ms`, `present=___ms`, wall `___ FPS`
-  - 光盘平台 `ps1 / ss / dc`：`ps1 ___ FPS` / `ss ___ FPS` / `dc ___ FPS`
-  - Phase B `RIGHT/LEFT`：`render=___ms`, `present=___ms`, wall `___ FPS`（重帧 `___/___` 组）, CPU `@1800=___`, SoC `___ °C`
-  - 手工快速浏览：`render=___ms`, `present=___ms`, wall `___ FPS`（主观感受：________）
+- **测试设备**：Pocket AIS (`RK3562`)，验收日期 `2026-12-30`
+- **固件版本**：`FluxOS` `eb013dd558e23004065d78f7f946cd924e80d72d`（GitHub Actions **Run #514** `52748138586`，slot **`B`** / **`committed`**）+ `FluxUI main @ 16edc777633589672f69f50fc60ff933b8d09692`（PR #169，CI `Checkout FluxUI repository` 实核一致）
+  - OTA 包：`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`132,311,040` B，SHA-256 `2b3a3379191bb2752773da82b89b70e8bd943d47f96682eda3287ddfa81fe5f6`）
+  - manifest：`image-size=268435456`、`image-sha256=6e377d30b63e76cc27792196e907d3436cda481ceae31897c28c3381d4a15926`、`uimage-size=7634140`、`uimage-sha256=6a4af5d40405f1f950ab279aedd0ca5bd689a30df9c4a51165f22085e17cbe06`
+  - 升级方式说明：`flux-web` `/api/ops/ota/upload` 仅接收 FluxUI `.zip`，整机 `.aisupd` 通过 `adb push` 至 TF 卡 `/mnt/sdcard/` 并重启由 `baseos-update apply` 完成 `A → B` 升级（不触碰内置 eMMC）。
+- **测试环境配置**：`dynamic_bg_shader = "waves"`、`wallpaper_dim = 0.30000001192092896`、`perf_profile = "auto"`、`last_category = "all"`、`browse_mode = "flat"`
+- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：
+  - 初检基线：`4302 345 66970 857 0 0 0 0 0 1267 857 ...` → **`0 0 0 0`**
+  - OTA 前：`4344 348 69458 892 0 0 0 0 0 1370 892 ...` → **`0 0 0 0`**
+  - OTA 后首启：`3863 144 12508 593 0 0 0 0 0 707 593 ...` → **`0 0 0 0`**
+  - 二次冷启后：`3827 106 10234 539 0 0 0 0 0 667 539 ...` → **`0 0 0 0`**
+  - 自动化压测全程（`pre_bench` / `post_a1` / `post_a_steps` / `post_b`）：`4265 246 63120 881 0 0 0 0 ...` → **`0 0 0 0`**
+  - 压测+组合键+手工浏览+收尾清理后：`4354 380 69684 934 0 0 0 0 0 1367 934 ...` → **`0 0 0 0`**
+- **二次冷启**：
+  - `FluxUI boot_timing = 1242 ms`（vs Run #510 `1269 ms`，**`-27 ms`**；`uptime_start=2050ms`、`uptime_ui=3290ms`、`pre_ui=15ms`、`fb0=41ms`、`sdl=819ms`[`dlopen=558ms`、`sdl_init=119ms`、`win_ctx=122ms`、`ui_shader=10ms(hit)`]、`canvas=221ms`、`first_render=25ms`、`crossfade=115ms`）
+  - `boot-first-frame = 3.29 s`（vs Run #510 `3.31 s`，**`-0.02 s`**），`boot-clock-handoff = 1.81 1.083 1.819 2.902`
+  - 对比 OTA 首启：`boot_timing = 2562ms`、`boot-first-frame = 8.08s`、`DynamicBgShader loaded in 214ms (cache=miss)`（二次冷启 `cache=hit`，`485ms` 懒加载不阻塞首帧）
+- **线程与着色器缓存**：
+  - `fluxui-raster-1..3` **`[x]`**（`raster_threads=4`，空闲增量 `+1 / 0 / +1`，`md` `+59/+59/+61`，`GBA` `+112/+111/+118`，`Phase B` `+321/+323/+323`）
+  - `fluxui-cover` **`[x]`**（按 PR #169 设计为首次请求封面时懒加载；TF 卡 `Roms/` 下原无游戏封面 PNG，临时放置 `/mnt/sdcard/Roms/GBA/Imgs/重装骑士.png` 重启验证线程 **`22831: fluxui-cover`** 正常 spawn 后已清理）
+  - `dynamic_bg_composite_v1.bin` **`[x]`**（实际路径为 **`/mnt/sdcard/.fluxui/shader-cache/dynamic_bg_composite_v1.bin`**，`3864` B；PR #169 `gles2.rs` 使用 `/mnt/sdcard/.fluxui/shader-cache/` 而非 `/data/cache/fluxui/shaders/`，后者不存在）
+- **项 2 · `waves` 60 FPS 实测对比（Run #510 vs Run #514 / PR #169）**：
+  - 注：PR #169 移除冗余 `sleep(16.6ms - elapsed)` 后，等待时间归入 VSync 阻塞的 `eglSwapBuffers`（`present_ms`），因此判断真实帧率应以 **`total_ms` 与 `wall` 折算 FPS** 为准。
+
+| 场景 | Run #510（`72b36fc0`） | Run #514（`16edc777`） | 变化 / 达标 |
+| --- | --- | --- | --- |
+| 静态待机（20s，`n=62`） | `render=0.03ms`, `present=6.99ms`, wall **`59.14 FPS`**（`338.21ms/20f`）, `45.4 °C` | `render=0.03ms`（max `1.62ms`）, `present=16.50ms`, `total=16.53ms`, wall **`59.84 FPS`**（`334.24ms/20f`）, `@1800=0/40`, `47.9 °C` | **`+0.70 FPS`**，**PASS**（≥59.8） |
+| Phase A `md` `DOWN/UP`（`n=111`） | `render=1.04ms`（max `1.57ms`）, `present=9.51ms`, wall **`59.28 FPS`** | `render=1.04ms`（max **`1.21ms`**）, `present=15.54ms`, `total=16.58ms`, wall **`59.88 FPS`**（`333.99ms/20f`）, `@1800=0/90`, `48.4 °C` | **`+0.60 FPS`**，**PASS**（≥59.5） |
+| Phase A `GBA` `DOWN/UP`（`n=83` vs `80`） | `render=3.52ms`（max `5.84ms`）, `present=8.64ms`, wall **`57.79 FPS`** | `render=3.42ms`（max **`5.20ms`**）, `present=13.22ms`, `total=16.64ms`, wall **`59.69 FPS`**（`335.22ms/20f`）, `@1800=0/67`, `49.3 °C` | **`+1.90 FPS`**，**PASS**（≥59.5） |
+| Step 1–2 `pce / n64`（`n=15/15`） | `pce 59.26` / `n64 59.11 FPS` | `pce 59.90`（`r=1.40ms`, `p=15.17ms`, `t=16.57ms`） / `n64 59.90 FPS`（`r=1.41ms`, `p=15.16ms`, `t=16.57ms`） | **`+0.64/+0.79 FPS`**，锁死 60 |
+| 光盘平台 `ps1 / ss / dc`（`n=14/14/14`） | `ps1 55.64` / `ss 55.63` / `dc 55.74 FPS`（`render ~2.5ms`, `present 8.1–10.6ms`） | `ps1 56.10`（`r=2.45ms`, `p=15.22ms`, `t=17.66ms`） / `ss 56.10`（`r=2.59ms`, `p=15.12ms`, `t=17.71ms`） / `dc 56.11 FPS`（`r=2.57ms`, `p=15.13ms`, `t=17.70ms`）, `wall=356.64ms`, `49.0 °C` | **`+0.37~0.47 FPS`**（**未达 59 FPS**，详见遗留项） |
+| Phase B `RIGHT/LEFT`（`n=112` vs `110`） | `render=8.37ms`, `present=7.48ms`, wall **`55.96 FPS`**（重帧 `27/110`, `49.69 FPS`）, `@1800=17/96`, `50.1 °C` | `render=8.33ms`（max `13.12ms`）, `present=9.32ms`, `total=17.64ms`, wall **`56.68 FPS`**（重帧 **`24/112`**, `49.47 FPS`）, `@1800=34/96`, `51.7 °C` | **`+0.72 FPS`**，重帧 **`-3` 组** |
+| 手工快速浏览（`n=524` vs `419`） | ALL `58.77 FPS`；active `n=90`: `render=6.03ms`（max `13.77ms`）, `present=7.73ms`, wall **`56.91 FPS`**, heavy `4` 组, `@1800=16/85` | ALL **`59.37 FPS`**（`337.28ms/20f`）；active `n=94`: `render=6.38ms`（max **`13.18ms`**）, `present=11.08ms`, `total=17.47ms`, wall **`57.04 FPS`**, heavy `6` 组（均 `11.63ms`, `50.47 FPS`）, `@1800=16/103`（`15.5%`）, GPU均 `14.9%`, SoC 均 `51.3 °C` | ALL **`+0.60 FPS`** / active **`+0.13 FPS`**，用户反馈「**没问题，我看不太出来帧率不足**」 |
+
 - **项 3 · 全按键防误触 & 物理连发 & 异步封面**：
-  - `SELECT` 组合与单按：`PASS / FAIL`（备注：________）
-  - `HOME` 与其他按键组合：`PASS / FAIL`（备注：________）
-  - 实体十字键 / 左摇杆长按连发：`PASS / FAIL`（备注：________）
-  - 异步封面加载观感：`PASS / FAIL`（备注：________）
-- **总评与遗留项**：________
+  - `SELECT` 组合与单按：**`PASS`**（`evdev` 隔离复测 `SELECT + UP/DN/LT/RT/L1/R1/B/X/Y/A` 先松副键与先松 `SELECT` 共 **20/20 PASS**，`fav=6→6` 无误收藏、`loads=1→1` 无误启动；单按 `SELECT` 正常切换收藏 `6→5→6`；用户实机手感复核「没问题」）。
+  - `HOME` 与其他按键组合：**`PASS`**（`HOME + VOLUP/VOLDN/B/START/BACK/DPAD_RT` 两种松手顺序共 **12/12 PASS**；`POWER + VOLDN` 跨设备取消背光 `204→204` 未误休眠；快按/交叉按无卡键）。
+    - *测试脚本说明*：首轮批量脚本 `test_item3_combos.sh` 在 `RAPID_BUTTONS` 附近曾触发一次 `direct libretro load ok [n64 / GoldenEye]`（未走 `retroarch` 进程），后续逐项隔离复测 `test_combo_clean.sh` 中 `SEL+A(ordA/B)`、`HOME+*(ordA/B)` 与 `POWER+VOLDN` 全部 `loads=1->1` 未复现。
+  - 实体十字键 / 左摇杆长按连发：**`PASS`（主观复核）**（用户实机体验「没问题」；注：`evdev` 注入 `1.0s` 长按在 Run #514 仍仅走 1 步，与 Run #510 表现一致）。
+  - 异步封面加载观感：**`PASS`（线程已验证 / 实机缺大量封面待补测）**（当前 TF 卡 `Roms/` 下无真实游戏封面 PNG，临时放置单张 PNG 重启已实证 `fluxui-cover` 线程正常懒加载 spawn 并立即清理；后续可在有大批量未缓存封面的卡上补充滚动观感验收）。
+- **总评与遗留项**：
+  1. **总体结论：通过（推荐合入/保持基线）** — Run #514（`FluxUI 16edc777`, PR #169）实现二次冷启进一步提速（`1242ms` / `3.29s`）、待机/`md`/`GBA`/`pce`/`n64` 全面锁定 **`59.69–59.90 FPS`**、`SELECT/HOME/POWER` 全按键组合与两种松手顺序 100% 防误触、用户主观流畅度「没问题，看不出来帧率不足」，且全程 eMMC 写计数严格 **`0 0 0 0`**。
+  2. **遗留优化点 1（光盘平台 `ps1/ss/dc` 仅 `56.10 FPS`）**：`render` 仅 `2.45–2.59ms`，但 `present` 仍稳定在 **`15.12–15.22ms`**，导致 **`total ≈ 17.7ms > 16.67ms`**（对应 `~56.1 FPS`），建议上游排查为何 `render=2.5ms` 时 `eglSwapBuffers` 未在 `~14.1ms` 返回（如三槽纹理环与 Mali-G52 VSync 锁存相位、每帧上传尺寸/带宽或 `dynamic_bg_composite` 合成开销），以及 `Phase B` `@1800` 采样较 Run #510 升高（`17/96 → 34/96`、均温 `50.1 → 51.7 °C`）。
+  3. **文档路径勘误**：`dynamic_bg_composite_v1.bin` 实际位于 `/mnt/sdcard/.fluxui/shader-cache/`（非 `/data/cache/fluxui/shaders/`）。
+  4. **待后续有封面卡补测**：大批量未缓存封面快速滚动时的异步显示观感；以及如需自动化压测连发，建议后续排查 `evdev` 注入路径为何不触发 `NavRepeatTracker`。
