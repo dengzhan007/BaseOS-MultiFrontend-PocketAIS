@@ -5,17 +5,16 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-29 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #164 / `180d7b5c`）+ `dengzhan007/FluxUI`（`main` @ PR #161 / `d92ebea6`）
+- **校对基线**：2026-12-29 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（`main` @ PR #169 / `8c488124`）+ `dengzhan007/FluxUI`（`main` @ PR #162 / `c0df4ead`，含待合入 PR #163）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（注：Run #474 已验收 PASS `led_enabled = false` USB 软休眠无闪绿灯与冷启 `1243ms`）：
-  - 摇杆灯控制方案 A：方向键左右连续调节 `关闭 ↔ 1 ↔ 2 ↔ 3 ↔ 4`（1 档按左关灯、关灯按右开灯至 1 档），`A` 键一键开关；
-  - 游戏内 `HOME + A` 首次唤出显示面板立即渲染（不再空白需按方向键）；
-  - 画面比例精简为「保持比例 / 整数缩放 / 满屏」3 档：FC/SFC 等 4:3 主机在「保持比例」下 `1024×768` 满屏无窄黑边且无遮罩裁切，掌机（GB/GBC/GBA/NGP/WSC/WS/PSP/NDS）及用户自添加的任意平台单游戏/多样式遮罩按对称目录 `Bezels/integer/` 与 `Bezels/fit/` 自动匹配当前缩放模式并热切换；
-  - `frontend-session` OTA 首启自动以 `.seeded-rocknix-v3` 覆盖释放 `/mnt/sdcard/Bezels/integer/*.png` 与 `/mnt/sdcard/Bezels/fit/*.png`。
+- [ ] **FluxUI PR #163 退出游戏防闪帧与主菜单动态背景/动效调频实机验收**：
+  - 直启游戏（FC/GBA 等）通过快捷键或暂停菜单「退出游戏」返回主界面时，过渡平滑直达主菜单，不再出现「黑屏 → 闪一帧游戏画面 → 主菜单」；
+  - 开启 `dynamic_bg_shader = "waves"` / `animation_speed = "fast"` 时，主菜单不再被锁在 `PowerSave`（CPU `1008 MHz` / GPU `300–400 MHz` / DMC `528 MHz`）：按键与交互动效期间提升至 `MenuAnim`（`Performance`，保持 `1000ms`），动态背景待机保持 `MenuDynamic`（`Balanced`：CPU `600–1416 MHz` / GPU `300–600 MHz` / DMC `324–798 MHz`），纯静态主菜单仍回落 `PowerSave`。
+- [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
   - `160ms` crossfade 冷启过渡无黑闪；
   - `2500ms` 默认开机呼吸灯节奏、切平台波谷换色与唤醒/音频超时保持当前模式；
