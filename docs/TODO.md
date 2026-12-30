@@ -5,12 +5,17 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（PR #174 Run #497 实机验收归档 + `/run/fluxui-bench-fps` 开关）+ `dengzhan007/FluxUI`（PR #166 GPU 暗化 + `MenuAnim→Performance` + GPU 直出掌机过渡帧）
+- **校对基线**：2026-12-30 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS`（Run #510 实机归档 `429b0b6c` + Run #511 交接单）+ `dengzhan007/FluxUI`（PR #169 `16edc777` 全按键防误触 + 60 FPS 三槽纹理环/单遍合成/异步封面/VSync 自适应节拍）
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
+- [ ] **Run #511 实机验收（FluxUI PR #169 `16edc777` 全按键防误触 + 60 FPS 管线优化）**：
+  - OTA `A → B` 切槽、二次冷启（对照 `1269ms`）、eMMC `0 0 0 0`、`fluxui-raster-1..3` / `fluxui-cover` 线程与 `dynamic_bg_composite_v1.bin` 缓存核验；
+  - `waves`（`wallpaper_dim=0.30`，`perf_profile="auto"`）满 60 FPS 回归（静态待机、`md`/`GBA`/`ps1/ss/dc` `DOWN/UP`、Phase B `RIGHT/LEFT`、手工快滚对照 Run #510）；
+  - 全按键组合与松手防误触（`SELECT`/`HOME`/`POWER`/`Y`/肩键与功能键）+ 实体十字键/左摇杆长按连发 + 异步封面观感（详见 `docs/HANDOFF.md`）。
+- [x] **Run #510 实机验收（FluxUI PR #168 `72b36fc0` 4 核并行光栅 + 交互节拍）**（`FluxOS` PR #180 `429b0b6c` / slot A `72950777`，eMMC `0 0 0 0`，二次冷启 `1269ms`）：`waves` 待机 `59.14 FPS`、`md` `59.28 FPS`、`GBA` `57.79 FPS`、光盘 `55.6–55.7 FPS`、Phase B `55.96 FPS`、手工快滚 `56.91 FPS`；定位到 `SELECT + D-Pad` 松手误触发收藏及 VSync+sleep 双重节流/纹理阻塞瓶颈，已由 `FluxUI` PR #169 收口。
 - [ ] **FluxUI PR #166 + FluxOS `/run/fluxui-bench-fps` 实机复核（Run #497 遗留 2 项收口）**：
   - **`waves` 动态背景快速翻页流畅度 & `MenuAnim→Performance`（不锁 GPU 900 MHz）**：已将动态背景 `wallpaper_dim` 迁至 GPU 片元着色器（`u_color_a.a` / `dynamic_bg_v3.bin`），CPU 画布保持纯 `0x0000_0000`（`da == 0`），彻底消除全屏 `da=76` 触发的 3×`div_by_u8` Porter-Duff 慢路径；并在 `Canvas::darken_span` 增加纯黑阴影叠层零除法快路径，同时将 `MenuAnim` 从 `Max` 回落至 `Performance`（GPU 保持 `simple_ondemand` `300–600 MHz`）。待实机用 `/run/fluxui-bench-fps` 复测快速翻页 `render_ms` 与真实墙钟 FPS；
   - **全平台进/出游戏过渡帧零提亮/零色偏**：掌机平台（`HandheldLcd`）进/出游戏过渡改为直走实时 GLES2 游戏管线（`present_game_frame_with_bg` 缩放 `u_color_tint`），与游戏画面 100% 像素一致；CRT 平台延迟并柔化收束辉光增亮（`t1 > 0.25`、峰值 `150→85`）；游戏内切换 `blue_light` 同步刷新 `sdl.ui_color`。待实机复核 GB/GBA 及家用机进出过渡无提亮与暖色跳变；
