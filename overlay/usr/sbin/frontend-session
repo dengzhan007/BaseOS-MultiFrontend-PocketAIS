@@ -199,20 +199,17 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$LAUNCH" ]; then
 	FLUXUI_INSTANCE_DIR=$BASEOS_INSTANCE_DIR
 	FLUXUI_LED_SOCKET=/run/baseos-led.sock
 
-	# Seed bundled ROCKNIX dual bezel sets into symmetric integer/ & fit/ folders once;
-	# versioned marker (.seeded-rocknix-v3) forces one-time migration over older bezels on OTA.
-	if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded-rocknix-v3" ]; then
+	# Seed bundled dual-mode community + ROCKNIX bezel sets (defaults + multi-style subdirs)
+	# into symmetric integer/ & fit/ folders once; versioned marker (.seeded-community-v4)
+	# triggers one-time migration over older bezels on OTA without overwriting user-added files.
+	if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded-community-v4" ]; then
 		if mkdir -p "$SD/Bezels/integer" "$SD/Bezels/fit" 2>/dev/null; then
 			for _mode in integer fit; do
 				if [ -d "/opt/fluxui/assets/bezels/$_mode" ]; then
-					for bz in "/opt/fluxui/assets/bezels/$_mode"/*.png; do
-						[ -f "$bz" ] || continue
-						base="${bz##*/}"
-						cp -f "$bz" "$SD/Bezels/$_mode/$base" 2>/dev/null || :
-					done
+					cp -rf "/opt/fluxui/assets/bezels/$_mode"/. "$SD/Bezels/$_mode/" 2>/dev/null || :
 				fi
 			done
-			: > "$SD/Bezels/.seeded-rocknix-v3" 2>/dev/null || :
+			: > "$SD/Bezels/.seeded-community-v4" 2>/dev/null || :
 		else
 			export FLUXUI_BEZELS_DIR=/opt/fluxui/assets/bezels
 		fi
