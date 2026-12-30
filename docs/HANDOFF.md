@@ -1,11 +1,11 @@
-# Pocket AIS FluxOS Run #474 + FluxUI PR #161 实机验收交接单
+# Pocket AIS FluxOS Run #482 + FluxUI PR #162 实机验收交接单
 
-- **Current Owner**: `Gemini-Web`（`Antigravity` 已完成 Run #474 真机刷入与全部 4 项联合验收并回填报告，第 3 项自动迁移定位出 `frontend-session` 未同步缺陷，交回审阅与修复）
+- **Current Owner**: `Antigravity`（负责下载 Run #482 整合固件、A/B OTA 刷机、6 项真机联合验收并回填本文件）
 - **Active Build**:
-  - `dengzhan007/FluxOS` Actions **Run #474**（`main @ 180d7b5c1ef0f5cc3999e8977d2761849c466354`，[Actions Run #474](https://github.com/dengzhan007/FluxOS/actions/runs/52652121241)）
-  - 内含 `dengzhan007/FluxUI` [PR #161](https://github.com/dengzhan007/FluxUI/pull/161)（`main @ d92ebea6a904c451cd663d009c4cc8fb383c2ecc`，CI [Run #720](https://github.com/dengzhan007/FluxUI/actions/runs/52650356097) 全绿）
-- **唯一待办来源**：[`docs/TODO.md`](TODO.md)
-- **交接日期**：`2026-12-29`
+  - `dengzhan007/FluxOS` Actions **Run #482**（`main @ 46f4b8d93f7c58cea29b45f261dc1c5ce9225441`，含 [PR #167](https://github.com/dengzhan007/FluxOS/pull/167)，[Actions Run #482](https://github.com/dengzhan007/FluxOS/actions/runs/52668804149)）
+  - 内含 `dengzhan007/FluxUI` [PR #162](https://github.com/dengzhan007/FluxUI/pull/162)（`main @ c0df4ead47751d8201c88928bbfb8dda55cf0988`，CI [Run #725](https://github.com/dengzhan007/FluxUI/actions/runs/52667909370) 全绿）
+- **唯一待办来源**：[`docs/TODO.md`](TODO.md)（注：GB/GBA 遮罩重绘已登记为 P1 待办，不在本轮验收范围内）
+- **交接日期**：`2026-12-30`
 
 ## 硬性约束
 
@@ -15,113 +15,77 @@
 
 ## 本次联合验收项
 
-### 1. 刷入 Run #474 整合固件、清理 override 与 eMMC 零写入核验
-1. 下载 `FluxOS` **Run #474** 产物（`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`），通过 A/B OTA 刷入 Pocket AIS 并重启切槽。
-2. 确认无任何 override 残留、核验新槽位 `BASEOS_BUILD` 与 eMMC 零写入：
+### 1. 刷入 Run #482 整合固件、清理 override 与 eMMC 零写入核验
+1. 确认 `FluxOS` **Run #482** 绿灯后，下载产物 `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，通过 A/B OTA 刷入 Pocket AIS 并重启切槽。
+2. 核验无 override 残留、`BASEOS_BUILD=46f4b8d93f7c58cea29b45f261dc1c5ce9225441`、冷启耗时与 eMMC 零写入：
    ```powershell
    adb shell 'rm -f /data/fluxui-override/fluxui /data/fluxui-override/fluxui.run351.bak && sync; cat /etc/baseos-release 2>/dev/null || true; cat /sys/block/mmcblk0/stat; ps | grep fluxui'
    ```
-3. 记录 `BASEOS_BUILD`、切槽状态、冷启耗时与 eMMC 写计数（必须为 `0/0/0/0`）。
+3. 记录切槽状态、冷启 `boot_timing`（基线 ~`1243ms`）及 eMMC 写计数（必须为 `0/0/0/0`）。
 
-### 2. 软休眠关灯态不闪绿灯复核（FluxUI PR #161）
-- **改动说明**：`crates/flux-led/src/lib.rs` 中 `set_soft_sleep_indicator()` 改为先发 `mode breath_w` 再发 `bri 4`，避免 `led_enabled = false`（`bri 0`）状态下进入软休眠时 `baseos-ledd` 先以旧平台颜色点亮一帧导致瞬闪绿灯。
+### 2. `.seeded-rocknix-v3` 对称双目录遮罩自动迁移核验（FluxOS PR #167）
+- **改动说明**：`overlay/usr/sbin/frontend-session` 与 `launch.sh` 均已升级至 `/mnt/sdcard/Bezels/.seeded-rocknix-v3`，OTA 首次启动自动释放两套对称目录：
+  - `/mnt/sdcard/Bezels/integer/`：10 张整数缩放遮罩（`gb`/`gbc`/`gba`/`ngp`/`nds`/`fc`/`sfc`/`wsc`/`ws`/`psp`）
+  - `/mnt/sdcard/Bezels/fit/`：8 张保持比例遮罩（`gb`/`gbc`/`gba`/`ngp`/`nds`/`wsc`/`ws`/`psp`，故意不含 `fc.png`/`sfc.png` 以保证 4:3 主机全屏无裁切）
 - **验收步骤**：
-  1. 保持 USB-C 供电连接；在主界面切换到绿色灯光平台（如 GB/GBA），然后在设置中关闭摇杆灯（`led_enabled = false`，确认灯熄灭）。
-  2. 短按电源键（或通过电源菜单）进入软休眠，**目视确认熄灭→进入白灯慢呼吸的瞬间不再出现绿灯瞬闪**，而是直接平滑亮起白灯 `bri 4` 慢呼吸。
-  3. 唤醒后确认摇杆灯恢复关闭状态（`bri 0`），再测试开灯状态下进入软休眠与唤醒同样正常。
-
-### 3. ROCKNIX（`AveyondFly/bezels`）10 平台遮罩自动迁移核验（FluxUI PR #161）
-- **改动说明**：`tools/fetch_bundled_assets.py` 切换至 `AveyondFly/distribution_rocknix` 使用的 `AveyondFly/bezels` 源，内置 10 张 `1024×768` 遮罩（`gb`/`gbc`/`gba`/`ngp`/`nds`/`fc`/`sfc`/`wsc`/`ws`/`psp`）；`launch.sh` 升级为 `/mnt/sdcard/Bezels/.seeded-rocknix-v1`，OTA 首次启动自动替换旧 dArkOS 遮罩，不触碰 `Bezels/<platform>/` 下用户自定义遮罩。
-- **验收步骤**：
-  1. 检查 `/mnt/sdcard/Bezels/` 标记文件与 10 张新遮罩是否已自动到位：
+  1. OTA 首次进入桌面后直接检查目录与标记文件（**不要手动拷贝**）：
      ```powershell
-     adb shell 'ls -la /mnt/sdcard/Bezels/.seeded* /mnt/sdcard/Bezels/*.png'
+     adb shell 'ls -la /mnt/sdcard/Bezels/.seeded* /mnt/sdcard/Bezels/integer/*.png /mnt/sdcard/Bezels/fit/*.png'
      ```
-  2. 确认 10 个文件（`gb.png`、`gbc.png`、`gba.png`、`ngp.png`、`nds.png`、`fc.png`、`sfc.png`、`wsc.png`、`ws.png`、`psp.png`）全部存在且时间戳/大小与新包一致（如 `gb.png` ~5KB、`gba.png` ~33KB、`gbc.png` ~38KB、`fc.png` ~32KB、`sfc.png` ~35KB、`psp.png` ~165KB）。
-  3. 二次重启后确认启动耗时未回退（`.seeded-rocknix-v1` 存在时单次 stat 快速跳过）。
+  2. 确认 `.seeded-rocknix-v3` 存在、`integer/` 为 10 张 PNG、`fit/` 为 8 张 PNG（且无 `fit/fc.png`、`fit/sfc.png`）。
+  3. 二次重启确认启动耗时未回退（存在 `.seeded-rocknix-v3` 时单次 stat 跳过）。
 
-### 4. 游戏内遮罩显示与 `AspectFit` / `SmartInteger` 镂空贴合复核（FluxUI PR #161）
-- **改动说明**：`crates/flux-libretro/src/video.rs` 中 `compute_dest_rect_with_align()` 在 `ViewportAlign::Auto` 且存在匹配画布的 `BezelHole` 时，`AspectMode::AspectFit` 按镂空矩形 `(hole.w, hole.h)` 等比缩放并偏移至 `(hole.x, hole.y)`，避免 ROCKNIX 整数倍镂空遮罩在默认「保持比例」模式下裁切游戏边缘。
+### 3. 摇杆灯控制方案 A（5 档连续调节 + A 键一键开关）验收（FluxUI PR #162）
+- **改动说明**：设置页摇杆灯亮度与开关合并为 5 档连续控制（`关闭 ↔ 1 ↔ 2 ↔ 3 ↔ 4`）：
+  - 在「1 档」按左直接关闭摇杆灯（`bri 0`）；
+  - 在「关闭」按右直接开启至「1 档」；
+  - 按 `A` 键可随时一键开关（关闭时记下之前档位，再按 `A` 恢复）。
 - **验收步骤**：
-  1. 开启全局「遮罩叠加」，分别启动 **GBA**、**GB 或 GBC**、**FC 或 SFC** 游戏各 1 款：
-     - 在默认 **「保持比例（AspectFit）」** 与 **「智能点对点（SmartInteger）」** 两种模式下目视检查：画面四周精准贴合遮罩镂空框，**无 HUD/文字被遮罩裁切**，无错位或黑边畸变。
-     - 切换 **「满屏（Full）」** 或关闭遮罩后，画面恢复全屏/正常比例。
-  2. 若卡内有 **PSP**（或 **NDS** / **WSC**）游戏，抽测 1 款确认 PSP 遮罩自动缩放贴合 `1024×580` 镂空且无拉伸变形。
+  1. 在主界面「设置 → 摇杆灯」中，用方向键 **左/右** 连续调节：`4 → 3 → 2 → 1 → 关闭 → 1 → 2 → 3 → 4`，确认硬件灯实时响应且 UI 显示一致。
+  2. 在任意亮度档（如 `3`）按 `A` 键关闭，再按 `A` 键重新开启，确认恢复为 `3` 档且硬件灯同步点亮。
+
+### 4. 游戏内 `HOME + A` 实时画面预览面板首次唤出即显（FluxUI PR #162）
+- **改动说明**：修复首次唤出 `HOME + A` 面板时 `overlay_dirty` 在开场动画未结束前即被清零、导致首次显示空白必须按一下方向键才渲染的问题。
+- **验收步骤**：
+  1. 启动任意直驱游戏（如 GBA / FC），按 **`HOME + A`** 唤出实时画面预览面板，**不按任何方向键**，目视确认面板立即正常显示完整内容（非空白）。
+  2. 按 `B` 关闭后再次 `HOME + A` 重复 2–3 次，确认每次均首帧正常显示。
+
+### 5. 画面比例 3 档精简 + 真全屏保持比例 + 双套遮罩热切换（FluxUI PR #162）
+- **改动说明**：
+  - 画面比例精简为 **「保持比例 / 整数缩放 / 满屏」** 3 档（移除与整数缩放重复的「智能点对点」，旧 `user.toml` 中的 `smart_integer` 自动兼容映射为 `integer`）。
+  - 恢复「保持比例（`AspectFit`）」真等比全屏缩放，不再向整数倍镂空收缩；同时按当前比例自动热切换 `Bezels/fit/` 与 `Bezels/integer/` 两套遮罩。
+- **验收步骤**：
+  1. **FC / SFC（4:3 主机）**：开启全局遮罩，启动 1 款 FC（或 SFC）游戏：
+     - **保持比例**：确认画面铺满 `1024×768`（上下左右均无多余黑条、无遮罩裁切）；
+     - **整数缩放**：自动加载 `Bezels/integer/fc.png`（或 `sfc.png`），画面精准贴合 `768×672` 镂空框；
+     - **满屏**：无遮罩铺满全屏。
+  2. **掌机（GBA / GB / GBC / PSP 抽测 ≥ 2 款）**：
+     - 在 `HOME + A` 面板或快捷热键间来回切换 **保持比例 ↔ 整数缩放 ↔ 满屏**：
+       - **保持比例**：自动加载 `Bezels/fit/<plat>.png`（如 GBA `1024×683`、GB/GBC `853×768`），画面比整数缩放明显更大且无遮罩裁切；
+       - **整数缩放**：实时热切换回 `Bezels/integer/<plat>.png`（如 GBA `960×640`、GB/GBC `800×720`），像素点对点贴合镂空；
+       - **满屏**：遮罩自动清除。
+
+### 6. 对称双目录自定义多样式 / 单游戏自动识别抽测（快速验证）
+- **改动说明**：`Bezels/integer/<plat>/` 与 `Bezels/fit/<plat>/` 下的 `.png`（单游戏 `<rom_stem>.png` 及多样式 `<style>.png`）随当前缩放模式自动扫描与切换；任意未内置平台放入 `<plat>.png` 即可自动识别。
+- **验收步骤**（可在 1 个测试平台快速抽测，测完清理临时文件）：
+  1. 在 `Bezels/integer/gba/` 与 `Bezels/fit/gba/` 下各放 1 张同名样式测试图（如复制默认图命名为 `test_style.png`），进入 GBA 游戏按 `HOME + A` 确认「遮罩」项列出 `test_style`，切换 **保持比例 ↔ 整数缩放** 时自动切到对应模式目录的 `test_style.png`；若删除 `fit/gba/test_style.png`，切到保持比例时自动回退至 `fit/gba.png` 不串套。
+  2. 验收完毕后删除临时 `test_style.png`。
 
 ---
 
 ## 实机验收回填区（由 Antigravity 填写）
 
 - **测试设备**：Pocket AIS (RK3562)
-- **验收日期**：`2026-12-30`
-- **实刷固件**：Run #474（`BASEOS_BUILD=180d7b5c1ef0f5cc3999e8977d2761849c466354`，产物 `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`，`122,941,440` 字节，SHA256 `BA7EE50BF15B3090DDA1E601B8551D6690E355EDB61A429F170B567DCE10904E`）
-- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：全程严格 **`0 / 0 / 0 / 0`**
+- **验收日期**：`TBD`
+- **实刷固件**：Run #482（`BASEOS_BUILD=...`）
+- **eMMC 写计数（`/sys/block/mmcblk0/stat` 第 5–8 列）**：`TBD`
 - **各项结果**：
-  1. OTA 刷入 / override 清理 / eMMC 零写入：**`PASS`**（附 1 次 `baseos-reboot` 重启挂起观察）
-  2. 关灯态软休眠无绿灯瞬闪：**`PASS`**
-  3. ROCKNIX 10 平台遮罩自动迁移（`.seeded-rocknix-v1`）：**`FAIL`**（已定位根因：`overlay/usr/sbin/frontend-session` 未同步更新）
-  4. 游戏内遮罩显示与 `AspectFit` / `SmartInteger` 镂空贴合：**`PASS`**（手动拷入 10 张 ROCKNIX PNG 实测；附 `gb.png` 视觉较素反馈）
+  1. OTA 刷入 / override 清理 / eMMC 零写入：`TBD`
+  2. `.seeded-rocknix-v3` 对称双目录自动迁移：`TBD`
+  3. 摇杆灯方案 A（5 档连续 + A 一键开关）：`TBD`
+  4. `HOME + A` 显示面板首次唤出即显：`TBD`
+  5. 3 档画面比例 + FC/SFC 真全屏保持比例 + 双套遮罩热切换：`TBD`
+  6. 对称双目录自定义样式/单游戏自动识别抽测：`TBD`
 
-### 1. OTA 刷入 / override 清理 / eMMC 零写入：**PASS**
-- 推送 `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` 至 `/mnt/sdcard/`，设备端 `sha256sum` 校验一致，执行 `baseos-reboot` 完成 A/B OTA 刷入与切槽。
-- 切槽状态：
-  - 刷入前：Slot B（active LBA `819200`），`BASEOS_BUILD=2822317279729bbdb6b3f55b721b1609d76bd990`
-  - 刷入后：`BASEOS_BUILD=180d7b5c1ef0f5cc3999e8977d2761849c466354`，`slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`，`trial: none (committed)`，`payload: none on the card`
-  - `/data/fluxui-override/` 为空，运行进程为 `/opt/fluxui/bin/fluxui --platforms /opt/fluxui/config/platforms.toml --games /mnt/sdcard/Roms`。
-- 关键日志（`/mnt/sdcard/baseos-boot.log`）：
-  ```text
-  1.27 update: installing 0.1.0-rk3562-alpha (180d7b5c1ef0f5cc3999e8977d2761849c466354) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
-  40.87 update: staged and verified uImage.lz4 (7634140 bytes)
-  41.07 update: committed new uImage.lz4 on /dev/mmcblk1p1
-  42.60 update: 0.1.0-rk3562-alpha written and checked; restarting into it
-  2.74 update: update to 0.1.0-rk3562-alpha confirmed
-  6.48 Startup: 1.09 s before Linux, 2.97 s Linux to menu, 4.06 s total (FluxOS)
-  2.15 update: trying 0.1.0-rk3562-alpha, start 1 of 3
-  5.27 Startup: 1.00 s before Linux, 1.76 s Linux to menu, 2.76 s total (FluxOS)
-  ```
-- `/tmp/fluxui.log` 冷启 `boot_timing`：
-  - OTA 确认重启：`uptime_start=3020ms uptime_ui=4260ms total=1246ms`
-  - 二次稳态冷启：`uptime_start=2000ms uptime_ui=3240ms total=1243ms`，`DynamicBgShader` cache hit `31ms`、`OverlayShader` cache hit `8ms`（较 Run #469 `1261ms` 无回退）。
-- `/sys/block/mmcblk0/stat` 核查（第 5–8 列全程 `0 0 0 0`）：
-  - 刷机前：`4168 164 57728 818 0 0 0 0 0 1240 818 0 0 0 0 0 0`
-  - 刷机后冷启：`3865 142 12508 591 0 0 0 0 0 717 591 0 0 0 0 0 0`
-  - 二次冷启：`4190 142 57728 793 0 0 0 0 0 1210 793 0 0 0 0 0 0`
-  - 验收完毕：`4321 287 69324 879 0 0 0 0 0 1384 879 0 0 0 0 0 0`
-
-### 2. 关灯态软休眠无绿灯瞬闪（FluxUI PR #161）：**PASS**
-- USB-C 供电连接下，绿色灯光平台（`GB` / `GBA`）关闭摇杆灯（`led_enabled = false`）进入软休眠，用户目视确认**第二项全正常**：不再出现绿灯瞬闪，直接平滑进入白灯 `bri 4` 慢呼吸；唤醒恢复关灯态，开灯态软休眠与唤醒同样正常。
-- `/tmp/fluxui.log` 命中 2 次：`FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected`。
-
-### 3. ROCKNIX 10 平台遮罩自动迁移（`.seeded-rocknix-v1`）：**FAIL（已定位根因）**
-- 固件内资源完整：`/opt/fluxui/assets/bezels/` 已包含全部 10 张 `1024×768` ROCKNIX PNG（`fc.png` 32113B、`gb.png` 4965B、`gba.png` 33789B、`gbc.png` 37647B、`nds.png` 187919B、`ngp.png` 120285B、`psp.png` 165399B、`sfc.png` 34826B、`ws.png` 35271B、`wsc.png` 35271B）及 `ATTRIBUTION.txt`（232B），`/opt/fluxui/launch.sh` 也已更新为 `.seeded-rocknix-v1` + `cp -f`。
-- **实机现象**：OTA 首次启动及二次重启后，`/mnt/sdcard/Bezels/` **未触发迁移**——无 `.seeded-rocknix-v1`，缺失 `fc.png`/`sfc.png`/`ws.png`/`wsc.png`，仍保留旧 `.seeded` 与旧 6 张 dArkOS 文件（`gb.png` 7749B、`gba.png` 18326B、`gbc.png` 41402B、`nds.png` 267835B、`ngp.png` 66249B、`psp.png` 164595B，时间戳 `Dec 20 13:08`）。
-- **根因**：`FluxOS` `/usr/sbin/frontend-session` 冷启时跳过 `/opt/fluxui/launch.sh`，直接执行 `/opt/fluxui/bin/fluxui`（第 284 行）；其内联遮罩播种块（第 203–214 行）仍检查旧标记 `"$SD/Bezels/.seeded"` 且使用 `[ -f "$SD/Bezels/$base" ] || cp "$bz" "$SD/Bezels/$base"`（不覆盖旧文件）：
-  ```sh
-  if [ -d /opt/fluxui/assets/bezels ] && [ ! -f "$SD/Bezels/.seeded" ]; then
-      if mkdir -p "$SD/Bezels" 2>/dev/null; then
-          for bz in /opt/fluxui/assets/bezels/*.png; do
-              [ -f "$bz" ] || continue
-              base="${bz##*/}"
-              [ -f "$SD/Bezels/$base" ] || cp "$bz" "$SD/Bezels/$base" 2>/dev/null || :
-          done
-          : > "$SD/Bezels/.seeded" 2>/dev/null || :
-  ```
-- **建议修复（交 `Gemini-Web` 在云端完成）**：将 `FluxOS` `overlay/usr/sbin/frontend-session` 第 203–214 行同步更新为 `.seeded-rocknix-v1` + `cp -f`（与 `FluxUI` `launch.sh` 保持一致）。
-
-### 4. 游戏内遮罩显示与 `AspectFit` / `SmartInteger` 镂空贴合：**PASS**
-- 为完成本项实测，验收期间从 `/opt/fluxui/assets/bezels/*.png` 手动拷入 10 张 ROCKNIX 遮罩到 `/mnt/sdcard/Bezels/`（**未创建** `.seeded-rocknix-v1`，保留第 3 项 FAIL 现状；旧 6 张已在本地备份）。
-- 10 张 PNG 尺寸与透明镂空框（`alpha < 16`）核验全部为 `1024×768`：
-  - `fc.png` / `sfc.png`：`768×672` @ `(128, 48)`
-  - `gb.png` / `gbc.png`：`800×720` @ `(112, 24)`
-  - `gba.png`：`960×640` @ `(32, 64)`
-  - `nds.png`：`512×768` @ `(256, 0)`
-  - `ngp.png`：`788×744` @ `(118, 20)`
-  - `psp.png`：`1024×580` @ `(0, 93)`
-  - `ws.png` / `wsc.png`：`896×576` @ `(64, 96)`
-- `/tmp/fluxui.log` 确认用户实际抽测了 **GB**（`Zelda no Densetsu`）、**GBA**（`逆转裁判3` ×2）、**FC**（`星际战士`）、**PSP**（`战神-奥林匹斯之链`），反馈：**GBA 看着较正常，其余平台均正常；GB 遮罩观感较素（仅一圈橄榄灰框）**。
-- 测后 `user.toml` 关键状态：`bezel_enabled = true`、`aspect_mode = "smart_integer"`、`led_enabled = true`、`led_brightness = 4`。
-
-### 问题 / 观察记录 & Open Questions（交 `Gemini-Web` 拍板）
-1. **必修复（Bug）**：`FluxOS` `overlay/usr/sbin/frontend-session` 第 203–214 行遮罩播种逻辑未随 `FluxUI` PR #161 同步为 `.seeded-rocknix-v1` + `cp -f`，导致从旧版本 OTA 升级后的掌机无法自动迁移 10 张 ROCKNIX 遮罩。
-2. **异常现象（低频观察）**：执行 `baseos-reboot` 做二次重启时出现 1 次挂起——**电源绿灯常亮、屏幕与摇杆灯全灭、Windows USB/ADB 无枚举**；用户手动重新开机后恢复正常并顺利完成剩余验收（`/mnt/sdcard/baseos-boot.log` 中无崩溃日志残留）。建议留意是否偶发于 `baseos-reboot` 流程。
-3. **美术体验建议（低优先级）**：ROCKNIX 源 `gb.png`（`4,965B`）仅为一圈纯橄榄灰立体边框、无文字/Logo（对比 `gba.png` `33,789B` 含 Nintendo / GAME BOY ADVANCE Logo，`gbc.png` `37,647B` 含红色 POWER 灯与彩色 GAME BOY COLOR Logo；旧 dArkOS `gb.png` 则有左侧 `BATTERY` 被裁切成 `ERY` 的缺陷）。上游可评估后续是否为 GB 更换带品牌元素的 `1024×768` 遮罩。
+### 详细记录与问题反馈
+- （待 Antigravity 实机验收后回填）
