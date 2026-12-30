@@ -11,12 +11,11 @@
 
 ## 下一轮真机待复核（代码已合入 `main`）
 
-- [ ] **FluxUI PR #165 + FluxOS PR #173（Run #491 四项反馈修复）实机联合验收**：
-  - **遮罩精简（`.seeded-community-v5`）**：OTA 首启自动清理旧 TF 卡残留 `{integer,fit}/{gb,gba,psp}/rocknix.png`（6 张）并写入 `.seeded-community-v5`（总计 152 张 PNG），二次冷启无回退且 eMMC `0/0/0/0`；
-  - **遮罩缩放模式隔离与 GBA 原生比例**：主菜单与游戏内 `HOME + A` 遮罩列表严格按当前 `AspectMode`（`integer` / `fit`）隔离互不串台，跨模式回退显示「自动」，GBA 保持比例下 `mugwomp_gba` / `mugwomp_gba_sp` 底部 LOGO 清晰无纵向压扁；
-  - **`waves` 动态背景快速翻页满帧**：`MenuAnim` 交互突发窗口提至 `Max` + 动态背景单次像素填充优化，实测 `waves` + `animation_speed = "fast"` 下快速切页顺滑满帧、停手回落 `MenuDynamic`、退出游戏回主菜单后频率无锁低；
-  - **进/出游戏过渡着色器与校色一致性**：直启游戏（GB/GBC/GBA/FC）进出过渡帧同步带当前滤镜、掌机 LCD 校色 / GB 调色板与遮罩，不再短暂露出原始未滤镜/未校色画面；
-  - **背景壁纸菜单统一入口与通用暗化遮罩**：外观菜单合并原「动态壁纸」与「背景壁纸」为单一「背景壁纸」项（`动态 · 极光/网格/星海/波纹/CRT` ↔ `静态 · 内置深空光带` ↔ `图片 · <文件>` 单选循环、所见即所得），「背景暗化遮罩」同时对静态与动态背景实时生效。
+- [ ] **FluxUI PR #165 + FluxOS PR #173 实机遗留两项待修（Run #497 验收后收口）**：
+  - **主菜单快速翻页 CPU `render_frame` 优化（目标稳 60 FPS）**：`FLUXUI_BENCH_FPS=1` 实测（359 组 / 7,180 帧）显示 `waves` 静置 **`59.3 FPS`**（GPU `300 MHz` 负载仅 `24%`），但快速翻页突发时 CPU `render` 飙至 **`10.09–14.88ms`**（均 `12.09ms`）+ `present` **`5.60–7.61ms`**（均 `6.09ms`），合计 **`16.45–20.62ms`** 超出 `16.67ms` 帧预算，真实墙钟帧率跌至 **`47.7–55.2 FPS`**（需优化主菜单 CPU 软渲染热路径或局部脏区上传）；
+  - **进/出游戏过渡帧轻微提亮/暖色叠加**：防闪帧有效无回闪，但所有平台进出游戏过渡均有轻微亮度提高；现场启用了 `blue_light = "medium"`，需核查 `blit_styled_game_frame_to_canvas` 与 GLES2 片元着色器在 `blue_light` / 亮度对比度 / gamma 或 `dim` 叠层上的一致性；
+  - **（可选）`frontend-session` / `launch.sh` 接入 `/run/fluxui-bench-fps` 开关**：Run #497 当前未接入该哨兵文件（仅支持 `FLUXUI_BENCH_FPS=1` 环境变量），建议补上以便免 wrapper 一键开关。
+- [x] **Run #497 联合验收（FluxUI PR #165 + FluxOS PR #173 `.seeded-community-v5`）**（`BASEOS_BUILD=0817d938` / `FluxUI bb9c84ea`，OTA `A→B`，eMMC 全程 `0/0/0/0`，二次冷启 `1229ms`）：项 1（`.seeded-community-v5` 清理 6 张 `rocknix.png` / 152 张 PNG）、项 2（缩放模式隔离 & GBA `mugwomp_gba`/`mugwomp_gba_sp` 原生 `1024×768` 比例）、项 5（统一「背景壁纸」单入口 & 动态/静态共享暗化）均 **PASS**；项 3/4 部分通过并已定位上述两项待修根因（详见 `docs/HANDOFF.md`）。
 - [x] **Run #491 联合验收（FluxUI PR #163 防闪帧 + PR #164 社区遮罩合集 `.seeded-community-v4`）**（`FluxOS` PR #172 `6652488b`：OTA `B→A` 切槽、eMMC `0/0/0/0`、冷启 `1245ms`、退出游戏防闪帧 PASS、158 张遮罩零差异释放 PASS；遗留 4 项细节已由 PR #165 收口）。
 - [x] **FluxUI PR #162 + FluxOS `frontend-session` 双套遮罩与交互修复实机验收**（Run #484 `52669135123` 真机 6/6 PASS、eMMC `0/0/0/0`，详见 `docs/HANDOFF.md`）。
 - [ ] **双仓最新整合固件刷机、override 清理与新特性复核**：Run #465 已完成刷入、override 清理与 `eMMC 0/0/0/0` 核验；其余新特性待逐项实机复核：
