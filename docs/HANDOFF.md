@@ -1,6 +1,6 @@
 # Pocket AIS FluxOS Run #469 + FluxUI PR #160 / FluxOS PR #162 实机复核交接单
 
-- **Current Owner**: `Antigravity`（真机刷入 Run #469 整合固件并完成 4 项专项验收，回填本文件后提 PR 交回 `Gemini-Web`）
+- **Current Owner**: `Gemini-Web`（`Antigravity` 已完成 Run #469 真机刷入与全部 4 项专项验收并回填报告，交回审阅）
 - **Active Build**:
   - `dengzhan007/FluxOS` Actions **Run #469**（`main @ 2822317279729bbdb6b3f55b721b1609d76bd990`，[Actions Run #469](https://github.com/dengzhan007/FluxOS/actions/runs/52622114125)，已全绿）
   - 内含 `dengzhan007/FluxOS` [PR #162](https://github.com/dengzhan007/FluxOS/pull/162)（`overlay/usr/sbin/frontend-session` 彻底移除诊断页面兜底，改为自动重拉 + 连续崩溃重启）
@@ -73,9 +73,94 @@
 
 ## Execution Report & Open Questions（由 Antigravity 回填）
 
-> 请在完成上述验收后，将实测结果、关键日志片段与新发现的问题回填到此处，提交新分支 PR 并交回 `Gemini-Web`：
-> - 1. Run #469 刷入 / 切槽 / override 清理 / eMMC `0/0/0/0`：`TODO`
-> - 2. 动态壁纸 `dynamic_bg_v2.bin` / 60 FPS 实测 / >5 分钟长期流畅度：`TODO`
-> - 3. USB 软休眠（短按电源键 / 电源菜单 / 关灯状态）`bri 4` 慢呼吸周期与平滑度 + 拔线真 S3：`TODO`
-> - 4. `frontend-session` 无诊断页 / 单次重拉 / 30s 内 3 次崩溃触发重启：`TODO`
-> - 5. 顺手回归项 & 新发现问题（如有）：`TODO`
+- **验收日期**：`2026-12-30`
+- **结论总览**：**4 项专项核心验收全部通过**；发现 1 个低优先级 LED 切换闪色体验问题（场景 C `led_enabled = false` 入软休眠时亮白灯前闪一瞬平台强调色绿灯）与 1 个拔线瞬间按键时序现象，均已如实记录，零本地改代码。
+
+### 1. Run #469 刷入 / 切槽 / override 清理 / eMMC `0/0/0/0`：**PASS**
+- 下载 `FluxOS` Actions Run #469（`52622114125`）产物 `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`122,859,520` 字节），推送至 `/mnt/sdcard/` 并通过 `baseos-reboot` 触发 A/B OTA 刷入与切槽。
+- 刷入前状态：Slot A（active LBA `294912`），`BASEOS_BUILD=a59350de0064afc1e72ec1953f92c829c9ee5f24`。
+- 刷入后状态：
+  - `BASEOS_BUILD=2822317279729bbdb6b3f55b721b1609d76bd990`
+  - `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`
+  - `trial: none (committed)`、`payload: none on the card`
+  - `/data/fluxui-override/` 为空；实际运行进程为 `/opt/fluxui/bin/fluxui --platforms /opt/fluxui/config/platforms.toml --games /mnt/sdcard/Roms`。
+- OTA 与冷启关键日志（`/mnt/sdcard/baseos-boot.log`）：
+  ```text
+  1.25 update: installing 0.1.0-rk3562-alpha (2822317279729bbdb6b3f55b721b1609d76bd990) from baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd
+  38.32 update: staged and verified uImage.lz4 (7634140 bytes)
+  39.82 update: committed new uImage.lz4 on /dev/mmcblk1p1
+  41.70 update: 0.1.0-rk3562-alpha written and checked; restarting into it
+  0.97 update: update to 0.1.0-rk3562-alpha confirmed
+  4.72 Startup: 1.07 s before Linux, 1.21 s Linux to menu, 2.28 s total (FluxOS)
+  ```
+- `/tmp/fluxui.log` 冷启 `boot_timing`：`uptime_start=1260ms uptime_ui=2510ms total=1255ms`，`lazy DynamicBgShader loaded in 424ms (cache=miss)`。
+- `/sys/block/mmcblk0/stat` 第 5–8 列核查（全程零写入）：
+  - 刷机前：`3825 108 10234 559 0 0 0 0 0 707 559 0 0 0 0 0 0`
+  - 刷机后冷启：`3866 144 12514 599 0 0 0 0 0 720 599 0 0 0 0 0 0`
+  - 长挂 5m53s 后：`4384 414 71524 994 0 0 0 0 0 1434 994 0 0 0 0 0 0`
+  - 连续崩溃重启后：`4168 164 57728 818 0 0 0 0 0 1240 818 0 0 0 0 0 0`
+
+### 2. 动态壁纸 `dynamic_bg_v2.bin` / 60 FPS 实测 / >5 分钟长期流畅度：**PASS**
+- 新着色器缓存生成确认：`/mnt/sdcard/.fluxui/shader-cache/dynamic_bg_v2.bin`（**`10,932` 字节**，Dec 30 00:20），后续重启命中 `FluxUI GPU: lazy DynamicBgShader loaded in 1ms (cache=hit)`。
+- 三预设 `FLUXUI_BENCH_FPS=1` 实测（每窗口 20 帧，真实壁钟 FPS = `20000 / wall_ms`；测试期间临时暂停 `frontend-session` 并将 `sleep_timeout_secs` 调至 `600`，完成后已恢复原始 `user.toml`）：
+  - **`Aurora`**：`wall=334–344ms` / 20f（约 **59.2 FPS**），`render=0.00ms present=5.97–9.60ms`
+  - **`Grid`**：`wall=333–347ms` / 20f（约 **58.8 FPS**），`render=0.00ms present=7.82–10.51ms`
+  - **`Crt`**：`wall=334–346ms` / 20f（约 **58.8 FPS**），`render=0.00ms present=7.90–10.70ms`
+  - 目视确认画面正常、无倒置或偏色。
+- **`Crt` >5 分钟长期挂机复核（`353.0s` / `5m53s`）**：
+  ```text
+  samples=1037 (total_frames=20740, est_secs=353.0)
+  wall_ms: min=332 avg=340.4 max=525 (FPS: avg=58.76 min=38.10 max=60.24)
+  present_ms: min=7.14 avg=8.97 max=14.67
+  slow_windows_gt_400ms=6
+  ```
+  - 全部 6 个 `>400ms` 窗口均匀出现在第 `26, 232, 409, 586, 763, 939` 窗口（间隔约 177 窗口 ≈ 60.2s），且 `render=2.59–4.42ms`，均为顶栏整分时钟变化触发的 UI 全量重绘；其余窗口稳定 ~58.8–60.2 FPS。
+  - `353s` 末尾 15 个窗口持续保持 `wall=336–343ms`（`~58.8 FPS`），彻底不再出现旧版 fp16 在 `256–300s` 精度崩塌“掉到几帧”的现象。
+
+### 3. USB 软休眠（`bri 4` 慢呼吸 + 手动休眠对齐）+ 拔线真 S3：**PASS（附 1 个闪绿体验问题 & 1 个拔线瞬间时序现象）**
+- **场景 A（插 USB-C、摇杆灯开启、短按电源键）**：PASS
+  - 屏幕熄灭（`/sys/class/backlight/*/brightness = 0`）、ADB 保持在线；
+  - 目视摇杆灯变为最大亮度白灯平滑慢呼吸，周期约 **~5 秒**；
+  - 日志命中：`FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected`；唤醒后摇杆灯恢复正常。
+- **场景 B（插 USB-C、摇杆灯开启、电源菜单 → 休眠）**：PASS
+  - 屏幕熄灭（`brightness = 0`）、ADB 在线、第 2 次命中 `soft sleep`；
+  - 摇杆灯最大亮度白灯平滑慢呼吸（~5s 周期）；唤醒后恢复正常。
+- **场景 C（插 USB-C、`led_enabled = false`、短按电源键）**：PASS（存在瞬时闪绿体验问题）
+  - `user.toml` 确认 `led_enabled = false`、`led_brightness = 1`；
+  - 屏幕熄灭（`brightness = 0`）、ADB 在线、第 3 次命中 `soft sleep`，切为白灯慢呼吸；
+  - **观察到的问题**：白灯呼吸亮起前**闪了一下绿色（平台强调色）**。
+  - 根因线索（未改代码）：`crates/flux-led/src/lib.rs` 中 `set_soft_sleep_indicator()` 发送顺序为先 `bri 4` 后 `mode breath_w`；在关灯（`bri 0` 但 `baseos-ledd` 仍保持上一次绿色模式）状态下，先提亮到 `bri 4` 会把旧绿色瞬间按最大亮度点亮，随后才切换为 `breath_w`。建议上游评估改为先发 `mode breath_w` 再发 `bri 4`。
+- **拔掉 USB-C 真 S3 复核**：PASS（附瞬间时序现象）
+  - 拔掉 USB-C 后**立即**按电源键时，先出现白灯呼吸一下随后屏幕自动重新点亮；再次按电源键后正常进入真 S3 深度休眠、摇杆灯完全熄灭，短按正常唤醒。
+  - 日志印证：
+    ```text
+    FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected
+    FluxUI sleep: external power unplugged during soft sleep, waking screen
+    [ 1437.529931] PM: suspend entry (deep)
+    [    0.188113] PM: pm_system_irq_wakeup: 69 triggered rk817
+    [    0.725805] PM: suspend exit
+    ```
+  - 第一次按键时 `rk817` `power_supply` 尚未完成 offline 状态切换，因此短暂走了 soft sleep 随后被拔线检测自动唤醒；第二次按键顺利进入真 S3。
+
+### 4. `frontend-session` 无诊断页 / 单次重拉 / 30s 内 3 次崩溃触发重启：**PASS**
+- **静态核验**（`grep -nE "diagnostics|fluxui-crash-times|baseos-reboot" /usr/sbin/frontend-session`）：
+  - 仅第 37 行注释提及 `diagnostics`，已无任何 `baseos-control-center --diagnostics` 调用；
+  - 第 308–330 行维护 `/run/fluxui-crash-times` 并在 30s 内 `>= 3` 次时 `exec /usr/sbin/baseos-reboot`；第 346 行缺失 `launch.sh` 时 `exec /usr/sbin/baseos-reboot`。
+- **单次退出自动重拉**：执行 `killall fluxui`（旧 PID `6717`），无 `baseos-control-center`/`diagnostics` 进程，自动拉起新 PID `18716`，`/run/fluxui-crash-times` 记录 `1494`。
+- **30 秒内连续 3 次 `killall -9 fluxui` 触发整机重启**（自然等待 30s 窗口清零后执行）：
+  - Crash 1：PID `18716` @ uptime `1541.64s`
+  - Crash 2：PID `19413` @ uptime `1552.42s`（`/run/fluxui-crash-times`: `1542`）
+  - Crash 3：PID `19667` @ uptime `1565.17s`（`/run/fluxui-crash-times`: `1542`, `1552`，跨度 23s）
+  - `/mnt/sdcard/baseos-boot.log` 完整证据链：
+    ```text
+    1542.00 FluxUI exited with status 137 (1/3 in 30s); respawning
+    1552.79 FluxUI exited with status 137 (2/3 in 30s); respawning
+    1565.50 FluxUI exited with status 137 (3 times in 30s); rebooting
+    5.32 Startup: 1.08 s before Linux, 1.81 s Linux to menu, 2.89 s total (FluxOS)
+    ```
+  - 重启后确认 `uptime=21.05s`、`/run/fluxui-crash-times` 已清除、无诊断页、`fluxui`（PID `211`）正常回到主界面，`user.toml` 已恢复原始状态（`dynamic_bg_shader = "waves"`, `led_enabled = true`, `led_brightness = 3`, `sleep_timeout_secs = 180`）。
+
+### 5. 顺手回归项 & Open Questions（交 `Gemini-Web` 拍板）
+- 未额外展开 `docs/TODO.md` 中顺手回归项（`.srm` 哈希保护、`baseos_panel` 单次 VPLL、过夜 S3、`ruffle-leafos`）。
+- **Open Question 1（体验优化，低优先级）**：场景 C `led_enabled = false` 入软休眠前闪一下旧绿色，是否将 `set_soft_sleep_indicator()` 改为先 `mode breath_w` 再 `bri 4`（并评估是否在 `ledd` 侧或下发前先切模式避免旧色高亮度闪帧）？
+- **Open Question 2（可选确认）**：拔掉 USB-C 瞬间立刻按电源键时，因 `rk817` `power_supply` 状态刷新延迟短暂进入 soft sleep 再被拔线检测自动唤醒；如需要，可记录为已知边界行为或后续查 `is_external_power_or_charging()` 去抖/直接读实时状态。
