@@ -18,19 +18,21 @@ DEST="$WORK_ROOT/$TARGET/fluxui"
 
 validate_bundle() {
   dir="$1"
-  [ -f "$dir/launch.sh" ] && [ -f "$dir/bin/fluxui" ]
+  [ -f "$dir/bin/fluxui" ] && [ -f "$dir/config/platforms.toml" ]
 }
 
 stage_from_dir() {
   src="$1"
   if ! validate_bundle "$src"; then
-    echo "fetch-fluxui: invalid FluxUI bundle directory (missing launch.sh or bin/fluxui): $src" >&2
+    echo "fetch-fluxui: invalid FluxUI bundle directory (missing bin/fluxui or config/platforms.toml): $src" >&2
     exit 1
   fi
   rm -rf "$DEST"
   mkdir -p "$DEST"
   cp -a "$src/." "$DEST/"
-  chmod 0755 "$DEST/launch.sh" "$DEST/bin/fluxui"
+  # Strip legacy multi-frontend wrapper files if staging from an older FluxUI ref.
+  rm -rf "$DEST/launch.sh" "$DEST/baseos-frontend.conf" "$DEST/profiles"
+  chmod 0755 "$DEST/bin/fluxui"
   [ ! -f "$DEST/bin/linksave" ] || chmod 0755 "$DEST/bin/linksave"
   echo "staged FluxUI bundle into $DEST ($(du -sh "$DEST" | cut -f1))"
 }
@@ -53,7 +55,7 @@ stage_from_zip() {
   elif validate_bundle "$tmp_dir"; then
     stage_from_dir "$tmp_dir"
   else
-    echo "fetch-fluxui: zip does not contain fluxui/launch.sh + bin/fluxui: $zip_path" >&2
+    echo "fetch-fluxui: zip does not contain fluxui/bin/fluxui + config/platforms.toml: $zip_path" >&2
     exit 1
   fi
   rm -rf "$tmp_dir"

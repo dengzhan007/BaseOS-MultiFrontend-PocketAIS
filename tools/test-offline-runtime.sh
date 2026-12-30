@@ -143,16 +143,46 @@ FETCH_FLUXUI="$HERE/tools/fetch-fluxui.sh"
 chmod +x "$FETCH_FLUXUI"
 MOCK_FLUX="$TMP/mock-fluxui"
 MOCK_WORK="$TMP/mock-work"
-mkdir -p "$MOCK_FLUX/bin" "$MOCK_FLUX/config"
-printf '#!/bin/sh\necho mock-fluxui\n' > "$MOCK_FLUX/launch.sh"
+mkdir -p "$MOCK_FLUX/bin" "$MOCK_FLUX/config" "$MOCK_FLUX/lib" "$MOCK_FLUX/assets" "$MOCK_FLUX/profiles"
 printf 'ELF' > "$MOCK_FLUX/bin/fluxui"
 printf 'platforms = []\n' > "$MOCK_FLUX/config/platforms.toml"
+printf 'SO' > "$MOCK_FLUX/lib/libflux_drm_handoff.so"
+# Legacy multi-frontend wrappers (if present in an older bundle) must not be required or staged.
+printf '#!/bin/sh\necho legacy\n' > "$MOCK_FLUX/launch.sh"
+printf 'package_api=1\n' > "$MOCK_FLUX/baseos-frontend.conf"
+printf 'profile_api=1\n' > "$MOCK_FLUX/profiles/pocket-ais.conf"
 BASEOS_WORK_DIR="$MOCK_WORK" FLUXUI_BUNDLE_DIR="$MOCK_FLUX" "$FETCH_FLUXUI" pocket-ais >/dev/null
-test -x "$MOCK_WORK/pocket-ais/fluxui/launch.sh"
 test -x "$MOCK_WORK/pocket-ais/fluxui/bin/fluxui"
-grep -q '/opt/fluxui/launch.sh' "$HERE/overlay/usr/sbin/frontend-session"
+test -f "$MOCK_WORK/pocket-ais/fluxui/config/platforms.toml"
+test -f "$MOCK_WORK/pocket-ais/fluxui/lib/libflux_drm_handoff.so"
+test ! -e "$MOCK_WORK/pocket-ais/fluxui/launch.sh"
+test ! -e "$MOCK_WORK/pocket-ais/fluxui/baseos-frontend.conf"
+test ! -e "$MOCK_WORK/pocket-ais/fluxui/profiles"
+# Verify a bundle without any legacy wrapper files stages cleanly.
+MOCK_FLUX_CLEAN="$TMP/mock-fluxui-clean"
+mkdir -p "$MOCK_FLUX_CLEAN/bin" "$MOCK_FLUX_CLEAN/config"
+printf 'ELF' > "$MOCK_FLUX_CLEAN/bin/fluxui"
+printf 'platforms = []\n' > "$MOCK_FLUX_CLEAN/config/platforms.toml"
+BASEOS_WORK_DIR="$MOCK_WORK" FLUXUI_BUNDLE_DIR="$MOCK_FLUX_CLEAN" "$FETCH_FLUXUI" pocket-ais >/dev/null
+test -x "$MOCK_WORK/pocket-ais/fluxui/bin/fluxui"
+test -f "$MOCK_WORK/pocket-ais/fluxui/config/platforms.toml"
+# Verify missing platforms.toml is rejected.
+MOCK_FLUX_BAD="$TMP/mock-fluxui-bad"
+mkdir -p "$MOCK_FLUX_BAD/bin"
+printf 'ELF' > "$MOCK_FLUX_BAD/bin/fluxui"
+! BASEOS_WORK_DIR="$MOCK_WORK" FLUXUI_BUNDLE_DIR="$MOCK_FLUX_BAD" "$FETCH_FLUXUI" pocket-ais >/dev/null 2>&1
+grep -q '/opt/fluxui/bin/fluxui' "$HERE/overlay/usr/sbin/frontend-session"
+grep -q '/opt/fluxui/config/platforms.toml' "$HERE/overlay/usr/sbin/frontend-session"
 grep -q '/data/fluxui-override/fluxui' "$HERE/overlay/usr/sbin/frontend-session"
 grep -q 'BASEOS_UNIFIED_FLUXUI' "$HERE/build-rootfs.sh"
+if grep -qE 'packaging/baseos|cp .*launch\.sh|chmod .*launch\.sh|baseos-frontend\.conf|pocket-ais\.conf' "$HERE/.github/workflows/build-pocket-ais.yml"; then
+  echo "build-pocket-ais.yml still references legacy packaging/baseos wrapper" >&2
+  exit 1
+fi
+if grep -qE '/opt/fluxui/launch\.sh|baseos-frontend\.conf|pocket-ais\.conf' "$HERE/overlay/usr/sbin/frontend-session"; then
+  echo "frontend-session still references legacy multi-frontend wrapper" >&2
+  exit 1
+fi
 for legacy in baseos-frontend-discovery baseos-frontend-manager baseos-frontend-compat baseos-frontend-paths boot-selector-held; do
   if grep -q "$legacy" "$HERE/overlay/usr/sbin/frontend-session"; then
     echo "frontend-session still references retired multi-frontend script: $legacy" >&2
