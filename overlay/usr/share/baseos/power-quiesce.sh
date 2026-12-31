@@ -214,7 +214,9 @@ power_quiesce() {
 			if awk -v d="$_fdev" '$1 == d { split($4, o, ","); for (i in o) if (o[i] == "rw") found = 1 } END { exit(found ? 0 : 1) }' "${BASEOS_PROC_MOUNTS:-/proc/mounts}" 2>/dev/null; then
 				continue
 			fi
-			for _sector in 0 6; do
+			_bk_sec="$(dd if="$_fdev" bs=1 skip=50 count=2 2>/dev/null | od -An -tu1 2>/dev/null | awk 'NF>=2 { v = $1 + $2 * 256; if (v >= 1 && v <= 32) print v }')"
+			[ -n "$_bk_sec" ] || _bk_sec=6
+			for _sector in 0 "$_bk_sec"; do
 				_sig="$(dd if="$_fdev" bs=1 skip="$((_sector * 512 + 82))" count=5 2>/dev/null || :)"
 				[ "$_sig" = "FAT32" ] || continue
 				printf '\000' | dd of="$_fdev" bs=1 seek="$((_sector * 512 + 65))" count=1 conv=notrunc 2>/dev/null || :
