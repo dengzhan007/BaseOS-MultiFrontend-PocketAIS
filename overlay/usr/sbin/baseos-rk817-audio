@@ -5,11 +5,12 @@
 #   - ALSA controls: 'Playback Path' (OFF/SPK/HP), 'Speaker', 'Headphone', 'DAC' (0..255)
 #
 # Usage:
-#   baseos-rk817-audio [apply]            Auto-route HP/SPK by extcon + restore volume
-#   baseos-rk817-audio spk|hp|off         Force playback path
-#   baseos-rk817-audio vol [0-100|+N|-N]  Get or set DAC volume (%) and persist
-#   baseos-rk817-audio watch              Background headphone jack hotplug watcher
-#   baseos-rk817-audio status             Print current path, jack state, and volume
+#   baseos-rk817-audio [apply]                  Auto-route HP/SPK by extcon + restore volume
+#   baseos-rk817-audio route <spk|hp|off|bt> [0-100]  Atomically switch path & apply DAC volume
+#   baseos-rk817-audio spk|hp|off [0-100]       Force playback path (re-applies DAC volume)
+#   baseos-rk817-audio vol [0-100|+N|-N]        Get or set DAC volume (%) and persist
+#   baseos-rk817-audio watch                    Background headphone jack hotplug watcher
+#   baseos-rk817-audio status                   Print current path, jack state, and volume
 
 CARD=0
 CFG=/data/audio.conf
@@ -50,7 +51,12 @@ load_cfg() {
 
 save_cfg() {
 	[ -w /data ] || return 0
-	printf 'VOLUME=%s\n' "$VOLUME" > "$CFG" 2>/dev/null || :
+	tmp="${CFG}.tmp.$$"
+	if printf 'VOLUME=%s\n' "$VOLUME" > "$tmp" 2>/dev/null; then
+		mv -f "$tmp" "$CFG" 2>/dev/null || rm -f "$tmp" 2>/dev/null || :
+	else
+		rm -f "$tmp" 2>/dev/null || :
+	fi
 }
 
 apply_volume() {
@@ -58,20 +64,50 @@ apply_volume() {
 	amixer -c "$CARD" -q sset DAC "${1}%" 2>/dev/null || :
 }
 
+get_current_path() {
+	command -v amixer >/dev/null 2>&1 || { echo "unknown"; return 0; }
+	p="$(amixer -c "$CARD" sget 'Playback Path' 2>/dev/null | sed -n "s/.*Item0: '\([^']*\)'.*/\1/p" | head -n 1)"
+	if [ -n "$p" ]; then
+		echo "$p"
+	else
+		echo "unknown"
+	fi
+}
+
+# Switch RK817 playback path and immediately re-apply DAC volume.
+# On RK817 codec, changing 'Playback Path' resets hardware DAC gain to max (0 dB),
+# so DAC volume MUST always be restored right after switching to HP or SPK.
 apply_path() {
 	command -v amixer >/dev/null 2>&1 || return 0
-	case "$1" in
+	target="$1"
+	opt_vol="${2:-}"
+	if [ -n "$opt_vol" ]; then
+		opt_vol="${opt_vol%\%}"
+		case "$opt_vol" in
+			''|*[!0-9]*) load_cfg ;;
+			*)
+				VOLUME="$opt_vol"
+				[ "$VOLUME" -gt 100 ] && VOLUME=100
+				save_cfg
+				;;
+		esac
+	else
+		load_cfg
+	fi
+	case "$target" in
 		HP|hp)
 			amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
+			apply_volume "$VOLUME"
 			;;
 		SPK|spk)
 			amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
 			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
+			apply_volume "$VOLUME"
 			;;
-		OFF|off)
+		OFF|off|BT|bt)
 			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
 			amixer -c "$CARD" -q sset 'Playback Path' OFF 2>/dev/null || :
@@ -80,14 +116,24 @@ apply_path() {
 }
 
 do_apply() {
-	load_cfg
 	hp="$(read_hp_state)"
 	if [ "$hp" = "1" ]; then
 		apply_path HP
 	else
 		apply_path SPK
 	fi
-	apply_volume "$VOLUME"
+}
+
+do_route() {
+	case "${1:-}" in
+		spk|SPK) apply_path SPK "${2:-}" ;;
+		hp|HP) apply_path HP "${2:-}" ;;
+		off|OFF|bt|BT) apply_path OFF "${2:-}" ;;
+		*)
+			echo "usage: baseos-rk817-audio route {spk|hp|off|bt} [0-100]" >&2
+			return 2
+			;;
+	esac
 }
 
 do_vol() {
@@ -124,11 +170,9 @@ do_vol() {
 do_status() {
 	load_cfg
 	hp="$(read_hp_state)"
-	path="unknown"
+	path="$(get_current_path)"
 	cur_vol="${VOLUME}%"
 	if command -v amixer >/dev/null 2>&1; then
-		p="$(amixer -c "$CARD" sget 'Playback Path' 2>/dev/null | sed -n "s/.*Item0: '\([^']*\)'.*/\1/p" | head -n 1)"
-		[ -n "$p" ] && path="$p"
 		v="$(amixer -c "$CARD" sget DAC 2>/dev/null | sed -n 's/.*\[\([0-9]*%\)\].*/\1/p' | head -n 1)"
 		[ -n "$v" ] && cur_vol="$v"
 	fi
@@ -151,9 +195,13 @@ do_watch() {
 		if [ "$cur" != "$last" ]; then
 			last="$cur"
 			if [ "$cur" = "1" ]; then
-				apply_path HP
+				want=HP
 			else
-				apply_path SPK
+				want=SPK
+			fi
+			# Skip if FluxUI already switched the playback path atomically.
+			if [ "$(get_current_path)" != "$want" ]; then
+				apply_path "$want"
 			fi
 		fi
 	done
@@ -161,14 +209,15 @@ do_watch() {
 
 case "${1:-apply}" in
 	apply) do_apply ;;
-	spk|SPK) apply_path SPK ;;
-	hp|HP) apply_path HP ;;
+	route) shift; do_route "${1:-}" "${2:-}" ;;
+	spk|SPK) apply_path SPK "${2:-}" ;;
+	hp|HP) apply_path HP "${2:-}" ;;
 	off|OFF) apply_path OFF ;;
 	vol) shift; do_vol "${1:-}" ;;
 	watch) do_watch ;;
 	status) do_status ;;
 	*)
-		echo "usage: baseos-rk817-audio {apply|spk|hp|off|vol [0-100|+N|-N]|watch|status}" >&2
+		echo "usage: baseos-rk817-audio {apply|route <spk|hp|off|bt> [0-100]|spk|hp|off|vol [0-100|+N|-N]|watch|status}" >&2
 		exit 2
 		;;
 esac
