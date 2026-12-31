@@ -410,11 +410,25 @@ if [ -z "$BTD_BIN" ]; then
 fi
 install -m 0755 "$BTD_BIN" "$BT_STAGE/usr/libexec/bluetooth/bluetoothd"
 for cfg in "$TMP/extract/usr/share/dbus-1/system.conf" "$TMP/extract/etc/dbus-1/system.conf"; do
-  [ -f "$cfg" ] && install -m 0644 "$cfg" "$BT_STAGE/usr/share/dbus-1/system.conf" && break
+  if [ -f "$cfg" ]; then
+    install -m 0644 "$cfg" "$BT_STAGE/usr/share/dbus-1/system.conf"
+    ln -sf /usr/share/dbus-1/system.conf "$BT_STAGE/etc/dbus-1/system.conf"
+    break
+  fi
 done
+if [ ! -s "$BT_STAGE/usr/share/dbus-1/system.conf" ]; then
+  echo "::error::build-usr-lib missing /usr/share/dbus-1/system.conf (check dbus-system-bus-common)"
+  echo "build-usr-lib: missing /usr/share/dbus-1/system.conf" >&2
+  exit 1
+fi
 for d in "$TMP/extract/usr/share/dbus-1/system.d" "$TMP/extract/etc/dbus-1/system.d"; do
   [ -d "$d" ] && cp -a "$d/." "$BT_STAGE/usr/share/dbus-1/system.d/" 2>/dev/null || true
 done
+if [ ! -s "$BT_STAGE/usr/share/dbus-1/system.d/bluetooth.conf" ]; then
+  echo "::error::build-usr-lib missing /usr/share/dbus-1/system.d/bluetooth.conf from bluez"
+  echo "build-usr-lib: missing /usr/share/dbus-1/system.d/bluetooth.conf" >&2
+  exit 1
+fi
 if [ -f "$TMP/extract/etc/bluetooth/main.conf" ]; then
   install -m 0644 "$TMP/extract/etc/bluetooth/main.conf" "$BT_STAGE/etc/bluetooth/main.conf"
 fi
