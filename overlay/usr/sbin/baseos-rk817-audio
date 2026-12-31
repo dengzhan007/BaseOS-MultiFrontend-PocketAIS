@@ -5,12 +5,12 @@
 #   - ALSA controls: 'Playback Path' (OFF/SPK/HP), 'Speaker', 'Headphone', 'DAC' (0..255)
 #
 # Usage:
-#   baseos-rk817-audio [apply]                  Auto-route HP/SPK by extcon + restore volume
-#   baseos-rk817-audio route <spk|hp|off|bt> [0-100]  Atomically switch path & apply DAC volume
-#   baseos-rk817-audio spk|hp|off [0-100]       Force playback path (re-applies DAC volume)
-#   baseos-rk817-audio vol [0-100|+N|-N]        Get or set DAC volume (%) and persist
-#   baseos-rk817-audio watch                    Background headphone jack hotplug watcher
-#   baseos-rk817-audio status                   Print current path, jack state, and volume
+#   baseos-rk817-audio [apply]                    Auto-route HP/SPK by extcon + restore volume
+#   baseos-rk817-audio route <spk|hp|off> [0-100] Atomically switch path & apply DAC volume
+#   baseos-rk817-audio spk|hp|off [0-100]         Force playback path (re-applies DAC volume)
+#   baseos-rk817-audio vol [0-100|+N|-N]          Get or set DAC volume (%) and persist
+#   baseos-rk817-audio watch                      Background headphone jack hotplug watcher
+#   baseos-rk817-audio status                     Print current path, jack state, and volume
 
 CARD=0
 CFG=/data/audio.conf
@@ -107,7 +107,7 @@ apply_path() {
 			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
 			apply_volume "$VOLUME"
 			;;
-		OFF|off|BT|bt)
+		OFF|off)
 			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
 			amixer -c "$CARD" -q sset 'Playback Path' OFF 2>/dev/null || :
@@ -128,9 +128,9 @@ do_route() {
 	case "${1:-}" in
 		spk|SPK) apply_path SPK "${2:-}" ;;
 		hp|HP) apply_path HP "${2:-}" ;;
-		off|OFF|bt|BT) apply_path OFF "${2:-}" ;;
+		off|OFF) apply_path OFF "${2:-}" ;;
 		*)
-			echo "usage: baseos-rk817-audio route {spk|hp|off|bt} [0-100]" >&2
+			echo "usage: baseos-rk817-audio route {spk|hp|off} [0-100]" >&2
 			return 2
 			;;
 	esac
@@ -217,7 +217,7 @@ case "${1:-apply}" in
 	watch) do_watch ;;
 	status) do_status ;;
 	*)
-		echo "usage: baseos-rk817-audio {apply|route <spk|hp|off|bt> [0-100]|spk|hp|off|vol [0-100|+N|-N]|watch|status}" >&2
+		echo "usage: baseos-rk817-audio {apply|route <spk|hp|off> [0-100]|spk|hp|off|vol [0-100|+N|-N]|watch|status}" >&2
 		exit 2
 		;;
 esac
