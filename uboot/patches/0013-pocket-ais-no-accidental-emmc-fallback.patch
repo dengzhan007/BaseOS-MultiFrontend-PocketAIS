@@ -1,7 +1,7 @@
 diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
 --- a/board/rockchip/evb_rk3562/evb_rk3562.c
 +++ b/board/rockchip/evb_rk3562/evb_rk3562.c
-@@ -40,21 +40,24 @@ static bool pocket_ais_back_key_held(void)
+@@ -40,20 +40,23 @@ static bool pocket_ais_back_key_held(void)
  	writel(0x000f0000UL, (void *)POCKET_AIS_IOC_GPIO2A_IOMUX);
  	writel(0x00030001UL, (void *)POCKET_AIS_IOC_GPIO2A_PULL);
  	writel(BIT(16), (void *)POCKET_AIS_GPIO2_DDR_L);
