@@ -100,6 +100,25 @@ dd if="$UBOOT_BIN" of="$OUT" bs=512 seek=64 conv=notrunc status=none
 python3 "$HERE/tools/mkgpt.py" "$OUT" \
   "$TOTAL_SECTORS" "$BOOT_SECTORS" "$SLOT_SECTORS" "$USERDATA_SECTORS"
 
+# Clear FAT32 dirty/surface-scan flags (offset 0x41 in primary + backup boot sectors)
+# so Windows/macOS never pops up "scan and fix" prompts on a freshly flashed TF card (P0-3).
+clear_fat32_dirty_bit() {
+  python3 - "$1" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "r+b") as f:
+    for sector in (0, 6):
+        base = sector * 512
+        f.seek(base)
+        buf = f.read(512)
+        if len(buf) == 512 and buf[82:87] == b"FAT32" and buf[510:512] == b"\x55\xaa":
+            val = buf[65] & ~0x03
+            if val != buf[65]:
+                f.seek(base + 65)
+                f.write(bytes([val]))
+PY
+}
+
 # 3. Populate p1: FAT32 boot partition ("BASEOS_BOOT", 4 KiB clusters for faster U-Boot fatload).
 BOOT_IMG="$TMP/boot.vfat"
 truncate -s $((BOOT_SECTORS * 512)) "$BOOT_IMG"
@@ -119,6 +138,7 @@ for bmp in battery_0.bmp battery_1.bmp battery_2.bmp battery_3.bmp battery_4.bmp
     mcopy -i "$BOOT_IMG" "$FW_DIR/$bmp" "::/$bmp"
   fi
 done
+clear_fat32_dirty_bit "$BOOT_IMG"
 dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none
 
 # 4. Populate p2: read-only ext4 rootfs (slot A, no journal needed on ro mount).
@@ -170,6 +190,7 @@ if [ -d "$HERE/overlay/usr/share/baseos/selftest-frontend" ]; then
   mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/launch.sh" ::/Frontends/BaseOS-SelfTest/launch.sh
   mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/profiles/default.conf" ::/Frontends/BaseOS-SelfTest/profiles/default.conf
 fi
+clear_fat32_dirty_bit "$BASEOS_IMG"
 dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
 
 echo "composed $OUT ($(du -h "$OUT" | cut -f1))"
