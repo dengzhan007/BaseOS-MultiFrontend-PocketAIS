@@ -1,170 +1,87 @@
-# Pocket AIS 全自动实机验收交接单（2026-12-31 · Run #546 高价值功能 14 项 + 积压项总验收）
+# Pocket AIS 全自动实机验收交接单（2026-12-31 · FluxOS #199 + FluxUI #187/#188 合并验收）
 
 > **交接口径**：本文件（`dengzhan007/FluxOS/docs/HANDOFF.md`）为 `FluxOS` + `FluxUI` 双仓唯一实机验收交接单；待办清单唯一真相源为 `dengzhan007/FluxOS/docs/TODO.md`。
-> - **执行原则（最高优先级）**：**全程最大化自动化执行，非必要绝不打断或要求人工介入**。凡可通过 `adb` / `ssh` / `evdev` / `curl` / `sysfs` / 日志与文件校验完成的项目必须自主闭环跑完；仅需物理拔线/插拔外设/主观目视的极少数项（见第 3 节）不阻断流水线，留在验收报告末尾标注即可。
-> - **目标制品（已就绪，可直接下载，无需重编）**：
->   - **GitHub Actions Run #546**：`https://github.com/dengzhan007/FluxOS/actions/runs/52893790659`（5/5 Job 全绿）
->   - **`FluxOS`** `main @ 4d70575b2f3c4ffb5483be0ea9d2bdea3c6240ec`（含 PR #194、#195、#196）
->   - **`FluxUI`** `main @ c592afc50cdb911a99aa8c399a971712dcbca625`（含 PR #172、#173、#179、#180、#182、#183、#184、#185、#186）
->   - 注：若本交接单合入触发了新的仅文档构建，Run #546 二进制内容与代码基线完全一致，直接下载 **Run #546** 的 `.aisupd` 制品即可，无需等待重编。
-> - **对照基线**：Run #534（`FluxOS 7e079297` / slot **`B`** `committed` + `FluxUI b4d6f447`；二次冷启 `1245 ms` / `3.28 s`；`waves` 全场景 `59.72–59.89 FPS`，`0` 重帧）。
-> - **OTA 槽位**：当前机台在 **slot B（committed）**，本次 OTA 升级将切至 **slot A**。
-
----
+> - **执行原则（最高优先级）**：**全程最大化自动化执行，非必要绝不打断或要求人工介入**。凡可通过 `adb` / `ssh` / `evdev` / `curl` / `sysfs` / 日志与文件校验完成的项目必须自主闭环跑完；仅需物理拔线/插拔外设/主观目视或可选单次物理按键的项留在第 3 节，不阻断自动化流水线。
+> - **目标代码基线（均已合入 `main` 且 CI 全绿）**：
+>   - **`FluxOS`** `main @ 067afc72425e39d3612475d38136562fe2953480`（含 PR #199）
+>   - **`FluxUI`** `main @ 8ee718e8335efc0cdff109b92261212f6436549a`（含 PR #187 `2be20600` + PR #188 `8ee718e8`，CI Run #802 `https://github.com/dengzhan007/FluxUI/actions/runs/52910353706` 全绿）
+>   - **目标制品**：请下载本交接单合入 `FluxOS main` 后最新完成的 `Build Pocket AIS (RK3562)` `.aisupd` 制品（该次构建同时打包 `FluxOS 067afc72+` 与 `FluxUI 8ee718e8`；注意 **不要**使用旧的 Run #552，因其构建早于 FluxUI #188 合并）。
+> - **对照基线**：Run #546（`FluxOS 4d70575b` / slot **`A`** `committed` + `FluxUI c592afc5`；二次冷启 `1261 ms` / `3.00 s`；`waves` 待机 `59.89 FPS`，零 `FluxUI stall:`）。
+> - **OTA 槽位**：当前机台在 **slot A（committed）**，本次 OTA 升级将切至 **slot B**。
 
 ## 0. 硬件与自动化安全红线（不可违背）
 
 1. **严禁任何方式写入、格式化、挂载修改或探测写入内置 eMMC（`/dev/mmcblk0*`）**。
-2. 验收全程（OTA 前、OTA 后首启、二次冷启、自动化功能与性能测试后、收尾终检）必须读取 `/sys/block/mmcblk0/stat`，确认第 5–8 列写计数严格为 **`0 0 0 0`**。
-3. **禁止在 `adb` 会话中断开自身 USB 通道**：验证 `P1-6` 手动 USB OTG 模式时，严禁将当前 USB 角色切离 `adb`（仅做只读查询、`baseos-usb-role` 脚本/参数校验、以及对当前 `adb` 模式的幂等调用校验，防止自动化失联）。
-4. **严禁破坏用户长期数据**：修改 `user.toml`、快捷键、排序或导入备份前必须先备份原文件；测试产生的临时截图、临时存档、`/tmp/` 压缩包、`/run/fluxui-bench-fps` 必须在收尾阶段全部清理并还原原配置。
+2. 验收全程（OTA 前、OTA 后首启、二次冷启、功能测试后、收尾终检）必须读取 `/sys/block/mmcblk0/stat`，确认第 5–8 列写计数严格为 **`0 0 0 0`**。
+3. **禁止在 `adb` 会话中断开自身 USB 通道**：验证 Web USB-C 模式卡片与 `/api/system/usb-mode` 时，仅允许只读查询、非法值 `400` 校验及对当前 `adb` 模式的幂等调用，严禁切离 `adb` 导致失联。
+4. **严禁破坏用户长期数据**：修改 `user.toml` 或热键配置前必须先完整备份；测试产生的临时截图、临时 FAT32 镜像、`/tmp/` 文件必须在收尾阶段全部清理并还原原配置。
 
----
+## 1. 本次合并验收范围总览（3 个 PR）
 
-## 1. 本次待验收范围总览
+1. **`FluxOS` PR #199（`067afc72`）**：修复 Run #546 观察项 2 —— `power-quiesce.sh` 不再硬编码 `for _sector in 0 6`，改为从 FAT32 BPB 偏移 `50`（`0x32`）动态读取 `BPB_BkBootSec` 清理主/备引导扇区 dirty bit（适配 `/dev/mmcblk1p4` `backup_boot_sec=3`）。
+2. **`FluxUI` PR #187（`2be20600`）**：修复 Run #546 失败项 1 与观察项 3 ——
+   - 游戏运行态热重载热键配置（Web 改键保存后游戏内免重启生效，同时验证默认 `modifier_combo: down` 截图热键触发）；
+   - 主界面/概览页补充 `screenshot` 截图热键展示；
+   - Web `:8080` 新增 USB-C 模式切换卡片（对接 `/api/system/usb-mode`）。
+3. **`FluxUI` PR #188（`8ee718e8`）**：Web 热键工作室完全体 ——
+   - Pocket AIS 双视图实机底图（`680×506` WebP 内嵌）+ 18 个像素级实体键热区 + 4:3 屏幕动态 **FluxOS HUD**；
+   - 3 套一键预设、4 组紧凑键帽列表、按需编辑弹窗（动态 `ms` 滑块）、实时冲突检测与「一键互换绑定 / 覆盖原绑定」；
+   - 后端新增 `POST /api/prefs/hotkeys/capture` 掌机 `evdev` 实机按键录入接口（含单键/修饰键组合识别与超时保护）。
 
-### A. 高价值缺失功能 14 项（全部已合入 `main` 并打入 Run #546）
-- **P0（4 项）**：`P0-1` 低电自动存档 + 安全关机、`P0-2` RTC 休眠超时安全关机、`P0-3` FAT32 Dirty Bit 清理、`P0-4` RK817 `current_now` 充电滞回防抖（`FluxUI` PR #182 + `FluxOS` PR #194）。
-- **P1（7 项）**：`P1-1` `R2` 游戏快切器、`P1-2` 多盘热换碟、`P1-3` 存档 Undo + 自动递增槽位（默认关）、`P1-4` 摇杆死区（`0%–25%`，默认 `8%`）与四轴中心校准、`P1-5` 耳机/蓝牙自动切换与分输出记忆音量（首次插耳机 `<= 40%`）、`P1-6` 手动 USB OTG 模式切换、`P1-7` `START` 快捷菜单排序/筛选/随机游戏/游玩统计（`FluxUI` PR #183/#184/#185 + `FluxOS` PR #195）。
-- **P2（已选 3 项）**：`P2-2` 无损 PNG 截图（保留 `关闭/逆时针 90°` 竖屏）+ 简易相册 + 掌机/Web 全 15 项快捷键自定义（默认截图 `修饰键 + Down`）、`P2-3` Web `:8080` 一键 `.zip` 备份/恢复（含路径穿越防护与热重载）、`P2-5` TF FAT `authorized_keys` 导入 Dropbear + PortMaster 手感/音量对齐（`FluxOS` PR #194 + `FluxUI` PR #186）。
+## 2. 全自动化实机验收矩阵（共 5 项，零人工介入跑完）
 
-### B. 前序已合入待实机顺带核验项（4 项）
-- `FluxUI` PR #180：Web `:8080` 回退暖色 Unslop 改版（恢复原配色与布局），全量 API 健康检查。
-- `FluxUI` PR #179：设置分组标题 18px、去掉 50Hz 无效文案（显示 `开启 (59.7/60.1 Hz)`）、后台 `fluxui-sysinfo` 线程与 `>= 250ms` `FluxUI stall:` 卡顿日志。
-- `FluxUI` PR #173：Web `:8080` ES-DE `gamelist.xml` 整合包导入器接口/页面抽检。
-- `FluxUI` PR #172：8 个现代 `aarch64` 核心与 `.fxp` Core Mod 打包器（验证 `/api/fxp/installed` & `/api/cores` 健康；若本地已有 `.fxp` 则抽检导入并回滚）。
+### 项 1：OTA `A → B` 升级、版本核验与冷启防回退
+1. 下载包含 `FluxOS 067afc72+` 与 `FluxUI 8ee718e8` 的最新 `Build Pocket AIS (RK3562)` `.aisupd` 制品，校验 SHA-256。
+2. `adb push` 至 `/mnt/sdcard/` → 执行 `baseos-update apply` 完成 **`A → B`** 升级并自动重启。
+3. 核验 `baseos-update status`：当前为 **slot `B`** 且 **`committed`**，`/data/fluxui-override/` 为空，常驻前端为 `/opt/fluxui/bin/fluxui`。
+4. 执行**二次冷启**，记录 `FluxUI boot_timing` 与 `Startup` 耗时（对照 Run #546 基线 `1261 ms` / `3.00 s`），确认零 `panic` / `error` / `FluxUI stall:`。
 
----
+### 项 2：`FluxOS` PR #199 — FAT32 `BPB_BkBootSec` 动态读取与脏位清理验收
+1. 检查 `/usr/share/baseos/power-quiesce.sh` 已包含从 BPB 偏移 `50` 动态读取 `BPB_BkBootSec` 的逻辑，不再硬编码 `for _sector in 0 6`。
+2. 只读检查 `/dev/mmcblk1p4` 的 BPB `backup_boot_sec`（预期 `3`）及只读扇区状态。
+3. 在 `/tmp/` 用隔离临时 FAT32 镜像（不触碰真实分区与 `/dev/mmcblk0*`）分别验证 `BkBootSec=6` 与 `BkBootSec=3`（人工置位 `byte65=0x01` 后调用对应清理函数/片段），确认主扇区 `0` 与动态备份扇区脏位均被精确清零；测后删除临时镜像。
 
-## 2. 全自动化实机验收矩阵（共 6 项，零人工介入跑完）
+### 项 3：`FluxUI` PR #187 — 游戏内热键热重载、截图组合键回归与 Web USB-C 卡片
+1. **Web USB-C 模式卡片**：
+   - `curl -sS http://127.0.0.1:8080/` 校验页面包含 USB-C 模式卡片 DOM 与 `/api/system/usb-mode` 交互逻辑；
+   - `GET /api/system/usb-mode` 返回 `200 OK`（`mode="adb"`），`POST {"mode":"invalid"}` 返回 `400`；幂等 `POST {"mode":"adb"}` 返回 `200 OK` 且 ADB 不掉线。
+2. **概览页截图热键**：校验主界面/概览热键数据或渲染代码已包含 `screenshot` 条目。
+3. **默认组合键截图回归 + 游戏内热键免重启热重载**：
+   - `GET /api/prefs` 备份完整配置。
+   - 通过 `evdev` 启动一款轻量游戏（如 `FC` / `SFC` 现有 ROM），在游戏运行态测试默认截图热键 `modifier_combo: down`（向 `/dev/input/event4` 注入 `SELECT+DOWN` 或 `HOME+DOWN`），校验在 `/mnt/sdcard/Screenshots/<platform>/` 生成有效 PNG（前 8 字节 `89 50 4e 47 0d 0a 1a 0a`），且释放 `HOME` 后**不再**误触发 `SuspendHome` 退出游戏。
+   - **不退出游戏**，通过 `PUT /api/prefs` 将 `hotkeys.screenshot` 临时改绑为另一触发（例如 `short_press: l3` 或 `modifier_combo: b`），等待热重载生效后再次经 `evdev` 注入新热键，确认游戏内免重启即成功生成第二张有效 PNG 截图。
+   - 退出游戏，删除测试截图文件，用备份配置 `PUT /api/prefs` 还原。
 
-### 项 1：OTA `B → A` 升级、二次冷启、线程与着色器缓存核验
-1. 下载 Run #546（`52893790659`）的 `.aisupd` 制品（若 `gh run download` 慢或卡住，直接用 `curl` 调 GitHub artifact API 下载），校验 SHA-256。
-2. `adb push` 至 `/mnt/sdcard/` → 执行 `baseos-update apply` 完成 **`B → A`** 升级并自动重启。
-3. 核验 `baseos-update status`：
-   - 当前为 **slot `A`** 且 **`committed`**，版本 commit 为 `4d70575b`（或对应更新版本）。
-   - `/data/fluxui-override/` 为空，常驻前端为 `/opt/fluxui/bin/fluxui`。
-4. 执行**二次冷启**，记录 `FluxUI boot_timing` 与 `boot-first-frame`（对照 Run #534 基线 **`1245 ms` / `3.28 s`**），验证着色器磁盘缓存 `cache=hit`。
-5. 核验 `/proc/<fluxui_pid>/task/*/comm`：
-   - 确认 `fluxui-raster-1..3`、`fluxui-fan-ctrl`、`fluxui-web`、`fluxui-ftp` 及 **PR #179 新增的 `fluxui-sysinfo`** 均存在。
-   - 顺带核对 Run #534 观察 1：`fluxui-cover` 线程在浏览列表触发封面解码前后是否存在或属于按需/匿名线程。
+### 项 4：`FluxUI` PR #188 — Web 热键工作室（双视图 + FluxOS HUD）与 `evdev` 录入接口
+1. **前端结构与双视图资产校验（`GET /`）**：
+   - 校验返回 HTML 同时包含：`id="hotkey-studio"`、`id="hks-pad-svg"`、`id="hks-screen-hud"`、`data:image/webp;base64,`、全部 18 个实体键热区（`data-btn="l1/l2/r1/r2/l3/r3/up/down/left/right/back/home/a/b/x/y/select/start"`），以及保留的硬件 DOM ID（`hw-dpad`、`hw-trigger-digital`、`hk-tap-ms`、`hk-back-ms`）。
+   - 若本机环境具备无头浏览器/Playwright，顺带打开 `http://<device>:8080/` 切至热键页签校验：零 Console Error、悬停机身键与右侧动作行时 `#hks-screen-hud` 动态切换、点击动作行弹出编辑器、`long_press`/`double_tap` 动态显隐时长滑块、制造冲突出现「一键互换绑定 / 覆盖原绑定」（不保存退出）。
+2. **`POST /api/prefs/hotkeys/capture` 全自动闭环验收**：
+   - **超时非阻塞校验（无需人工）**：发送 `POST http://127.0.0.1:8080/api/prefs/hotkeys/capture`，请求体 `{"timeout_ms": 600}`（无人按键），确认 HTTP `200 OK`、耗时 `~0.6s–1.2s` 返回，且实机返回 `status: "timeout"`（证明 `/dev/input/event*` 打开成功且不阻塞其他请求；若返回 `unavailable` 需排查权限）。
+   - **自动 `evdev` 注入录入校验（无需人工）**：并发发起 `POST /api/prefs/hotkeys/capture`（`{"timeout_ms": 3000}`），200ms 后向 `/dev/input/event4` 分别注入：
+     1. 单键（如 `R2` 或 `Y`）→ 校验返回 `ok: true`、`button` 匹配；
+     2. 组合键（按住 `SELECT` 再按 `R1` 后松开）→ 校验返回 `ok: true`、`button: "r1"`、`suggested_kind: "modifier_combo"`。
 
-### 项 2：`waves` 60 FPS 性能防回退 + PR #179 刷新率/卡顿日志核验
-1. 保持 `dynamic_bg_shader = "waves"`、`wallpaper_dim = 0.30`、`perf_profile = "auto"`，启用 `/run/fluxui-bench-fps` 采集完整 `FluxUI perf (20f):` 日志（重启/杀进程前先完整保存日志）。
-2. 自动化跑 4 组关键场景（与 Run #534 基线对照）：
-   - 静态待机（20s）：目标 **≥ 59.5 FPS**
-   - `GBA` / `md` / `ps1` `DOWN/UP` 滚动：目标 **≥ 59.5 FPS**，重帧 `0`
-   - `RIGHT/LEFT` 切平台：目标 **≥ 59.5 FPS**，重帧 `0` 或极低
-3. 检查完整 `fluxui` 日志：
-   - 确认零 `panic` / `error`；
-   - 检索 `FluxUI stall:`，确认日常浏览无 `>= 250ms` 卡顿（若出现则记录完整阶段耗时）。
-   - 检查 PR #179 `safe_min_mhz=55000` 自动刷新率逻辑（无 50Hz 无效文案，日志或二进制字符串确认 `59.7/60.1 Hz`）。
-
-### 项 3：P0 底层电源、存储与充电防抖自动化核验（`P0-1` ~ `P0-4`）
-1. **`P0-3` FAT32 Dirty Bit 清理**：
-   - 检查关机/卸载脚本中 FAT32 Dirty Bit 清理逻辑已就位；
-   - 在二次冷启后的正常启动态，只读检查 `/dev/mmcblk1p4` FAT32 卷标/脏位（如 `fsck.fat -n` 或读取 FAT[1] bit `0x08000000` / 引导扇区 dirty flag），确认无脏位告警。
-2. **`P0-4` RK817 `current_now` 充电滞回防抖**：
-   - 连续 15 秒每秒采样 `/sys/class/power_supply/*/{status,current_now,capacity}` 与 `GET /api/status`，确认充电状态稳定无来回抖动，且电量/充电字段解析正常。
-3. **`P0-1` 低电自动保存关机 & `P0-2` RTC 休眠超时关机（非破坏式配置与接口闭环）**：
-   - 检查 `user.toml` / `GET /api/prefs` 中休眠超时关机配置字段（`0 / 30m / 1h / 2h / 4h`）读写与持久化正常（测后还原）。
-   - 检查 `/sys/class/rtc/rtc0/wakealarm` 可写可读（写入 `+60` 后立即清 `0` 验证内核 RTC 闹钟通道可用，不真正等待关机）。
-   - 检查低电量保护配置/阈值状态正常，不人为放空电池。
-
-### 项 4：P1 掌机交互、存档与硬件控制自动化核验（`P1-1` ~ `P1-7`）
-1. **`P1-1` `R2` 游戏快切器 + `P1-3` 存档 Undo / 自动递增槽位**：
-   - 通过 `evdev` 启动一款轻量游戏（如 GBA / MD / GB 任意现有 ROM），运行 3–5 秒后触发一次即时存档并再次覆盖存档（或通过菜单/热键验证），核验存档目录生成 `.undo` 备份文件；确认 `auto_increment_save_slot` 默认为 `false`（经 `/api/prefs` 验证开关读写并还原）。
-   - 正常退出游戏，确认生成 `.resume.state` 与 `.resume.state.png` 缩略图。
-   - 回到主界面按 **`R2`** 唤起游戏快切器卡片轮播，`LEFT/RIGHT` 切换后按 **`A`** 确认可秒续拉起该游戏，随后退出并清理测试产生的临时即时存档/undo（若该游戏原本无存档）。
-2. **`P1-2` 游戏内多盘热换碟**：
-   - 检查 `/mnt/sdcard/Roms/ps1/`（或其它光盘目录）是否存在 `.m3u`；若存在则用 `evdev` 启动后打开游戏内菜单验证换盘项渲染与退出无崩溃；若无 `.m3u`，验证 `fluxui` / `flux-libretro` 中多盘接口接线与菜单项逻辑存在且常规游戏进出零回归。
-3. **`P1-4` 摇杆死区与四轴中心校准**：
-   - 通过 `GET /api/prefs` 验证摇杆死区默认值为 **`8`**（范围 `0–25`），测试修改为 `12` 并还原为 `8`。
-   - 通过 `evdev` 进入设置 → 硬件与系统 → 摇杆与扳机校准界面，确认打开与 `B` 退出零崩溃。
-4. **`P1-5` 音频自动切换与分通道记忆音量**：
-   - 通过 `GET /api/prefs` 与 `user.toml` 核验扬声器 / 耳机 / 蓝牙独立音量字段与首次插耳机 `<= 40%` 上限配置结构正常；核验当前 ALSA 输出与音量读写正常。
-5. **`P1-6` 手动 USB OTG 模式切换（保活 ADB！）**：
-   - 核验 `/usr/sbin/baseos-usb-role` 存在、可执行且状态查询正常；
-   - `curl` 调用 `GET http://127.0.0.1:8080/api/system/usb-mode` 确认返回 `200 OK` 及当前模式（`adb`）；
-   - **仅允许对当前 `adb` 模式做幂等测试或只读校验，严禁在自动验收期间切到 UMS/Host 导致 ADB 断连**。
-6. **`P1-7` `START` 快捷菜单排序/筛选、随机游戏与统计**：
-   - 在游戏列表页经 `evdev` 按 `START`，依次循环测试排序/筛选（`A-Z` / `最近游玩` / `游玩最久` / `仅未玩` / `仅收藏`）、打开游玩统计弹窗、验证随机选游戏入口不崩溃；结束后恢复原排序/筛选。
-
-### 项 5：P2 截图、相册、全快捷键、Web `:8080` 与备份、SSH/PortMaster 自动化核验（`P2-2`/`P2-3`/`P2-5` + PR #180/#173/#172）
-1. **PR #180 Web `:8080` 原配色/布局回退与全量 API 巡检**：
-   - `curl -sS http://127.0.0.1:8080/` 返回 `200 OK`，确认不再包含暖色 Unslop Web 改版残留，且包含截图相册、快捷键自定义、备份恢复、USB 模式、ES-DE 导入（PR #173）相关入口。
-   - 批量 `GET` 探测全部只读 API（含旧 29 个 + 新增 `/api/system/usb-mode`、快捷键/截图相关端点），确认全部返回 `200 OK`、JSON 合法、零 500。
-2. **`P2-2` 游戏内无损 PNG 截图 + 简易相册 + 全 15 项快捷键自定义**：
-   - 在游戏运行态经 `evdev` 注入默认截图热键（`修饰键 + Down`），确认在 `/mnt/sdcard/Screenshots/<platform>/` 下生成 `<stem>_<ts>.png`，校验文件非空且前 8 字节为合法 PNG 文件头（`89 50 4E 47 0D 0A 1A 0A`）。
-   - 退出游戏，经 `evdev` 进入 `游戏与画面 -> 游戏截图相册`，确认可正常打开浏览、无 panic/error，随后退出相册并删除该测试截图文件。
-   - 通过 Web `:8080` API 读取全部 **15 项快捷键**（含 `screenshot`），测试修改其中 1 项并保存、重新读取验证持久化生效，随后**还原原快捷键**。
-   - 确认竖屏旋转选项仍仅为 `关闭 / 逆时针 90°`（无多余 270°/顺时针项）。
-3. **`P2-3` Web `:8080` 一键 `.zip` 备份与恢复（含安全回归）**：
-   - `curl -sS "http://127.0.0.1:8080/api/backup/export?include_states=0" -o /tmp/test_backup_nostates.zip` → 用 `unzip -t` 与 `unzip -l` 验证为合法 `.zip`，含 `Config/` 且不含即时存档。
-   - `curl -sS "http://127.0.0.1:8080/api/backup/export?include_states=1" -o /tmp/test_backup_full.zip` → 验证为合法 `.zip`。
-   - **路径穿越安全测试**：构造包含 `../evil_traversal.txt` 的恶意 `.zip` 上传至 `POST /api/backup/import`，确认服务端返回 `4xx` 拒绝，且上层目录未写入 `evil_traversal.txt`。
-   - **正常恢复与热重载测试**：将刚才导出的 `/tmp/test_backup_nostates.zip` 上传至 `POST /api/backup/import`，确认返回 `200 OK`、热重载成功且 `fluxui` 无崩溃。测后删除 `/tmp/test_backup_*.zip` 及恶意测试包。
-4. **`P2-5` TF FAT `authorized_keys` 自动导入 Dropbear + PortMaster 对齐**：
-   - 核验开机脚本中 `/mnt/sdcard/authorized_keys` → Dropbear 公钥导入逻辑存在且权限设置正确（`0600`）；若 `/mnt/sdcard/authorized_keys` 当前不存在，可检查日志/干跑校验或在不破坏原文件前提下验证脚本语法与路径。
-   - 核验 PortMaster 启动脚本/配置中音量与操控对齐改动已落盘且可执行。
-5. **PR #173（ES-DE `gamelist.xml` 导入器）与 PR #172（`.fxp` 现代核心）**：
-   - 核验 Web `:8080` ES-DE 导入接口存在且对非法/空输入返回合理校验码（不污染真实 ROM 库）。
-   - 核验 `/api/fxp/installed` 与 `/api/cores` 返回正常。
-
-### 项 6：收尾清理、eMMC 终检与同步更新文档 PR
-1. 清理全部临时文件（`/run/fluxui-bench-fps`、`/tmp/test_backup_*.zip`、测试截图、临时脚本），恢复备份的 `user.toml` 与原排序/快捷键配置，确认 `fluxui` 正常常驻且日志零 `error`/`panic`。
+### 项 5：收尾清理、eMMC 终检与同步更新文档 PR
+1. 清理全部测试临时文件（测试截图、临时 FAT32 镜像、`/tmp/` 临时脚本），确认原 `user.toml` 与热键已完整还原，`fluxui` 正常常驻且日志零 `panic` / `error`。
 2. 终检 `/sys/block/mmcblk0/stat`，确认全程所有检查点第 5–8 列严格 **`0 0 0 0`**。
 3. 在 `dengzhan007/FluxOS` 开分支提交 PR，同时更新：
-   - 本文件第 4 节：填入完整原始数据、Run #534 性能对照表、逐项 PASS/FAIL 结论与 eMMC 写计数记录；
-   - `dengzhan007/FluxOS/docs/TODO.md`：将本次全部自动化验收通过的条目勾选/归档，仅保留未通过或纯物理人工项。
-
----
+   - 本文件第 4 节：填入完整实测数据、逐项 PASS/FAIL 结论与 eMMC 写计数记录；
+   - `dengzhan007/FluxOS/docs/TODO.md`：将本次验收通过项勾选归档。
 
 ## 3. 留待后续人工抽空复核项（不阻断本次自动化验收）
 
-以下 3 项涉及物理拔线、外设插拔或主观视觉，**自动化阶段无需等待人工介入，直接跳过并在报告末尾顺带列出即可**：
-1. **S3 深度休眠过夜功耗**：拔掉 USB-C 实测 2h+/过夜掉电率与唤醒后 Wi-Fi/音频/摇杆灯恢复。
-2. **3.5mm 耳机物理插拔 + 蓝牙实机听感**：验证物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
-3. **主观目视与物理键复核**：Level-2 设置分组标题 18px 观感、Atelier Unslop 掌机主题视觉评估、Ruffle Flash 物理 `HOME` 键实机退出。
+1. S3 深度休眠拔线过夜功耗与唤醒恢复。
+2. 3.5mm 耳机物理插拔 + 蓝牙实机听感与 `<= 40%` 限幅体感。
+3. 主观目视复核：Web 热键工作室双视图实机图 + FluxOS 屏幕动态 HUD 视觉效果、Level-2 18px 标题观感、Ruffle Flash 物理 `HOME` 键实机退出。
 
----
+## 4. 本次自动化验收回执（待 Antigravity 填入）
 
-## 4. 本次自动化验收回执（2026-12-31 · Antigravity 执行完成）
-
-- **总结论**：**5/6 项 PASS，1 项 PARTIAL/FAIL（仅 `P2-2` 默认 `modifier_combo` 截图热键未在游戏内触发；`short_press: l3` 截图、PNG 编码、相册与 15 项热键 API 均 PASS）**；全程 6 个检查点 `/sys/block/mmcblk0/stat` 写计数严格 **`0 0 0 0`**。
+- **总结论**：待填
 - **实测版本**：
-  - GitHub Actions Run #546 (`52893790659`)
-  - `FluxOS main @ 4d70575b2f3c4ffb5483be0ea9d2bdea3c6240ec`（slot **`A`** `committed`，自 slot **`B`** `7e079297` OTA 升级）
-  - `FluxUI main @ c592afc50cdb911a99aa8c399a971712dcbca625`（`/opt/fluxui/bin/fluxui` `11,706,160 B`，`/data/fluxui-override/` 为空）
-  - `.aisupd`：`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`132,454,400 B`，SHA-256 `42ebe2a7f08d6b87894a6cdce923a77d08f07a303ecf149684c7092c0169dca7`，本机与机台一致）
-
-### 项 1 ～ 项 6 实测明细与 Run #534 对照表
-
-| 验收项 | 结论 | 关键原始实测数据 / 对照 Run #534 |
-| :--- | :--- | :--- |
-| **项 1：OTA `B → A`、二次冷启、线程、着色器缓存** | **PASS** | `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`，`trial: none (committed)`。首启 `Startup: 1.09 s before Linux, 1.27 s Linux to menu, 2.36 s total`，`boot_timing total=1271ms`，`ui_shader=4ms(hit)`；**二次冷启** `Startup: 1.08 s before Linux, 1.92 s Linux to menu, 3.00 s total`（vs Run #534 `3.28 s`），`boot_timing uptime_start=2140ms uptime_ui=3390ms total=1261ms`（vs Run #534 `1245 ms`），`ui_shader=6ms(hit)`，`DynamicBgShader 13ms (cache=hit)`，`OverlayShader 6ms (cache=hit)`。`/proc/214/task/*/comm` 确认 `fluxui-raster-1/2/3`、`fluxui-fan-ctrl`、`fluxui-web`、`fluxui-ftp`、**`fluxui-sysinfo`（PR #179）** 均存在；`fluxui-cover` 经源码 `crates/flux-app/src/ui/state.rs:4596` 确认属于按需懒启动（`ensure_cover_worker`），本机 ROM 目录下无常规封面 PNG 故未触发启动。 |
-| **项 2：`waves` 60 FPS 防回退 + PR #179 刷新率/卡顿日志** | **PASS** | `dynamic_bg_shader="waves"`、`wallpaper_dim=0.30`、`perf_profile="auto"`、`FLUXUI_BENCH_FPS=1`，共采 200 个 20 帧窗口（199 稳态）。报告 FPS：`min=58.50 / avg=63.56 / max=65.80`；墙钟 FPS（`20f/wall`）：`min=54.35 / avg=59.58 / max=61.54`，其中**待机前 60 窗均 `59.89 FPS`（`render=0.00ms`）**（对照 Run #534 `59.72–59.89 FPS`），**切换平台+滚动 139 窗均 `59.45 FPS`（`render=0.73ms`，仅 2 窗 `wall=368ms` / `58.5–58.7 FPS`）**。全程 **零 `panic` / 零 `error` / 零 `FluxUI stall:`（`>=250ms`）**。二进制含 ` (59.7/60.1 Hz)  `（PR #179）。 |
-| **项 3：P0 底层电源、存储与充电防抖（`P0-1` ~ `P0-4`）** | **PASS**（附 1 项优化建议） | **`P0-3`**：`/usr/share/baseos/power-quiesce.sh:201` 已含卸载/RO 后清理 FAT32 Dirty Bit 逻辑；`/dev/mmcblk1p1` `sec=0/6 byte65=0x00`（干净）；`/dev/mmcblk1p4` 运行态 `rw` 挂载下 `sec=0 byte65=0x01`（Linux vfat 挂载正常行为），**且 BPB 报告 `backup_boot_sec=3`（`sec=3 byte65=0x00` 干净）**，而脚本硬编码 `for _sector in 0 6`。**`P0-4`**：连续 15s 每秒采样 `status=Full`、`cap=100%`、`current_now=-17000→-19000→-31000uA`、`voltage_now=4256000→4255000uV`、`usb_online=1`，零抖动。**`P0-2`**：`sleep_to_poweroff_mins` 默认 `60`，`PUT 120` 持久化回读 `120` 后还原 `60`；`/sys/class/rtc/rtc0/wakealarm` 可写可读（`[] → +60=[1798688773] → 0=[]`）。**`P0-1`**：二进制含 `low_battery_menu` 与 `.resume.state` 自动存读逻辑。 |
-| **项 4：P1 交互、存档与硬件控制（`P1-1` ~ `P1-7`）** | **PASS** | **`P1-1`**：`R2` 游戏快切器卡片轮播唤起、`LEFT/RIGHT` 切换、`A` 秒续拉起 `星际战士.nes`（`FCEUmm` 热载入 `10ms`，`60.1–60.3 FPS`）。**`P1-3`**：`auto_increment_save_slot` 默认 `false`（`PUT true` 回读后还原 `false`）；`HOME+R1` 连续两次即时存档生成 `星际战士.state0`（`13744 B`）、`.state0.png`（`24273 B`）、**`.state0.undo`（`13744 B`）** 与 **`.state0.png.undo`（`24244 B`）**；`SELECT+L1` 成功快读 `state0`。**`P1-2`**：全卡 `/mnt/sdcard/Roms` 无 `.m3u` 测试盘，源码确认 `flux-libretro/src/core.rs` 已接线 `SET_DISK_CONTROL[_EXT]_INTERFACE`。**`P1-4`**：`stick_deadzone_pct` 默认 `8`（`PUT 12` 回读后还原 `8`），`stick_cal_lx/ly/rx/ry` 均为 `0`；`摇杆与扳机校准` 界面进出无崩溃。**`P1-5`**：RK817 声卡 0 + `extcon1` + `Headphone Jack` / `DAC Playback Volume` / `HP Output Gain` 正常，`/data/audio.conf` `VOLUME=28`，`/api/prefs` 含 `volume_speaker` / `volume_headphone` / `volume_bt`。**`P1-6`（只读保活 ADB）**：`/usr/sbin/baseos-usb-role` 可执行、`status=adb`、非法参数退出码 `2`；`GET /api/system/usb-mode` → `200 OK`（`mode="adb"`，`supported=true`，3 选项）；`POST {"mode":"invalid"}` → `400 Bad Request`。**`P1-7`**：`START` 快捷菜单开启、`DOWN/RIGHT/LEFT` 切换与 `B` 退出零报错。 |
-| **项 5：P2 截图、相册、15 快捷键、Web 备份、SSH/PortMaster + PR #180/#173/#172** | **PARTIAL**（`P2-2` 默认组合键 FAIL，其余全 PASS） | **PR #180**：Web `/` `200 OK`（`309,473 B`），无暖色 Unslop 残留；**24/24 只读 GET API 全返回 `200 OK`**（含 `/api/collections/export?platform=fc` `32,800 B`、`/api/system/usb-mode`）。**`P2-2`**：① 15 项快捷键齐全（含 `screenshot`），`/api/prefs` 读写持久化往返正常；② 竖屏旋转仅保留 `关闭 / 逆时针 90°`；③ 临时改绑 `screenshot = short_press: l3` 成功保存 `/mnt/sdcard/Screenshots/sfc/超级玛利欧 耀西岛_1798689077.png`（`50,381 B`，合法 PNG 头 `89 50 4e 47 0d 0a 1a 0a`），`游戏与画面 -> 游戏截图相册` 进出无报错；④ **FAIL**：默认 `modifier_combo: down`（`HOME+DOWN` / `SELECT+DOWN`）未触发截图（详见下方复现步骤）。**`P2-3`**：`include_states=0` 导出有效 `.zip`（`19,054,374 B`，`330` 项，`Config=6`，`states=0`，`testzip()=None`）；`include_states=1` 导出有效 `.zip`（`40,646,747 B`，`398` 项，`Config=6`，`states=68`，`testzip()=None`）；恶意路径穿越包（`../evil_traversal.txt`、`Config/../../evil_traversal2.txt`）被 **`400 Bad Request`** 拦截且未写出越界文件；正常恢复 `POST /api/backup/import` → **`200 OK`** `{"ok":true,"restored_config":6,"restored_saves":324,"skipped":0}` 且 `fluxui` 无崩溃。**`P2-5`**：`/etc/init.d/dev` 已含 `/mnt/sdcard/authorized_keys` / `/boot/authorized_keys` / `BASEOS_BOOT` 导入 Dropbear（`chmod 600` + `/root/.ssh/authorized_keys` 软链）；`/usr/sbin/baseos-launch-portmaster` 可执行且含 `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=0` 与 `BASEOS_PORTMASTER_VOLUME`。**PR #173**：`/api/esde/preview` 与 `/api/esde/import` 空 JSON 均返回 `400 Bad Request`。**PR #172**：`/api/fxp/installed` `200 OK`（`{"items":[]}`），`/api/cores` `200 OK`。 |
-| **项 6：收尾清理、配置还原与 eMMC 终检** | **PASS** | 已删除 `/mnt/sdcard/Screenshots`、`/run/fluxui-bench-fps`、`/tmp/inj.sh`、`/tmp/fluxui_coldboot.log`、`/tmp/test_backup_*.zip`、`/tmp/evil_traversal.zip` 及 `Saves/fc/` 测试 `.state0`/`.undo`；已还原 `user.toml`、`play_stats.toml`、`cloud_sync.toml`、`audio.conf`、`led.conf`、`Saves/fc`、`Saves/gb`；重启 `fluxui`（`pid 16962`，无 `FLUXUI_BENCH_FPS`），日志零 `panic`/`error`/`stall:`。注：`Saves/sfc/超级玛利欧 耀西岛.srm` 因测试中 `HOME+DOWN` 意外触发 `SuspendHome` 而正常回写一次，后续启动时 CRC32 存档哈希保护正常拦截了旧 `.resume.state`（`dfe2e5ce -> 59071156`）。 |
-
-### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
-
-| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
-| :--- | :--- | :--- |
-| 初始基线（slot B） | `5392 852 223814 1854 0 0 0 0 0 3017 1854` | **`0 0 0 0`** |
-| OTA 前 | `5396 1233 224199 1867 0 0 0 0 0 3037 1867` | **`0 0 0 0`** |
-| OTA 后首启（slot A） | `4231 175 60002 830 0 0 0 0 0 1167 830` | **`0 0 0 0`** |
-| 二次冷启（slot A） | `4240 160 59274 812 0 0 0 0 0 1194 812` | **`0 0 0 0`** |
-| P1 非交互验证后 | `4278 227 62336 836 0 0 0 0 0 1227 836` | **`0 0 0 0`** |
-| 收尾终检 | `4402 369 73028 917 0 0 0 0 0 1394 917` | **`0 0 0 0`** |
-
-### 发现的问题 / 失败项复现步骤与跟进建议
-
-1. **【FAIL · `P2-2` 需修复】默认 `modifier_combo` 截图热键在游戏内未触发 `HotkeyCommand::Screenshot`**：
-   - **复现步骤**：在 `FC`（`FCEUmm`）或 `SFC`（`Snes9x 2010`）运行态，保持 `[hotkeys.screenshot] kind = "modifier_combo", key = "down"`（默认），向 `/dev/input/event4` 注入 `SELECT(314)+DOWN(545)` 或 `HOME(316)+DOWN(545)`（间隔 `80ms` 按下、保持 `250–600ms`），`/mnt/sdcard/Screenshots/` 未创建且无 `FluxUI screenshot failed:` 错误；`HOME+DOWN` 释放后因 `combo_consumed[HOME]` 仍为 `false` 反而触发 `SuspendHome` 退出游戏。临时改为 `modifier_combo: b` 注入 `HOME+B` 同样未触发并退出；改为 `short_press: l3` 注入 `L3(317)` 立即成功保存有效 PNG（`50,381 B`）。
-   - **对照**：同一 `evdev` 注入脚本下，`HOME+R1`（`quick_save`）、`SELECT+R1`（`quick_save`）、`SELECT+L1`（`quick_load`）、`HOME+UP`（`aspect_cycle`）均稳定触发。请上游排查 `FluxUI` 中 `HotkeyCommand::Screenshot` 的 `ModifierCombo` 匹配路径（`hotkeys.rs` / `ingame.rs`）。
-2. **【小优化 · `P0-3`】`power-quiesce.sh` 备份引导扇区偏移硬编码为 `6`**：`/dev/mmcblk1p4` BPB 显示 `backup_boot_sec=3`（当前 `sec=3 byte65=0x00`），而 `overlay/usr/share/baseos/power-quiesce.sh` 写死 `for _sector in 0 6; do`，建议改为从 BPB 偏移 `50` 动态读取备份引导扇区号。
-3. **【小观察 · `P1-6` / Web UI】**：`/api/system/usb-mode` 后端接口已就绪并返回 `200 OK`，但 `flux-web/src/assets/index.html` 中暂未提供 Web 端 USB 模式切换按钮/选择器（目前仅掌机端设置页有入口）。
-4. **【已跳过 · 留待人工抽空复核】**：按交接单第 3 节跳过 3 项纯物理/主观项——① S3 深度休眠拔线过夜功耗；② 3.5mm 耳机物理插拔 + 蓝牙听感与 `<=40%` 限幅体感；③ Level-2 设置标题 18px / Atelier Unslop 主题主观目视及 Ruffle Flash 物理 `HOME` 键实机退出（附注：本次误启动 `Bloxorz-翻滚方块.swf` 时 `evdev` 注入长按 `BACK` 亦未退出 `ruffle`，同 Run #534 观察 3）。
+  - GitHub Actions Run `#___`（`.aisupd` SHA-256：`___`）
+  - `FluxOS main @ ___`（slot **`B`** `committed`）
+  - `FluxUI main @ 8ee718e8`
+- **逐项实测明细**：待填（项 1 ~ 项 5 PASS/FAIL 与关键原始输出）
+- **eMMC `/sys/block/mmcblk0/stat` 全程写计数**：待填（需全程 `0 0 0 0`）
+- **遗留问题与跟进建议**：待填
