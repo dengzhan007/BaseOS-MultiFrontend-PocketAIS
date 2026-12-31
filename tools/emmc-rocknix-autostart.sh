@@ -124,12 +124,34 @@ for cheats_cand in "$BASEOS_MNT/Cheats" "$BASEOS_MNT/cheats"; do
   fi
 done
 
-# Optionally expose TF-card Bezels/ as a subfolder without shadowing stock overlays.
+# Optionally expose TF-card Bezels/ as a subfolder without shadowing stock overlays,
+# plus a tmpfs RetroArch-ready view (/storage/overlays/flux-bezels-ra) with
+# auto-generated .cfg + symlinks for every PNG (supports integer/<sys>/, fit/<sys>/,
+# and legacy <sys>/ without writing to TF card or eMMC).
 for bezels_cand in "$BASEOS_MNT/Bezels" "$BASEOS_MNT/bezels"; do
   if [ -d "$bezels_cand" ]; then
     mkdir -p /storage/overlays/flux-bezels 2>/dev/null || true
     if ! grep -q " /storage/overlays/flux-bezels " /proc/mounts 2>/dev/null; then
       mount --bind "$bezels_cand" /storage/overlays/flux-bezels 2>/dev/null || true
+    fi
+    mkdir -p /storage/overlays/flux-bezels-ra 2>/dev/null || true
+    if ! grep -q " /storage/overlays/flux-bezels-ra " /proc/mounts 2>/dev/null \
+      && mount -t tmpfs -o size=2M,mode=0755 tmpfs /storage/overlays/flux-bezels-ra 2>/dev/null; then
+      find "$bezels_cand" -type f \( -name '*.png' -o -name '*.PNG' \) 2>/dev/null | while IFS= read -r _png; do
+        _rel="${_png#"$bezels_cand"/}"
+        _dir="$(dirname "$_rel")"
+        _base="$(basename "$_rel")"
+        _stem="${_base%.*}"
+        _out="/storage/overlays/flux-bezels-ra"
+        [ "$_dir" != "." ] && _out="$_out/$_dir"
+        mkdir -p "$_out" 2>/dev/null || continue
+        ln -sf "/storage/overlays/flux-bezels/$_rel" "$_out/$_base" 2>/dev/null || true
+        if [ -f "${_png%.*}.cfg" ]; then
+          ln -sf "/storage/overlays/flux-bezels/${_rel%.*}.cfg" "$_out/$_stem.cfg" 2>/dev/null || true
+        else
+          printf 'overlays = 1\noverlay0_overlay = "%s"\noverlay0_full_screen = true\noverlay0_descs = 0\n' "$_base" > "$_out/$_stem.cfg" 2>/dev/null || true
+        fi
+      done
     fi
     break
   fi
