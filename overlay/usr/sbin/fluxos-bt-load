@@ -1,0 +1,46 @@
+#!/bin/sh
+# fluxos-bt-load -- Deferred Bluetooth stack bring-up for Pocket AIS (RK3562).
+# Unblocks rfkill Bluetooth, loads optional BT kernel modules (aic8800_btlpm / btusb),
+# prepares persistent /data/bluetooth pairing storage, and starts D-Bus + BlueZ
+# (bluetoothd) via systemctl so FluxUI's System Settings exposes Bluetooth Manager.
+set -u
+
+KVER="$(uname -r 2>/dev/null || echo 5.10.226)"
+MODDIR="/lib/modules/$KVER"
+
+# Ensure persistent pairing directory exists on /data (linked from /var/lib/bluetooth).
+mkdir -p /data/bluetooth /run/dbus 2>/dev/null || true
+
+# Unblock Bluetooth rfkill nodes (Rockchip rfkill-bt GPIO power/reset).
+for rf in /sys/class/rfkill/rfkill*; do
+	[ -r "$rf/type" ] || continue
+	if [ "$(cat "$rf/type" 2>/dev/null)" = "bluetooth" ]; then
+		echo 1 > "$rf/state" 2>/dev/null || true
+	fi
+done
+command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth 2>/dev/null || true
+
+# Load optional Bluetooth kernel modules when present.
+for mod in aic8800_btlpm btusb; do
+	[ -d "/sys/module/$mod" ] && continue
+	if [ -f "$MODDIR/$mod.ko" ]; then
+		insmod "$MODDIR/$mod.ko" 2>/dev/null || true
+	else
+		modprobe "$mod" 2>/dev/null || true
+	fi
+done
+
+# Start D-Bus system bus and BlueZ daemon (zero-cost no-op if already active).
+if [ -x /usr/sbin/systemctl ]; then
+	/usr/sbin/systemctl start bluetooth >/dev/null 2>&1 || true
+fi
+
+# Bring up any detected HCI adapter if still down (leaves radio policy to BlueZ).
+if command -v hciconfig >/dev/null 2>&1; then
+	for hci in /sys/class/bluetooth/hci*; do
+		[ -e "$hci" ] || continue
+		hciconfig "$(basename "$hci")" up 2>/dev/null || true
+	done
+fi
+
+exit 0
