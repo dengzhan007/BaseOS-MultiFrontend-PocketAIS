@@ -357,3 +357,67 @@
 
 1. 清理测试截图、`/tmp/mock_*` 及临时文件，确认 `fluxui` 正常常驻且日志零报错，复核 `/sys/block/mmcblk0/stat` 全程 **`0 0 0 0`**。
 2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **7.4 实机验收与 AISOS 只读取证回执**（含 Run #565 / Run #808 校验值、T1–T6 实测数据与结论、eMMC 终检表）。
+
+### 7.4 实机验收与 AISOS 只读取证回执（2026-12-31 · Antigravity 执行完成）
+
+- **总结论**：**5/6 项 PASS（T1 / T2 / T4 / T5 / T6），1 项 FAIL（T3：`P2-2` 默认 `modifier_combo: down` 截图热键在游戏内仍未触发，`HOME+DOWN` 仍误触发 `SuspendHome`；本次已通过矩阵排查将其进一步收敛至 `Down` / `Left` / `Right` 方向键 vs 正常工作的 `Up` / `R1` / `L3`）**。全程所有检查点 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格 **`0 0 0 0`**。
+- **第 0 步 · OTA 前现场取证**：
+  - 执行 OTA 前 ADB 直连正常，机台已重启且运行态正常（`uptime`: `07:43:57 up 8 min`, load `0.57, 0.62, 0.37`），未处于死机态。
+  - 现场快照：slot **`B`**（`067afc72`），`fluxui` PID `219` 处于 `wchan = hrtimer_nanosleep`；`/sys/fs/pstore/` 为空（无内核崩溃残留）；`dmesg` 末尾为正常 `AICWFDBG` Wi-Fi 连接 `CSCEC_5G` 与 `vcc3v3_lcd_n: disabling`；`/tmp/fluxui.log` 末尾正常（`boot_timing total=1288ms`、`FTP`/`SMB` 正常、`sleep: charging/USB power detected, using soft sleep to keep ADB connected`）。
+- **目标制品与对齐校验**：
+  - **FluxOS Run #565**（`52923913206`，`conclusion: success`，`main @ b2699504b260bb5e204192815e9bc48a1b0180e7`）：
+    - `.aisupd`：`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`132,505,600 B`，SHA-256 `4b866af5896c7cefd680d3308ecb9d99dd44e1ba7ce671f7f23492610ee205e0`，本机与机台一致）。
+    - OTA 结果：`slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`，`trial: none (committed)`，`version: 0.1.0-rk3562-alpha (b2699504b260bb5e204192815e9bc48a1b0180e7)`。
+  - **FluxUI Run #808**（`52923913402`，`conclusion: success`，`main @ e780438dbdfd17e6d7919a41a030a92a2aa3a0dc`）：
+    - `fluxui-pocket-ais.zip`（`32,884,146 B`，SHA-256 `68d748074920b1da9888608ecee00293fba382f64bd4e4f2b3fcdf30dec4779a`）。
+    - Run #565 已内置 Run #808 二进制：`/opt/fluxui/bin/fluxui`（`11,837,232 B`，SHA-256 **`e7c8482059b8ccfbad00b7528ad3095b2be0fc63f477ce498e53f55b53204506`**，与 Run #808 制品包完全一致，无需手动替换）。
+    - `/data/fluxui-override/` 确认保持为空。
+
+#### T1–T6 实测数据与结论表
+
+| 编号 | 验收项 | 结论 | 关键实测数据与证据 |
+| :--- | :--- | :--- | :--- |
+| **T1** | OTA `B → A`、`baseos-ledd.sock` `0660`、`baseos-emmc-roms-hook` 隔离验证 | **PASS** | ① `baseos-update status` 确认 slot **`A`** `committed`、`b2699504`。② `ls -la /run/baseos-led.sock` 为 **`srw-rw----`**（`stat` 权限 `660`）；`baseos-led status` 返回 `MODE=breath_g BRI=4 BOOT_CYCLE_MS=2500 VCC_LED=1 DAEMON=yes SOCK=/run/baseos-led.sock`。③ `sh -n /usr/sbin/baseos-emmc-roms-hook` 通过，含第 63 行 `mkdir /run/baseos-roms-hook.lock 2>/dev/null || exit 0` 与第 200 行 `) </dev/null >/tmp/baseos-roms-hook.log 2>&1 &`。④ 隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data` 实测：`install` (`rc=0`) → 幂等二次 `install` (`rc=0`) → `status` (`installed`, `rc=0`) → `uninstall` (`rc=0`) → `status` (`not-installed`, `rc=0`)，`autostart.sh` 完整还原为原内容；未触碰真实 `/dev/mmcblk0*`，测后已清理 `/tmp/mock_*`。 |
+| **T2** | 开机动态壁纸即刻呈现 + 后台延迟初始化防卡死（FluxUI #191） | **PASS** | 保持 `dynamic_bg_shader = "waves"`：OTA 首启 `boot-first-frame = 5.45s` / `boot_timing total=1274ms`（`DynamicBgShader 3ms (cache=hit)`、`OverlayShader 1ms (cache=hit)` 均在 `after_crossfade_or_present` 之前完成）；**二次冷启** `boot-first-frame = 3.45s`（vs Run #546 `3.00s`），`boot_timing uptime_start=2170ms uptime_ui=3450ms total=1289ms`（vs Run #546 `1261ms`，仅 +28ms），`ui_shader=8ms(hit)`、`DynamicBgShader 3ms (cache=hit)`（vs Run #546 `13ms`）、`OverlayShader 1ms (cache=hit)`（vs Run #546 `6ms`），均在 `after_crossfade_or_present` 前就绪。冷启后零 `panic`/`error`、零开机/待机 `FluxUI stall:`，`GET /api/prefs`（`200`, `3633 B`）、`/api/themes`（`200`, `360 B`）、`/api/wallpapers`（`200`, `385 B`）均正常。注：后续 T3 退出游戏瞬间记录到 2 条音频释放期 stall：`252ms (audio=179 ...)` 与 `330ms (audio=244 ...)`。 |
+| **T3** | `P2-2` 游戏内默认 `modifier_combo: down` 截图热键复验（FluxUI #190） | **FAIL** | 启动 `SFC`（`Snes9x 2010`, `超级玛利欧 耀西岛.sfc`）后确认日志输出 `FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }`。`POST /api/prefs/hotkeys/capture` 已验证 `/tmp/inj.sh` 对 `up`/`dn`/`lt`/`rt` 均正常触发（`elapsed_ms: 118–122ms`），`/dev/input/js0` 初始 18 键全 `0000`、`ABS_X/Y/RX/RY = 0000`（`ABS_Z/RZ = 0x8001`），`dpad_debounce = "off"`。矩阵实测：<br>• **默认 `modifier_combo: down` + `SELECT+DOWN(545)` / `HOME+DOWN(545)` / `SELECT+ABS_HAT0Y=1` / `HOME+ABS_HAT0Y=1` / `SELECT+ABS_Y=30000` / 慢速 `sel_dn(0.5s)+dn_dn(0.5s)+dn_up(0.3s)+sel_up`**：全部未生成截图，`HOME+DOWN` 仍误触发 `SuspendHome`（日志 `saved SRAM on suspend`）。<br>• **显式 `combo: {modifier: select, key: down}` + `SEL+DOWN`**：未触发。<br>• **`short_press: down` + `DN`**：未触发。<br>• **`modifier_combo: left(546)` + `SEL+LT`**：未触发。<br>• **`modifier_combo: right(547)` + `SEL+RT`**：未触发。<br>• **对照（全部 PASS，均写入合法 PNG 头 `89 50 4e 47 0d 0a 1a 0a`）**：`modifier_combo: r1`（`SEL+R1`, `40,065 B`）、`modifier_combo: l3`（`SEL+L3`, `39,524 B`）、`short_press: l3`（`L3`, `23,363 B`）、**`modifier_combo: up(544)`（`SEL+UP`, `57,318 B`）**。测后已还原 `screenshot = {"key":"down","kind":"modifier_combo"}` 并清理测试截图与 `state0`。 |
+| **T4** | Web UI `GET /` 零 400/404 控制台噪声与路径穿越安全（FluxUI #190） | **PASS** | `GET /favicon.ico` → `200 OK`（`image/svg+xml`, `166 B`）；`GET /api/ops/fs/list?root=sdcard&path=Sounds&optional=1` → `200 OK`（`{"entries":[],"exists":false,"path":"Sounds","root":"sdcard"}`）；`GET /api/ops/fs/download?root=sdcard&path=Sounds/preset.txt&optional=1` 与 `Bezels/viewport_align.txt&optional=1` 均返回 `204 No Content`。安全回归：`path=../../etc` 与 `path=../../etc/passwd` 仍严格返回 **`403`**。无头 Chromium（Edge Headless CDP `1280×960`）打开 `GET /` 并切至 `热键与操控`（`hasStudio: true, studioVisible: true, hotzones: 18, imgHrefLen: 9547`）：**`FAILED_4XX_5XX: 0`、`CONSOLE_ERRORS: 0`、`EXCEPTIONS: 0`**。 |
+| **T5** | GLES2 `GL_UNPACK_ALIGNMENT` 与 `packaging/baseos/` 退役核验（FluxUI #190） | **PASS** | Run #808 `fluxui-pocket-ais.zip` 条目检查确认 **`HAS launch.sh: False`**。游戏内运行、截图（`256×224`）及退出全程无 GL 报错与画面错位（`/tmp/fluxui.log` 零 `gl error`/`panic`/`fatal`）。 |
+| **T6** | 【只读取证】eMMC 双系统 AISOS 提示“找不到 TF 卡”的精确判定逻辑 | **PASS** | 全程严格只读（`mmcblk0p3` 原生 `ro` 挂载 `/run/emmc-boot`，`loop1` 原生 `ro` 挂载 `/run/emmc-sys`；`mmcblk0p4`/`p5` 以 `mount -t ext4 -o ro,noload` 挂载排查后已 `umount` 并删临时挂载点，终检写计数 **`0 0 0 0`**）。完整取证结论见下方专节。 |
+
+#### T6 专项只读取证结论：AISOS（`RGBox`）提示“找不到 TF 卡”精确根因
+
+- **系统与启动链确认**：
+  - `/run/emmc-boot/os-release`：`OS_NAME="AisOS"`, `OS_VERSION="1-9d1f78-20261205"`, `BUILD_BRANCH="RK3562_RG43APRO_RGBox"`。
+  - `/run/emmc-sys/usr/lib/systemd/system/rocknix-automount.service` → 执行 `/usr/bin/automount`（在 `autostart` 之前）。
+  - `/run/emmc-sys/usr/lib/systemd/system/rocknix-autostart.service` → 执行 `/usr/bin/autostart`（`Before=emustation.service weston.service`）。其第 72–79 行遍历执行 `/storage/.config/autostart/*` 并 `wait`——**因此 AISOS 确实会执行 `/storage/.config/autostart/00-baseos-roms.sh`**（未直接调用 `.config/autostart.sh`）。
+  - `/run/emmc-sys/usr/lib/autostart/quirks/platforms/RK3562/090-ui_service` 设置 `UI_SERVICE="weston.service"`；`/storage/.config/weston.ini` 配置 `[autolaunch] path=/usr/bin/start_rgbox.sh`，最终 `exec /usr/bin/RGBox`（AisRock 使用 EmulationStation，不经过 `RGBox` 的容量校验）。
+- **核心根因（反汇编 `/run/emmc-sys/usr/bin/RGBox` 定位）**：
+  1. **`is_sd_card_exist()`（`@0x470ca0`, `size=176`）** — 被 `0x42cc18`（失败后跳至 `0x42cdf4` 输出 **`SD CARD NOT FOUND` / `SD卡未找到`**）、`0x4367a8`、`0x449d54` 三处调用，判定顺序如下：
+     - `file_exists("/tmp/.roms_exist")` → 若存在直接返回 `1`（注：全镜像 `/run/emmc-sys` 搜索确认没有任何脚本创建该文件）；
+     - `file_exists("debug")` → 若存在直接返回 `1`；
+     - 调用 **`getDiskUsageSize("/storage/roms", buf, 128)`（`@0x45c620`）**：执行 `df '/storage/roms' 2>/dev/null | tail -1`，按 `%255s %llu %llu %llu %d%% %255s` 解析总 `1K-blocks` 并做 `(total << 10) >> 20` 换算为 **MB** 返回；随后执行 `cmp w0, #8; b.gt return_1`——**硬性要求 `/storage/roms` 所在文件系统总容量 `> 8 MB`**！
+  2. **直接触发条件**：FluxOS 现有 `tools/emmc-rocknix-autostart.sh` 第 63 行与 `overlay/usr/sbin/baseos-emmc-roms-hook` 挂载的是 **`mount -t tmpfs -o size=4M,mode=0755 tmpfs /storage/roms`**，且未创建 `/tmp/.roms_exist`！因此 `df '/storage/roms'` 报告总容量为 **`4 MB <= 8 MB`**，导致 `is_sd_card_exist()` 必然返回 `0`，`RGBox` 弹出“找不到 TF 卡 / SD 卡未找到”。
+  3. **附带影响点**：
+     - **`check_sd_card_space()`（`@0x471360`）**：调用 `statvfs("/storage/roms")` 计算 `f_bavail * f_frsize`，在 `size=4M` tmpfs 上可用空间同样只有 `<= 4 MB`（可能误伤下载/空间检查）。
+     - **第二处 `SD CARD NOT FOUND`（`@0x45543c`）**：调用 `0x45c4b0` 执行 `df -h '/storage/roms' | tail -1` 读取容量。
+     - **硬编码 `/dev/mmcblk1p1` 残留（次要）**：`/run/emmc-sys/usr/lib/autostart/common/001-setup:45` 与 `/run/emmc-sys/usr/bin/start_es.sh:25` 写死 `ntfs-3g -o rw /dev/mmcblk1p1 /storage/roms`；`/storage/.config/system/configs/system.cfg` 含 `system.gamesdevice=/dev/mmcblk1p1`；`RGBox` `@0x433160 → check_partition_format(@0x470d50)` 在手动检查 SD 卡格式时写死 `blkid /dev/mmcblk1p1`。
+- **修复建议（供下一轮一次性兼容 AisRock + AISOS 双系统）**：
+  - 在 `tools/emmc-rocknix-autostart.sh` 与 `overlay/usr/sbin/baseos-emmc-roms-hook` 完成 `/storage/roms` 挂载后追加 `touch /tmp/.roms_exist`（直接满足 `RGBox::is_sd_card_exist()` 首分支短路）；
+  - 并将 `mount -t tmpfs -o size=4M,mode=0755` 提升（例如 `size=64M`，使其即使不依赖 `/tmp/.roms_exist` 也满足 `total_MB > 8`；tmpfs 仅按实际元数据占用内存）；若需让 `RGBox` 下载/空间页反映真实 TF 卡剩余空间（8.6G），可进一步评估用 TF 根目录 bind mount 替代顶层 tmpfs。
+
+#### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| 第 0 步现场取证（slot B） | `4214 191 59994 830 0 0 0 0 0 1197 830` | **`0 0 0 0`** |
+| T6 只读取证前（slot B） | `4240 191 62442 849 0 0 0 0 0 1224 849` | **`0 0 0 0`** |
+| T6 只读取证 `umount` 后（slot B） | `4418 441 79078 1002 0 0 0 0 0 1600 1002` | **`0 0 0 0`** |
+| OTA 前（slot B） | `4563 501 122846 1319 0 0 0 0 0 2247 1319` | **`0 0 0 0`** |
+| OTA 后首启（slot A） | `4250 155 59994 862 0 0 0 0 0 1197 862` | **`0 0 0 0`** |
+| T2 二次冷启后（slot A） | `4216 149 59520 812 0 0 0 0 0 1184 812` | **`0 0 0 0`** |
+| T3–T5 完成及收尾终检（slot A） | `4242 153 61880 828 0 0 0 0 0 1230 828` | **`0 0 0 0`** |
+
+#### 收尾确认与附注
+- 已清理 `/mnt/sdcard/Screenshots`、`/mnt/sdcard/Saves/SFC/超级玛利欧 耀西岛.state0` 及 `.state0.png`、`/tmp/inj.sh`、`/tmp/fc_saves_bak`、`/tmp/mock_*`、`/tmp/t6_*` 并移除 `adb forward tcp:18080`。
+- 已确认 `hotkeys.screenshot` 还原为 `{"key":"down","kind":"modifier_combo"}`，`/data/fluxui-override/` 为空，`fluxui` PID `212` 正常常驻。
+- 附注：T3 中 `HOME+DOWN` 误触发退出并回写 `超级玛利欧 耀西岛.srm` 后，保存保护正常拦截了旧 `resume.state`（CRC32 `76b4dfbe -> 690024cb`）；`T3` 中 `Down` / `Left` / `Right` 均未触发而 `Up` / `R1` / `L3` 正常触发的精确差异已记录，待上游排查 `flux-app` 中 D-Pad/摇杆方向状态或事件映射。
