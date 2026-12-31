@@ -14,8 +14,8 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-- [ ] **断电冷开机 5 次与 Back 键进 eMMC 双系统复核（人工）**：软重启 10/10 自动化压测已 PASS（见 `docs/HANDOFF.md` 11.3），待人工补测 5 次物理断电冷开机与 1 次按住 Back 键主动进入 eMMC 双系统。
-- [ ] **3.5mm 耳机物理插拔音量终验（人工，P1-A）**：去蓝牙版 `baseos-rk817-audio`、扬声器通路及 `/api/prefs` 独立音量读写持久化已自动化 PASS（见 `docs/HANDOFF.md` 11.3），待人工物理插拔 3.5mm 耳机复核自动切换、首次 `<= 40%` 限幅与无音量跳变。
+- [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
+- [ ] **完善扬声器 / 耳机双通道独立音量记忆（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工确认音量不再跳变，但机台旧 `user.toml` 残留 `volume_speaker=30`/`volume_headphone=70` 导致插耳机恢复 `70%`；同时补齐 `FluxUI` `ingame.rs` 热插拔 `poll_audio_output_switch()` 与 OSD 通道标识，以及 `FluxOS` `baseos-rk817-audio` 的 `VOLUME_SPK`/`VOLUME_HP` 拆分持久化。
 - [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
 
@@ -24,6 +24,7 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 已知缺陷与核心体验
+- [ ] **「关于 FluxOS」弹窗改为单页大字垂直滚动并删除蓝底胶囊（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工反馈 2×2 布局信息过密字太小且 Logo 下方蓝色胶囊无意义，改为单页单列大字可上下滚动布局（`20–24px`），删除蓝底胶囊并补齐 `info_modal` `▲/▼` 滚动支持。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 编译与实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
 
 ### P3 · 中远期加分项
@@ -36,6 +37,7 @@
 ## ✅ 已做且已实机验收（已完成归档）
 
 ### FluxOS Run #618 + U-Boot Run #112 + FluxUI Run #832 联合实机验收批次（2026-12-31，T1–T6 自动化 PASS，eMMC `0 0 0 0`）
+- [x] **物理断电冷开机复核（人工，2027-01-01）**：用户实机确认「开机没问题」，软重启 10/10 与断电冷开机均稳定进入 TF 卡 FluxOS。
 - [x] **T1 · 双层刷入、去蓝牙彻底清理与零冷启回退**（`FluxOS` PR #228 `c3f61d9c` + `FluxUI` PR #200 `2ceafac6`）：OTA `B → A` `committed`、U-Boot Run #112 `rk3562-uboot-16m.bin` 仅写 TF 卡 `/dev/mmcblk1`（`seek=64`，回读 SHA-256 一致），`/opt/fluxui/bin/fluxui` 与 Run #832 一致且 `/data/fluxui-override/` 为空；`lsmod` 仅剩 `aic8800_fdrv`/`aic8800_bsp`，蓝牙服务/文件/配置已清空（含遗留空目录 `/data/bluetooth/`），Wi-Fi `ping` `0%` 丢包、`aicwf_dbg_level=1`。
 - [x] **T2 · 软重启 10/10 自动化压测 PASS**：10 次 `adb shell reboot` 100% 进 TF 卡 FluxOS（含 #7 `sdr104,198,338` 相位重调后稳态恢复未误入 eMMC），`boot-frontend-exec = 0.93–1.00s`、`boot-first-frame = 2.46–2.52s`，全程 eMMC `0 0 0 0`。（5 次物理断电冷启 + Back 键进 eMMC 留待人工补充。）
 - [x] **T3 · FluxUI 四项界面与交互自动化验证 PASS**：二进制含新「关于 FluxOS」/设置分组/云存档未配置/START 三段分组文案且零 `volume_bt`/`bluetooth`；实机 `evdev` 遍历全流程零 `stall:`/零 `panic`/零真实错误（视觉排版可选人工复核）。
