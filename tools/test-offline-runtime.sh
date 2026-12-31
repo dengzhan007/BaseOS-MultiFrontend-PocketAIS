@@ -230,3 +230,17 @@ if BASEOS_SYS_BLOCK="$MOCK_SYS" "$PARTDEV" nonexistent /dev/mmcblk0p1 >/dev/null
   exit 1
 fi
 echo "baseos-partdev tests OK"
+
+echo "=== 9. Verify eMMC zero-write blkid/noload guard & BT packaging ==="
+for s in "$HERE/overlay/usr/sbin/baseos-emmc-roms-hook" "$HERE/overlay/usr/sbin/baseos-wifi-load" "$HERE/overlay/usr/sbin/baseos-emmc-bridge"; do
+  if grep -q 'blkid -s TYPE -o value' "$s"; then
+    echo "$s must not use BusyBox-incompatible 'blkid -s TYPE -o value'" >&2
+    exit 1
+  fi
+  grep -q 'ro,noload' "$s"
+done
+sh -n "$HERE/overlay/usr/sbin/baseos-emmc-roms-hook"
+sh -n "$HERE/overlay/usr/sbin/baseos-wifi-load"
+sh -n "$HERE/overlay/usr/sbin/fluxos-bt-load"
+sh -n "$HERE/overlay/usr/sbin/systemctl"
+echo "eMMC noload & BT scripts syntax OK"
