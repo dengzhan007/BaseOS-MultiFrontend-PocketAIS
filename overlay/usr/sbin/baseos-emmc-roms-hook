@@ -1,11 +1,11 @@
 #!/bin/sh
-# baseos-emmc-roms-hook -- Manage the optional ROCKNIX-lineage eMMC autostart hook
+# fluxos-emmc-roms-hook -- Manage the optional ROCKNIX-lineage eMMC autostart hook
 # that lets stock eMMC OS (AISOS / AisRock / AURKNIX / ROCKNIX / JELOS) read ROMs
 # and BIOS from this Pocket AIS TF card (strictly matching LABEL=BASEOS-AIS).
 #
 # Safety guarantees:
 #   - Default policy is zero-write to eMMC until the user confirms on first setup
-#     (or explicitly invokes `baseos-emmc-roms-hook install`).
+#     (or explicitly invokes `fluxos-emmc-roms-hook install`).
 #   - ONLY writes to the eMMC writable STORAGE partition
 #     (.config/autostart/00-baseos-roms.sh and legacy .config/autostart.sh);
 #     NEVER touches eMMC bootloader, GPT, or read-only SYSTEM partition.
@@ -13,11 +13,11 @@
 #     clearly tagged BEGIN/END markers for clean idempotent install & uninstall.
 #
 # Usage:
-#   baseos-emmc-roms-hook status
-#   baseos-emmc-roms-hook explain
-#   baseos-emmc-roms-hook install
-#   baseos-emmc-roms-hook uninstall
-#   baseos-emmc-roms-hook prompt-first-boot [--choice yes|no]
+#   fluxos-emmc-roms-hook status
+#   fluxos-emmc-roms-hook explain
+#   fluxos-emmc-roms-hook install
+#   fluxos-emmc-roms-hook uninstall
+#   fluxos-emmc-roms-hook prompt-first-boot [--choice yes|no]
 set -eu
 
 MARK_BEGIN="# >>> BASEOS-AIS-TF-ROMS >>>"
@@ -46,7 +46,7 @@ print_explanation() {
   [不安装]
     - 保持对内置 eMMC 零写入。
     - 按住 Back 键仍可正常进入原系统，但原系统不会自动挂载本卡 BASEOS-AIS 分区
-      中的游戏（之后仍可随时通过控制中心或 baseos-emmc-roms-hook install 开启）。
+      中的游戏（之后仍可随时通过系统设置或 fluxos-emmc-roms-hook install 开启）。
 EOF
 }
 
@@ -323,10 +323,10 @@ do_status() {
 
 do_install() {
   if ! check_supported_emmc; then
-    echo "baseos-emmc-roms-hook: eMMC is not a supported ROCKNIX-lineage OS; skipping." >&2
+    echo "fluxos-emmc-roms-hook: eMMC is not a supported ROCKNIX-lineage OS; skipping." >&2
     return 1
   fi
-  mount_emmc_storage || { echo "baseos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
+  mount_emmc_storage || { echo "fluxos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
   mkdir -p "$ACTIVE_STORAGE/.config/autostart"
 
   # 1. Primary hook for AISOS / ROCKNIX (/usr/bin/autostart runs .config/autostart/*).
@@ -354,15 +354,15 @@ do_install() {
   mkdir -p "$DATA_DIR"
   echo "installed" > "$PROMPT_FLAG"
   rm -f "$PENDING_FLAG" 2>/dev/null || true
-  echo "baseos-emmc-roms-hook: installed into eMMC .config/autostart/00-baseos-roms.sh (LABEL=BASEOS-AIS)"
+  echo "fluxos-emmc-roms-hook: installed into eMMC .config/autostart/00-baseos-roms.sh (LABEL=BASEOS-AIS)"
 }
 
 do_uninstall() {
   if ! check_supported_emmc; then
-    echo "baseos-emmc-roms-hook: eMMC is not a supported ROCKNIX-lineage OS." >&2
+    echo "fluxos-emmc-roms-hook: eMMC is not a supported ROCKNIX-lineage OS." >&2
     return 1
   fi
-  mount_emmc_storage || { echo "baseos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
+  mount_emmc_storage || { echo "fluxos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
   removed=0
   dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
   if [ -f "$dropin" ]; then
@@ -378,10 +378,10 @@ do_uninstall() {
     removed=1
   fi
   if [ "$removed" -eq 0 ]; then
-    echo "baseos-emmc-roms-hook: not installed"
+    echo "fluxos-emmc-roms-hook: not installed"
     return 0
   fi
-  echo "baseos-emmc-roms-hook: uninstalled from eMMC .config/autostart"
+  echo "fluxos-emmc-roms-hook: uninstalled from eMMC .config/autostart"
 }
 
 do_prompt_first_boot() {
@@ -418,10 +418,10 @@ do_prompt_first_boot() {
     no|n|N)
       echo "skipped" > "$PROMPT_FLAG"
       rm -f "$PENDING_FLAG" 2>/dev/null || true
-      echo "baseos-emmc-roms-hook: skipped (eMMC untouched; run 'baseos-emmc-roms-hook install' anytime)."
+      echo "fluxos-emmc-roms-hook: skipped (eMMC untouched; run 'fluxos-emmc-roms-hook install' anytime)."
       ;;
     *)
-      echo "usage: baseos-emmc-roms-hook prompt-first-boot [--choice yes|no]" >&2
+      echo "usage: fluxos-emmc-roms-hook prompt-first-boot [--choice yes|no]" >&2
       return 2
       ;;
   esac
@@ -434,7 +434,7 @@ case "${1:-}" in
   uninstall) do_uninstall ;;
   prompt-first-boot) shift; do_prompt_first_boot "$@" ;;
   *)
-    echo "usage: baseos-emmc-roms-hook {status|explain|install|uninstall|prompt-first-boot [--choice yes|no]}" >&2
+    echo "usage: fluxos-emmc-roms-hook {status|explain|install|uninstall|prompt-first-boot [--choice yes|no]}" >&2
     exit 2
     ;;
 esac
