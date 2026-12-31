@@ -731,3 +731,96 @@
 2. 在 `dengzhan007/FluxOS` 新建分支并提 PR：
    - 在本节下方追加 **9.4 实机验收回执**（含 Run #581 / Run #816 校验值、T1–T3 实测数据与结论、eMMC 全程终检表）；
    - 同步更新 `dengzhan007/FluxOS/docs/TODO.md`，将本次自动化验收通过的条目勾选/归档（人工复核项如真机刷新原系统共用脚本仍保留在待人工项中）。
+
+### 9.4 实机验收回执（2026-12-31 · Antigravity 执行完成）
+
+- **总结论**：**3/3 项自动化验收全部完成（T1 PASS / T2 PASS / T3 PASS）**，并同步定位并临时恢复用户反馈的 **SMB 网页端启动异常**（见下方附注）。
+- **硬件安全终检**：OTA 前、`adb push` 前、OTA 后首启、T2 二次冷启、T3 隔离验证前/后及收尾终检共 **7 个检查点**，`/sys/block/mmcblk0/stat` 第 5–8 列写计数全程严格保持 **`0 0 0 0`**；未对真实 eMMC 执行 `baseos-emmc-roms-hook install`。
+
+#### 目标制品与对齐校验
+
+| 制品 / 路径 | 大小 (B) | SHA-256 | 对齐状态 |
+| :--- | ---: | :--- | :--- |
+| FluxOS Run #581 (`52944676365`, `31fd16e1bf535e4862f89b8f72f6756bd2d8ff85`) `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` | `132,495,360` | `52d4b416e507301029d8b50e0c00a6ff0b4b8de41616c3df76df7b69e2422ed8` | 本机与机台一致；`B → A` OTA 完成 |
+| FluxUI Run #816 (`52943605948`, `7f255a34f4be81bb6eef655549c7fa11acdd88bf`) `fluxui-pocket-ais.zip` | `32,886,994` | `002e44ba4afeeda6c4d29087a608d85f80671ab15bc9fa7337b349bcda738dcf` | `conclusion: success` |
+| Run #816 解包 `fluxui/bin/fluxui` | `11,837,232` | `0db67f0f81f78cdbf2c3cfaada1d16ac91d3f316e477b7f6dc2af0bd88a2db16` | 与 Run #581 内置一致 |
+| 机台 `/opt/fluxui/bin/fluxui`（OTA 后） | `11,837,232` | `0db67f0f81f78cdbf2c3cfaada1d16ac91d3f316e477b7f6dc2af0bd88a2db16` | **完全一致**，无需替换 |
+| 机台 `/data/fluxui-override/` | — | — | 确认保持为空 |
+
+- **`baseos-update status`（OTA 后）**：
+  - `version: 0.1.0-rk3562-alpha (31fd16e1bf535e4862f89b8f72f6756bd2d8ff85)`
+  - `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+
+#### T1 · OTA `B → A` 升级、制品对齐与 `aic8800_fdrv` 静音核验（PASS）
+
+- **`baseos-wifi-load` 参数核对**：第 91/182 行已传 `aicwf_dbg_level=1`，第 92–93/183–184/190–191 行写入 `/sys/module/aic8800_fdrv*/parameters/aicwf_dbg_level`。
+- **运行时参数实测**：`cat /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` = **`1`**（OTA 前为 `1039`）。
+- **`dmesg` `AICWFDBG(LOGDEBUG)` 统计**：OTA 前 **`135`** 条 → OTA 后 **`5`** 条（**`aic8800_fdrv` 为 0 条**；剩余 5 条均来自 `t = 6.85–8.48s` 阶段 `aic8800_bsp` BT 补丁解包，早于 `t = 9.53s` 加载 `aic8800_fdrv`）：
+  ```text
+  [    6.852232] AICWFDBG(LOGDEBUG) aicbt_patch_info_unpack head_t->len:6 base_len:4
+  [    6.852236] AICWFDBG(LOGDEBUG) aicbt_patch_info_unpack memcpy_len:5
+  [    6.852241] AICWFDBG(LOGDEBUG) aicbt_patch_info_unpack adid_addrinf:1e7818 addr_adid:201940
+  [    6.852245] AICWFDBG(LOGDEBUG) aicbt_patch_info_unpack id:0 addr:20b43c
+  [    8.481255] AICWFDBG(LOGDEBUG) aicbt_ext_patch_data_load ext_patch_file_name:fw_patch_8800d80_u02_ext0.bin ext_patch_id:0 ext_patch_addr:20b43c
+  ```
+- **Wi-Fi 连通性**：`wlan0` 状态 `UP`，IP `192.168.10.110/24`，`ping -c 2 -W 2 192.168.10.1` **`0%` 丢包**（`min/avg/max = 2.519/3.714/4.909 ms`）。
+- **OTA 耗时与日志**：`baseos-update apply` 用时约 `1m42s`（`uImage.lz4` `7,634,140 B` 校验提交并自动重启）；首次冷启 `5.89 Startup: 1.17 s before Linux, 1.88 s Linux to menu, 3.04 s total (FluxOS)`，`update: update to 0.1.0-rk3562-alpha confirmed`。
+
+#### T2 · 动态壁纸全转场无缝衔接（`FluxUI` #195）+ 热键诊断日志清理（`FluxUI` #194）（PASS）
+
+- **1. 二次冷启淡入**：
+  - `baseos-boot.log`：`4.72 Startup: 0.96 s Linux to menu (FluxOS)`
+  - `FluxUI boot_timing`：`uptime_start=1170ms uptime_ui=2510ms total=1350ms (pre_ui=17ms fb0=40ms sdl=832ms canvas=238ms state=2ms assets=0ms audio=0ms sys_web=3ms first_render=22ms crossfade=191ms first_present=0ms)`
+  - `FluxUI boot_timing_detail`：`ui_shader=11ms(hit) ui_tex=4ms preupload=237ms first_render=22ms (theme=editorial-dark mode=classic ...)`
+  - `DynamicBgShader` 在首帧淡入期间（`t=2.350s` `after_crossfade_first_swap` 与 `t=2.514s` `after_crossfade_or_present` 之间）加载：`FluxUI GPU: lazy DynamicBgShader loaded in 3ms (cache=hit)`；`OverlayShader loaded in 5ms (cache=hit)`。对照基线：Run #546 `1261ms` / `3.00s`、Run #565 `1289ms` / `3.45s`，带动态壁纸实时合成淡入仅增加 ~60–90ms 且无黑屏/重建。
+  - 注：当前机台 `user.toml` 保持 `dynamic_bg_shader = null`（由 `editorial-dark` 默认启用程序化 `DynamicBgShader`）。
+- **2. 进出游戏与 `HOME` 挂起回主界面**：
+  - 依次实测 `GBC`（`S 桑塔.gbc` 正常退出并回写 `resume.state` `59,626 B` + SRAM `8,192 B`）、`FBNEO`（`sfiii3.zip` 启动、截图、`HOME` 短按挂起回 UI → `/api/status` 返回 `"suspended_game": "sfiii3"`）、`SFC`（`超级玛利欧 耀西岛.sfc` 启动与 `BACK` 长按正常退出并回写 `resume.state` `827,465 B` + SRAM `32,768 B`）。
+  - **PR #194 日志清理核验**：在 `sfiii3.zip` 运行态注入 `SELECT`、`SELECT+UP` 与 `SELECT+DOWN` 连续高频触发并生成有效 PNG（`/mnt/sdcard/Screenshots/fbneo/sfiii3_1798715109.png`，`88,408 B`，魔数 `89 50 4e 47 0d 0a 1a 0a`，`384x224`）后，全量 `/tmp/fluxui.log` 统计：
+    - `FluxUI hotkeys:` 临时诊断行 = **`0`**（已完全清理）；
+    - `FluxUI ingame: hotkeys` 启动单行汇总 = **`3`**（保留正常）。
+  - **异常与性能审计（`/tmp/fluxui.log` 全量）**：
+    - `panic=0`、`fatal=0`、`segfault=0`、`GL error=0`、`GL_INVALID=0`、`DynamicBgShader` 加载次数 **`1`**（全程无重建）；排除离线 SNTP 解析错误后无其它 `error`。
+    - **观察项**：退出 `SFC`（`Snes9x 2010`）回 UI 时记录 1 条 `FluxUI stall: 264ms (audio=220 prefs=0 perf=0 render=26 swap=16 poll=0 queued_actions=0)`（耗时主要在 ALSA 音频切换 `220ms`，非渲染/壁纸路径）。
+- **3. 软休眠唤醒**：
+  - 临时将 `sleep_timeout_secs` 设为 `15`（测后已还原为 `180` 并通过 `/api/prefs` 复核）：背光 `204` → `t=9s` `bl=0`，日志记录 `FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected`（未进 S3 深度休眠，ADB 全程在线）。
+  - 注入 `A` 键唤醒后背光立即恢复 `204`，零报错、无 shader 重建。
+
+#### T3 · 原系统遮罩自动 `.cfg` 脚本隔离与功能干跑验证（PASS）
+
+- **语法与关键内容**：`sh -n /usr/sbin/baseos-emmc-roms-hook` `HOOK_SH_N_RC=0`；确认包含 `/storage/overlays/flux-bezels-ra`、`size=2M,mode=0755`、`overlay0_overlay`、`ln -sf "/storage/overlays/flux-bezels/${_rel%.*}.cfg"`。
+- **隔离生命周期**（`BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data`，预置 `autostart.sh` 为 `echo orig_autostart`）：
+  1. `install` 成功，生成 `00-baseos-roms.sh` 与 `autostart.sh` 均包含 `/storage/overlays/flux-bezels-ra` 且 `sh -n` 通过；
+  2. `status` = `installed`；
+  3. `uninstall` 成功，`status` = `not-installed`，`autostart.sh` 完整还原为 `#!/bin/sh\necho orig_autostart`。
+- **遮罩 `.cfg` 生成干跑**（提取脚本原样生成片段执行于 `/tmp/mock_bezels_src` → `/tmp/mock_bezels_ra`）：
+  - 裸 PNG 3 项（`integer/gba/gba.png`、`fit/gb/gb.png`、`ps1/ps1.png`）：均生成普通 `.cfg` 文件（含 `overlays = 1`、`overlay0_overlay = "<file>.png"`、`overlay0_full_screen = true`、`overlay0_descs = 0`）及指向源 PNG 的符号链接。
+  - 手工配置项（`fit/sfc/custom.png` + `fit/sfc/custom.cfg`）：`custom.cfg` 为符号链接指向源文件，完整保留 `# manual custom bezel cfg` 与 `overlay0_opacity = 0.75`，未被覆盖。
+  - 源目录零污染：`cmp` 对比干跑前后文件树完全一致（`SRC_DIR_ZERO_POLLUTION=OK`）。
+
+#### 附注：用户反馈「SMB 网页端启动异常」根因定位（已复现，建议下轮修复）
+
+- **现象**：在 Run #573 与 Run #581 刚开机后访问 Web `:8080`，`GET /api/system/services` 均返回 `"smb": { "enabled": true, "running": false, "error": "eMMC smbd not found", "url": "\\\\127.0.0.1\\FluxOS" }`。
+- **根因**：
+  1. **开机竞态**：`FluxUI` 启动后台线程早期（`t ≈ 2.7s`）调用 `reconcile_smb` → `baseos-emmc-bridge mount` 时，`/run/emmc-sys/usr/sbin/smbd` 尚未就绪（`baseos-emmc-bridge` 无并发锁且早期可能与 eMMC/`loop` 未就绪撞车）；待系统启动完成后实测 `/run/emmc-sys/usr/sbin/smbd` 正常存在（`Version 4.21.0`）。
+  2. **错误缓存无重试**：`crates/flux-web/src/services.rs` 记录 `st.smb_error` 后无自动重试，`GET /api/system/services` 仅返回旧缓存状态。
+  3. **附带发现**：`/api/status` 与 `/api/system/services` 的 `lan_ip` 同样缓存了开机初期的 `127.0.0.1`（当前 `wlan0` 实际为 `192.168.10.110`）。
+- **验证恢复**：待系统就绪后调用 `POST /api/system/services {"smb_enabled":true}`，`smbd 4.21.0` 立即在端口 `445` 正常启动（`running: true`、零报错，eMMC 仍严格 `0 0 0 0`）。
+
+#### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| OTA 前初检（slot B） | `3895 145 13276 591 0 0 0 0 0 727 591` | **`0 0 0 0`** |
+| SMB 重测前/后（slot B） | `4276 227 62188 906 0 0 0 0 0 1374 906` → `4294 232 64716 924 0 0 0 0 0 1410 924` | **`0 0 0 0`** |
+| `adb push` 与 `baseos-update apply` 前（slot B） | `4294 232 64716 924 0 0 0 0 0 1410 924` | **`0 0 0 0`** |
+| OTA 后首启（slot A） | `3867 145 12320 581 0 0 0 0 0 690 581` | **`0 0 0 0`** |
+| T2 二次冷启（slot A） | `3862 147 12532 584 0 0 0 0 0 700 584` | **`0 0 0 0`** |
+| T3 隔离验证前/后（slot A） | `3933 155 17276 622 0 0 0 0 0 794 622` | **`0 0 0 0`** |
+| 收尾终检（slot A） | `3933 155 17276 622 0 0 0 0 0 794 622` | **`0 0 0 0`** |
+
+#### 收尾确认
+- 已清理 `/tmp/mock_emmc_storage`、`/tmp/mock_baseos_data`、`/tmp/mock_bezels_src`、`/tmp/mock_bezels_ra`、`/tmp/mock_bezels_before.txt`、`/tmp/mock_bezels_after.txt`、`/tmp/mock_gen_snippet.sh`、`/tmp/inj.sh`、`/tmp/verify_t3.sh`、`/tmp/user.toml.bak`、`/mnt/sdcard/Screenshots` 并移除 `adb forward tcp:18080`。
+- 确认 `fluxui` PID `217` 正常常驻、`/data/fluxui-override/` 为空、`user.toml` 与 `/api/prefs` 均为 `sleep_timeout_secs = 180`、`aicwf_dbg_level = 1`、slot **`A`** `committed`（`31fd16e1`）。
