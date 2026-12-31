@@ -79,7 +79,7 @@ emit_hook_block() {
   fi
 
   _roms=""
-  for _c in "$_mnt/Roms" "$_mnt/roms"; do
+  for _c in "$_mnt/Roms" "$_mnt/roms" "$_mnt/Games" "$_mnt/games"; do
     [ -d "$_c" ] && { _roms="$_c"; break; }
   done
   [ -n "$_roms" ] || exit 0
@@ -150,6 +150,40 @@ emit_hook_block() {
       mkdir -p /storage/overlays/flux-bezels 2>/dev/null || true
       grep -q ' /storage/overlays/flux-bezels ' /proc/mounts 2>/dev/null \
         || mount --bind "$_bz" /storage/overlays/flux-bezels 2>/dev/null || true
+      break
+    fi
+  done
+
+  for _sv in "$_mnt/Saves" "$_mnt/saves"; do
+    if [ -d "$_sv" ]; then
+      for _sd in "$_sv"/*; do
+        [ -d "$_sd" ] || continue
+        _sname="${_sd##*/}"
+        _slow="$(printf '%s' "$_sname" | tr 'A-Z' 'a-z')"
+        _bind_dir "$_sd" "saves/$_slow"
+        _bind_dir "$_sd" "savestates/$_slow"
+        case "$_slow" in
+          fc) _bind_dir "$_sd" "saves/nes"; _bind_dir "$_sd" "savestates/nes" ;;
+          sfc) _bind_dir "$_sd" "saves/snes"; _bind_dir "$_sd" "savestates/snes" ;;
+          md) _bind_dir "$_sd" "saves/megadrive"; _bind_dir "$_sd" "savestates/megadrive" ;;
+          ps|ps1) _bind_dir "$_sd" "saves/psx"; _bind_dir "$_sd" "savestates/psx" ;;
+          dc) _bind_dir "$_sd" "saves/dreamcast"; _bind_dir "$_sd" "savestates/dreamcast" ;;
+          gg) _bind_dir "$_sd" "saves/gamegear"; _bind_dir "$_sd" "savestates/gamegear" ;;
+          pce) _bind_dir "$_sd" "saves/pcengine"; _bind_dir "$_sd" "savestates/pcengine" ;;
+          pcecd) _bind_dir "$_sd" "saves/pcenginecd"; _bind_dir "$_sd" "savestates/pcenginecd" ;;
+          ss) _bind_dir "$_sd" "saves/saturn"; _bind_dir "$_sd" "savestates/saturn" ;;
+          sms) _bind_dir "$_sd" "saves/mastersystem"; _bind_dir "$_sd" "savestates/mastersystem" ;;
+          ws) _bind_dir "$_sd" "saves/wonderswan"; _bind_dir "$_sd" "savestates/wonderswan" ;;
+          wsc) _bind_dir "$_sd" "saves/wonderswancolor"; _bind_dir "$_sd" "savestates/wonderswancolor" ;;
+          pico|pico8) _bind_dir "$_sd" "saves/pico-8"; _bind_dir "$_sd" "savestates/pico-8" ;;
+          a2600) _bind_dir "$_sd" "saves/atari2600"; _bind_dir "$_sd" "savestates/atari2600" ;;
+          a7800) _bind_dir "$_sd" "saves/atari7800"; _bind_dir "$_sd" "savestates/atari7800" ;;
+          lynx) _bind_dir "$_sd" "saves/atarilynx"; _bind_dir "$_sd" "savestates/atarilynx" ;;
+        esac
+      done
+      mkdir -p /storage/.config/retroarch/saves/TF-Saves 2>/dev/null || true
+      grep -q ' /storage/.config/retroarch/saves/TF-Saves ' /proc/mounts 2>/dev/null \
+        || mount --bind "$_sv" /storage/.config/retroarch/saves/TF-Saves 2>/dev/null || true
       break
     fi
   done

@@ -34,9 +34,9 @@ if [ -z "$BASEOS_MNT" ]; then
     || exit 0
 fi
 
-# Locate Roms directory (FAT32 is case-insensitive; handle both Roms and roms).
+# Locate Roms directory (handle both canonical Roms/ and legacy expand-storage Games/).
 ROMS_SRC=""
-for cand in "$BASEOS_MNT/Roms" "$BASEOS_MNT/roms"; do
+for cand in "$BASEOS_MNT/Roms" "$BASEOS_MNT/roms" "$BASEOS_MNT/Games" "$BASEOS_MNT/games"; do
   if [ -d "$cand" ]; then
     ROMS_SRC="$cand"
     break
@@ -116,6 +116,44 @@ for bezels_cand in "$BASEOS_MNT/Bezels" "$BASEOS_MNT/bezels"; do
     mkdir -p /storage/overlays/flux-bezels 2>/dev/null || true
     if ! grep -q " /storage/overlays/flux-bezels " /proc/mounts 2>/dev/null; then
       mount --bind "$bezels_cand" /storage/overlays/flux-bezels 2>/dev/null || true
+    fi
+    break
+  fi
+done
+
+# Optionally expose TF-card Saves/ into /storage/roms/{saves,savestates} (with platform
+# aliases matching Roms/) and /storage/.config/retroarch/saves/TF-Saves without modifying
+# stock eMMC saves or retroarch.cfg.
+for saves_cand in "$BASEOS_MNT/Saves" "$BASEOS_MNT/saves"; do
+  if [ -d "$saves_cand" ]; then
+    for sd in "$saves_cand"/*; do
+      [ -d "$sd" ] || continue
+      sname="${sd##*/}"
+      slow="$(printf '%s' "$sname" | tr 'A-Z' 'a-z')"
+      bind_dir "$sd" "saves/$slow"
+      bind_dir "$sd" "savestates/$slow"
+      case "$slow" in
+        fc) bind_dir "$sd" "saves/nes"; bind_dir "$sd" "savestates/nes" ;;
+        sfc) bind_dir "$sd" "saves/snes"; bind_dir "$sd" "savestates/snes" ;;
+        md) bind_dir "$sd" "saves/megadrive"; bind_dir "$sd" "savestates/megadrive" ;;
+        ps|ps1) bind_dir "$sd" "saves/psx"; bind_dir "$sd" "savestates/psx" ;;
+        dc) bind_dir "$sd" "saves/dreamcast"; bind_dir "$sd" "savestates/dreamcast" ;;
+        gg) bind_dir "$sd" "saves/gamegear"; bind_dir "$sd" "savestates/gamegear" ;;
+        pce) bind_dir "$sd" "saves/pcengine"; bind_dir "$sd" "savestates/pcengine" ;;
+        pcecd) bind_dir "$sd" "saves/pcenginecd"; bind_dir "$sd" "savestates/pcenginecd" ;;
+        ss) bind_dir "$sd" "saves/saturn"; bind_dir "$sd" "savestates/saturn" ;;
+        sms) bind_dir "$sd" "saves/mastersystem"; bind_dir "$sd" "savestates/mastersystem" ;;
+        ws) bind_dir "$sd" "saves/wonderswan"; bind_dir "$sd" "savestates/wonderswan" ;;
+        wsc) bind_dir "$sd" "saves/wonderswancolor"; bind_dir "$sd" "savestates/wonderswancolor" ;;
+        pico|pico8) bind_dir "$sd" "saves/pico-8"; bind_dir "$sd" "savestates/pico-8" ;;
+        a2600) bind_dir "$sd" "saves/atari2600"; bind_dir "$sd" "savestates/atari2600" ;;
+        a7800) bind_dir "$sd" "saves/atari7800"; bind_dir "$sd" "savestates/atari7800" ;;
+        lynx) bind_dir "$sd" "saves/atarilynx"; bind_dir "$sd" "savestates/atarilynx" ;;
+      esac
+    done
+    mkdir -p /storage/.config/retroarch/saves/TF-Saves 2>/dev/null || true
+    if ! grep -q " /storage/.config/retroarch/saves/TF-Saves " /proc/mounts 2>/dev/null; then
+      mount --bind "$saves_cand" /storage/.config/retroarch/saves/TF-Saves 2>/dev/null || true
     fi
     break
   fi

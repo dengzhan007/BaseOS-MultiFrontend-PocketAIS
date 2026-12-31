@@ -10,7 +10,12 @@
 set -eu
 
 EMMC="/dev/mmcblk0"
-BACKUP_DIR="/mnt/mmc/baseos-backup"
+if [ -d "/mnt/sdcard" ]; then
+  TF_MOUNT="/mnt/sdcard"
+else
+  TF_MOUNT="/mnt/mmc"
+fi
+BACKUP_DIR="$TF_MOUNT/baseos-backup"
 SPL_SEEK=64
 SPL_COUNT=16320  # sectors 64..16383 (8 MiB minus 32 KiB)
 
@@ -26,7 +31,7 @@ EOF
 
 require_env() {
   [ -b "$EMMC" ] || { echo "baseos-emmc-spl-install: $EMMC not found" >&2; exit 1; }
-  [ -d "/mnt/mmc" ] || { echo "baseos-emmc-spl-install: TF card /mnt/mmc not mounted" >&2; exit 1; }
+  [ -d "$TF_MOUNT" ] || { echo "baseos-emmc-spl-install: TF card $TF_MOUNT not mounted" >&2; exit 1; }
   mkdir -p "$BACKUP_DIR"
 }
 

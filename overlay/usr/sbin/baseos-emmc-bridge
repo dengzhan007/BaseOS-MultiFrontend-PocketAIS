@@ -102,14 +102,17 @@ bind_runtime_dirs() {
 	ports_src="$SD_ROOT/Roms/PORTS"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/ports" ] || ports_src="$SD_ROOT/Roms/ports"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Games/Ports" ] || ports_src="$SD_ROOT/Games/Ports"
-	mkdir -p "$roms_src" "$ports_src" "$SD_ROOT/BIOS" "$SD_ROOT/Saves" \
+	bios_src="$SD_ROOT/BIOS"
+	[ -d "$bios_src" ] || [ ! -d "$SD_ROOT/Bios" ] || bios_src="$SD_ROOT/Bios"
+	[ -d "$bios_src" ] || [ ! -d "$SD_ROOT/bios" ] || bios_src="$SD_ROOT/bios"
+	mkdir -p "$roms_src" "$ports_src" "$bios_src" "$SD_ROOT/Saves" \
 	         "$SD_ROOT/Cheats" "$SD_ROOT/Bezels" \
 	         /run/emmc-storage/roms /run/emmc-storage/saves \
 	         /run/emmc-storage/cheats /run/emmc-storage/bezels /run/emmc-storage/.config
 	is_mounted "$SYS_ROOT/storage" || mount --bind /run/emmc-storage "$SYS_ROOT/storage" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/roms" || mount --bind "$roms_src" "$SYS_ROOT/storage/roms" 2>/dev/null || :
 	mkdir -p "$SYS_ROOT/storage/roms/bios" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
-	is_mounted "$SYS_ROOT/storage/roms/bios" || mount --bind "$SD_ROOT/BIOS" "$SYS_ROOT/storage/roms/bios" 2>/dev/null || :
+	is_mounted "$SYS_ROOT/storage/roms/bios" || mount --bind "$bios_src" "$SYS_ROOT/storage/roms/bios" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/roms/ports" || mount --bind "$ports_src" "$SYS_ROOT/storage/roms/ports" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/saves" || mount --bind "$SD_ROOT/Saves" "$SYS_ROOT/storage/saves" 2>/dev/null || :
 	is_mounted "$SYS_ROOT/storage/cheats" || mount --bind "$SD_ROOT/Cheats" "$SYS_ROOT/storage/cheats" 2>/dev/null || :
