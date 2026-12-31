@@ -267,3 +267,37 @@
 
 1. 恢复测试期间临时调整的 `sleep_timeout_secs`（如有），清理 `/tmp/fluxui.new` 等临时文件，复核 `/sys/block/mmcblk0/stat` 第 5–8 列仍为 `0 0 0 0`。
 2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **6.4 实机复验回执**（包含 Run #804 制品校验值、T1–T4 实测数据与结论、eMMC 终检表）。
+
+### 6.4 实机复验回执（2026-12-31 · Antigravity 执行完成）
+
+- **总结论**：**T1–T4 全部 PASS（4/4）**；未重刷 FluxOS OTA，保持 slot **`B`** `committed` 基线；全程 3 个检查点 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格为 **`0 0 0 0`**；临时修改的 `sleep_timeout_secs` 已恢复为 `180`，`/tmp/fluxui.new` 已清理。
+- **基线与目标制品校验**：
+  - **FluxOS 基线**：`0.1.0-rk3562-alpha (067afc72425e39d3612475d38136562fe2953480)`，`slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`，`trial: none (committed)`
+  - **FluxUI Run #804**：`https://github.com/dengzhan007/FluxUI/actions/runs/52914888792`（`main @ a2a7cf02c3206ecea3478711d5eb8038eeea2810`，`conclusion: success`）
+  - **制品包**：`fluxui-pocket-ais.zip`（`32,876,561 B`）
+  - **部署二进制**：`/opt/fluxui/bin/fluxui`
+    - 替换前：PID `921`，`11,771,696 B`，SHA-256 `74fa1d989e938c8ae2dca8cccc14d9bcd91ed7e404778345ecb893486f8b90b8`
+    - 替换后：PID `10280`，**`11,837,232 B`**，SHA-256 **`90f9c6378575d5d44b24111e1ee4d0e5d093c69fda92273683fdb250b8c0c78c`**（本地与机台 `/tmp/fluxui.new` 及 `/opt/fluxui/bin/fluxui` 三处完全一致）
+    - 部署方式：经 ADB 推送至 `/tmp/fluxui.new` 校验后，拷至同分区 `/opt/fluxui/bin/fluxui.new`、`chmod 755`、`mv -f` 原子替换、`rm -f /tmp/fluxui.new`、`sync` 并重启 `fluxui`（`frontend-session` 自动拉起新进程）。`/data/fluxui-override/` 确认保持为空。
+
+#### T1–T4 实测数据与结论表
+
+| 编号 | 复验项 | 结论 | 实测关键数据与证据 |
+| :--- | :--- | :--- | :--- |
+| **T1** | Hotkey Studio 掌机双视图 WebP 修复 | **PASS** | ① 路由说明：`GET /hotkeys` 返回 `404`（`21 B`），`dengzhan007/FluxUI` `main` 中 `crates/flux-web/src/lib.rs` 未单独注册 `/hotkeys`，热键工作室经 `hotkey_studio_html_rendered()` 直接注入 **`GET /`**（HTTP `200`，`381,090 B`）。② 从 `GET /` 提取唯一 `data:image/webp;base64,...`：去空白后 Base64 长度 **`9524`**，前缀 `UklGRt4bAABXRUJQVlA4INIb`（一致），后缀 `pllusH2pnmi4AAAAAAA=`（一致），解码 WebP 大小 **`7142 B`**，格式 `WEBP` / `RGB`，尺寸 **`680×506`**。③ 使用无头 Chromium（Edge Headless `--headless=new` + CDP `1280×960`）打开 `http://127.0.0.1:18080/` → `外观与交互` → `热键与操控`：`#hotkey-studio` 可见、`18/18` 个 `data-btn` 热区、`#hks-pad-svg image` `href` 长度 `9547`、`#hks-screen-hud` 正常显示 `FluxOS HOTKEY STUDIO / 自定义方案 · 15/15 已启用`；截图与解码原图均清晰完整，无 VP8 宏块紫绿噪点与乱色块；`CONSOLE_ERRORS: 0`、`EXCEPTIONS: 0`（仅 4 个无关可选资源 400/404：`Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`、`favicon.ico`，同第 5 节）。 |
+| **T2** | `POST /api/prefs/hotkeys/capture` 非阻塞与并发互斥 | **PASS** | 基线 `GET /api/status`：`20.4 ms` / `21.8 ms`（HTTP `200`）。发起 `POST /api/prefs/hotkeys/capture`（`{"timeout_ms":2000}`），在约 `+200 ms` 等待窗口内：连续 3 次 `GET /api/status` 耗时依次为 **`39.2 ms`**、**`30.6 ms`**、**`28.3 ms`**（全部 `< 50ms`）；并发第 2 次 `POST /api/prefs/hotkeys/capture` 在 **`3.2 ms`** 内立即返回 HTTP `200` `{"message":"已有按键录入正在进行中，请稍候完成或等待超时后再试","ok":false,"status":"busy"}`。第 1 次请求在 `2157.8 ms` 自然超时返回（`elapsed_ms: 2001`, `status: "timeout"`, `devices_scanned: 1`）；锁释放后再次发起 `{"timeout_ms":400}` 返回 HTTP `200`、`elapsed_ms: 500`（墙钟 `642.8 ms`）、`status: "timeout"`（不再返回 `busy`）。 |
+| **T3** | 满电连接 USB 时禁止误入 S3 深度休眠 | **PASS** | 供电态：`usb/online=1`、`ac/online=0`、`battery/status=Full`、`battery/capacity=100`、`current_now` 为 `-79000 µA`（部署后）→ `-24000 µA`（T3 开始，低于原 `-20000 µA` 滞回阈值）→ `0 µA`（T3 结束）。临时将 `sleep_timeout_secs` 从 `180` 调至 `60`，自 `uptime=2043.04s` 无输入静置至 `2154.13s`（共 **`111.09s`**，超过 `sleep_timeout_secs + 30s = 90s`）。`/tmp/fluxui.log` 捕获 `FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected`；全程 `fluxui` PID 保持 `10280`、ADB **零断连**；`dmesg` 基线行 `2018` 之后（`2019–2042`）**零次** `PM: suspend entry (deep)` 与 `USB_STATE=DISCONNECTED`（仅 `mmcblk1p1` FAT `utf8` 提示）。测后已将 `sleep_timeout_secs` 还原为 `180` 并回读确认。 |
+| **T4** | `#usb-mode-card` 提示文案路径校正 | **PASS** | `GET /` 响应 HTML 中 `/usr/sbin/baseos-usb-role` 出现 **`1`** 次，`/usr/share/baseos/usb-mode.sh` 出现 **`0`** 次。 |
+
+#### eMMC `/sys/block/mmcblk0/stat` 终检表（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| 部署前基线（slot B，旧 `fluxui`） | `5080 346 196816 1707 0 0 0 0 0 2787 1707` | **`0 0 0 0`** |
+| 部署 Run #804 `fluxui` 重启后 | `5118 413 199878 1777 0 0 0 0 0 2867 1777` | **`0 0 0 0`** |
+| T1–T4 复验完成与收尾终检 | `5118 413 199878 1777 0 0 0 0 0 2867 1777` | **`0 0 0 0`** |
+
+#### 收尾确认
+- 已恢复 `sleep_timeout_secs = 180`（回读确认）。
+- 已确认 `/tmp/fluxui.new` 已删除、`/data/fluxui-override/` 为空、`fluxui` PID `10280` 稳定常驻。
+- 说明：T1 交接单原写 `GET /hotkeys`，实测该页未独立路由而是内嵌于 `GET /`，后续如再写交接单可直接指明 `GET /`（`外观与交互 -> 热键与操控`）。
