@@ -421,3 +421,44 @@
 - 已清理 `/mnt/sdcard/Screenshots`、`/mnt/sdcard/Saves/SFC/超级玛利欧 耀西岛.state0` 及 `.state0.png`、`/tmp/inj.sh`、`/tmp/fc_saves_bak`、`/tmp/mock_*`、`/tmp/t6_*` 并移除 `adb forward tcp:18080`。
 - 已确认 `hotkeys.screenshot` 还原为 `{"key":"down","kind":"modifier_combo"}`，`/data/fluxui-override/` 为空，`fluxui` PID `212` 正常常驻。
 - 附注：T3 中 `HOME+DOWN` 误触发退出并回写 `超级玛利欧 耀西岛.srm` 后，保存保护正常拦截了旧 `resume.state`（CRC32 `76b4dfbe -> 690024cb`）；`T3` 中 `Down` / `Left` / `Right` 均未触发而 `Up` / `R1` / `L3` 正常触发的精确差异已记录，待上游排查 `flux-app` 中 D-Pad/摇杆方向状态或事件映射。
+
+---
+
+## 8. FluxOS Run #573 + FluxUI Run #812 合并实机验收与根因诊断交接单（2026-12-31 · 待 Antigravity 执行）
+
+> **交接背景**：已合入 4 个 PR 至 `main`——`FluxOS` PR [#208](https://github.com/dengzhan007/FluxOS/pull/208)（开机自动挂载 `pstore` 转存 `ramoops` 崩溃日志 + 开启 `panic_on_oops`/`panic_on_rcu_stall`/`panic=5`）、`FluxOS` PR [#210](https://github.com/dengzhan007/FluxOS/pull/210)（AISOS `RGBox` 双保险兼容：`/storage/roms` `tmpfs` `4M → 64M` + `/tmp/.roms_exist`）、`FluxUI` PR [#192](https://github.com/dengzhan007/FluxUI/pull/192)（`>=5s` 空闲后重置休眠计时器的动作日志）、`FluxUI` PR [#193](https://github.com/dengzhan007/FluxUI/pull/193)（游戏内 `HotkeyStateMachine` 修饰键与方向键状态过渡诊断日志）。本次完成 **OTA `A → B` + T1–T4 自动化验收与诊断采集**。
+
+### 8.1 目标版本与部署基线
+
+| 维度 | 目标值 / 要求 |
+| :--- | :--- |
+| **FluxOS 待验制品** | `dengzhan007/FluxOS` `main @ 2ea1e1012672534604d782e3f2a750b695efd3e1`（含 PR #208/#210），CI Run **#573**（`https://github.com/dengzhan007/FluxOS/actions/runs/52929682176`，下载前确认 `conclusion == success`），执行 **`A → B`** OTA 升级至 slot **`B`** `committed` |
+| **FluxUI 待验制品** | `dengzhan007/FluxUI` `main @ 8a02620af8e2265b5112d95be927c2beb076e16f`（含 PR #192/#193），CI Run **#812**（`https://github.com/dengzhan007/FluxUI/actions/runs/52929681820`，确认 `conclusion == success`）。OTA 后核对 `/opt/fluxui/bin/fluxui` SHA-256；若 Run #573 打包时 Run #812 尚未完成，则原子替换为 Run #812 二进制（保持 `/data/fluxui-override/` 为空） |
+| **硬件安全红线** | **严禁向内置 eMMC `/dev/mmcblk0*` 写入任何数据**；OTA 前、OTA 后及收尾终检均须记录 `/sys/block/mmcblk0/stat` 第 5–8 列，全程严格保持 **`0 0 0 0`**。**切勿对真实 eMMC 执行 `baseos-emmc-roms-hook install`**，仅用隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR` 验证脚本 |
+
+### 8.2 自动化验收与诊断采集清单（T1–T4）
+
+1. **T1 · OTA `A → B`、`pstore` 自动挂载与 `panic` sysctl 验证（`FluxOS` #208）**
+   - 完成 `A → B` OTA 升级，确认 `baseos-update status` 为 slot **`B`** `committed`、`2ea1e101`。
+   - 确认 `/sys/fs/pstore` 开机已自动挂载（`grep pstore /proc/mounts`），且 `/etc/init.d/dev` 包含 `ramoops` 转存 `/mnt/sdcard/.baseos/logs/` 逻辑。
+   - 确认 sysctl 全部生效：`sysctl kernel.panic_on_oops kernel.panic_on_rcu_stall kernel.panic` 依次为 **`1`、`1`、`5`**。
+   - **顺带只读采集**：执行 `modinfo aic8800_fdrv 2>/dev/null || ls -la /sys/module/aic8800_fdrv/parameters/ 2>/dev/null` 并读取相关参数当前值，供下一轮静默 `AICWFDBG(LOGDEBUG)` 刷屏使用。
+
+2. **T2 · AISOS `RGBox` TF 卡兼容脚本隔离验证（`FluxOS` #210）**
+   - `sh -n /usr/sbin/baseos-emmc-roms-hook` 通过，确认内嵌脚本含 `size=64M,mode=0755` 与 `: > /tmp/.roms_exist`。
+   - 使用隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data` 执行 `install` → 校验生成的 `00-baseos-roms.sh` 与 `autostart.sh` 均包含 `size=64M` 与 `/tmp/.roms_exist` → 执行 `uninstall` 并清理 `/tmp/mock_*`（不触碰 `/dev/mmcblk0*`）。
+
+3. **T3 ·【核心诊断】捕获游戏内 `DOWN`/`LEFT`/`RIGHT` 热键失效的运行时状态（`FluxUI` #193）**
+   - 保持默认 `[hotkeys.screenshot] kind = "modifier_combo", key = "down"`，启动 `SFC`（`Snes9x 2010`，`超级玛利欧 耀西岛.sfc`）。
+   - 依次向 `/dev/input/event4` 注入：`SELECT + DOWN(545)`、`SELECT + LEFT(546)`、`SELECT + RIGHT(547)`、`SELECT + UP(544)`（每次间隔 `1s`），然后正常退出游戏。
+   - 完整提取 `/tmp/fluxui.log` 中全部 `FluxUI hotkeys:` 与 `FluxUI ingame:` 日志行（包含 `reset_with_held`、`pressed=[...]`、`rising=[...]`、`lx=`、`ly=`、`cmds=[...]`），写入下方 8.4 回执。清理测试截图。
+
+4. **T4 ·【诊断】`sleep_timeout_secs = 180` 入睡延迟排查（`FluxUI` #192）**
+   - 保持主界面静置且 `sleep_timeout_secs = 180`（不触碰按键），等待触发软休眠（最长观察 `6` 分钟），记录：
+     - 实际进入软休眠的时间与距最后一次操作的秒数；
+     - `/tmp/fluxui.log` 中全部 `FluxUI idle: timer reset after ...` 日志行（若全程零重置且在 ~180s 准时入睡也请明确记录）。
+
+### 8.3 收尾与回执要求
+
+1. 清理测试截图、`/tmp/mock_*` 等临时文件，确认 `fluxui` 正常常驻且无报错，复核 `/sys/block/mmcblk0/stat` 全程 **`0 0 0 0`**。
+2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **8.4 实机验收与诊断回执**（含 Run #573 / Run #812 校验值、T1–T4 实测数据与完整 `FluxUI hotkeys:` / `FluxUI idle:` / `aic8800_fdrv` 参数输出、eMMC 终检表）。
