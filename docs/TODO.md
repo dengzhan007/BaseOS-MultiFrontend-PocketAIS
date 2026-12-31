@@ -5,22 +5,16 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 067afc72`（Run #552 slot **`B`** `committed` 已实机验收）+ `dengzhan007/FluxUI` `main @ 8ee718e8`（Run #802 二进制已同步实机验收；PR #171–#188 全部合入）
-- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（Run #546 及 Run #552 + FluxUI #802 合并验收回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 067afc72`（Run #552 slot **`B`** `committed` 已实机验收）+ `dengzhan007/FluxUI` `main @ a2a7cf02`（Run #804 二进制已实机定向复验 4/4 PASS；PR #171–#189 全部合入）
+- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（Run #546、Run #552 + FluxUI #802 及 FluxUI PR #189 / Run #804 定向复验回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ---
 
-## 🟡 已做但未验收（已合入 `main`，待下轮统一构建并实机验证）
+## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-### Run #552 + FluxUI #802 合并验收新发现（待修复）
-- [ ] **`flux-web` 单线程阻塞修复（PR #188 实机 FAIL）**：`crates/flux-web/src/lib.rs` 同步单线程处理 `handle_request()`，导致 `POST /api/prefs/hotkeys/capture`（`timeout_ms=600`）阻塞并发 `GET /api/status`（`39ms → 640ms`）；需改为多线程/异步处理并加互斥锁防重复录入。
-- [ ] **满电接 USB 误入 S3 深度休眠回归修复（PR #182 实机发现）**：实机 `usb/online=1`、`battery/status=Full`、`current_now=-15000` 时，`crates/flux-app/src/ui/hwctrl.rs` 的 `is_external_power_or_charging()` 复用 `resolve_charging_with_hysteresis()`，负电流 `< -20000 µA` 会覆盖 `usb/online == 1` 返回 `false` 并触发 S3 踢断 ADB；需拆分「充电图标滞回」与「外部供电禁 S3 判定」，并核查 S3 唤醒后 `last_activity` 重置。
-- [ ] **Web UI 小文案与探活清理**：`#usb-mode-card` 的 `supported===false` 提示文案路径 `/usr/share/baseos/usb-mode.sh` 应改为 `/usr/sbin/baseos-usb-role`；首页 3 个可选 SD 资源探活（`Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`）返回 400/404。
-
-### Run #546 未通过 / 待人工或需补测项
-- [ ] **`P2-2` 游戏内默认 `modifier_combo` 截图热键修复**（Run #546 **FAIL**）：PNG 编码、截图相册、15 项热键 Web API 及竖屏 `关闭/逆时针 90°` 已通过（`short_press: l3` 实测生成合法 PNG `50,381 B`），但默认 `modifier_combo: down`（`HOME+DOWN` / `SELECT+DOWN`）及临时 `modifier_combo: b` 在 `FC`（`FCEUmm`）/ `SFC`（`Snes9x 2010`）内均未触发 `HotkeyCommand::Screenshot` 且 `HOME+DOWN` 误触发 `SuspendHome`，需排查修复 `FluxUI` 热键匹配路径。
+- [ ] **原厂 AISOS TF 卡兼容方案 A 实机双系统验证**（`FluxOS` PR #193 已合入 `Roms/Saves/expand-storage` 方案 A 代码，不破坏 4 分区 GPT）：待实机在原厂 AISOS 与 FluxOS 之间互插 TF 卡，验证游戏与存档共用无异常。
 - [ ] **S3 深度休眠待机功耗实测（人工）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **3.5mm 耳机物理插拔 + 蓝牙实机听感（人工）**：`P1-5` 接口/节点与分输出音量配置已通过自动化检查，待人工实测物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
 - [ ] **Ruffle Flash `HOME` 键实机退出核验（人工）**（Run #534 观察 3，Run #546 `evdev` 长按 `BACK` 亦未退出 `ruffle`）：待实机按物理键确认是否可退，不可退则补退出映射。
@@ -29,18 +23,18 @@
 
 ---
 
-## ⬜ 未做（待开发 / 待拍板）
+## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-
-### P1 · 底层硬件与核心体验
-- [ ] **系统界面偶发卡顿后续根治**：待 PR #179 上机并收集 `FluxUI stall:` 日志；若确认非 `sysinfo` 阶段仍有阻塞（重点怀疑 `flux-audio` 1.2s 空闲 `SDL_QuitSubSystem(SDL_INIT_AUDIO)`/重开 ALSA、TF 卡同步写 `user.toml` 或 `eglSwapBuffers`），再做针对性异步化修复。
-- [ ] **原厂 AISOS 系统无法识别 FluxOS TF 卡（无法共用游戏和存档）**：*已完成只读根因定位*（`FluxOS` PR #187 `docs/03-aisos-tf-compatibility.md`）：主因为原厂 `system.gamesdevice=/dev/mmcblk1p1` 误挂 `BASEOS_BOOT`，且 `00-baseos-roms.sh` 缺 `Saves/`/`savestates/` 映射、`expand-storage` 与 `build-image.sh` 目录名漂移（`Games/` vs `Roms/`）。待拍板后按推荐 **方案 A** 开代码 PR 修复（不破坏 4 分区 GPT）。
+### P1 · 已知缺陷与核心体验
+- [ ] **`P2-2` 游戏内默认 `modifier_combo` 截图热键修复（Run #546 实机 FAIL）**：PNG 编码、截图相册、15 项热键 Web API 及竖屏 `关闭/逆时针 90°` 已通过（`short_press: l3` 实测生成合法 PNG `50,381 B`），但默认 `modifier_combo: down`（`HOME+DOWN` / `SELECT+DOWN`）及临时 `modifier_combo: b` 在 `FC`（`FCEUmm`）/ `SFC`（`Snes9x 2010`）内均未触发 `HotkeyCommand::Screenshot` 且 `HOME+DOWN` 误触发 `SuspendHome`，需排查修复 `FluxUI` 游戏内热键匹配路径。
+- [ ] **系统界面偶发卡顿长期观察与根治（按需）**：`FluxUI` PR #179 已上机且 Run #546 零 `FluxUI stall:`；若后续日常使用仍抓到 `FluxUI stall:` 日志，再针对性异步化（重点排查 `flux-audio` 1.2s 空闲重开 ALSA、TF 卡同步写 `user.toml` 或 `eglSwapBuffers`）。
 - [ ] **Ruffle Flash 物理按键退出修复**（视上述实机补验结果决定是否需要改代码）。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
 
 ### P2 · 仓库清理与可选优化
 - [ ] **清理 `FluxUI` 侧旧多前端打包外壳 `packaging/baseos/`**：`FluxOS` 侧已在 PR #186 完成解耦，待在 `FluxUI` 侧退役或精简 `packaging/baseos/`。
-- [ ] **双仓代码审查低优先级跟进项**：按需跟进 `FluxUI` PR #175 与 `FluxOS` PR #188 中列出的 deferred 项目（`Mp4PreviewPlayer::drop` 顺序、`ftp.rs` 并发上限、`baseos-ledd.c` socket 权限、`build-tools.sh` SHA-256 锁定等）。
+- [ ] **Web UI 首页可选 SD 资源静默探活清理（可选）**：首次打开 `/` 时 4 个可选资源（`Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`、`favicon.ico`）返回 400/404，不影响功能且 Console 零报错，可按需改为静默检测或默认空响应。
+- [ ] **双仓代码审查剩余低优先级项**：`FluxUI` PR #181（`Mp4PreviewPlayer::drop` / `canvas_mt` / FTP 并发上限 / 原子 OTA 备份）与 `FluxOS` PR #193（shell 加固）已合入；剩余项（如 `baseos-ledd.c` socket 权限、`build-tools.sh` SHA-256 锁定）按需跟进。
 - [ ] *（可选优化）* **Sega CD 开机动画 `max_present_ms` 细化**：Run #314 实测 `segacd` 冷启动 `recv_ms` 已压至 `13–14 ms`、`59.8–59.9 FPS`，仅偶发 2–3 帧 `max_present_ms=23–28 ms`；后续有空可排查 `306×216` 宽度纹理上传对齐余量。
 
 ### P3 · 中远期加分项
@@ -52,11 +46,16 @@
 
 ## ✅ 已做且已实机验收（已完成归档）
 
+### FluxUI PR #189（Run #804）定向实机复验批次（2026-12-31，4/4 PASS，eMMC `0 0 0 0`）
+- [x] **Hotkey Studio 掌机双视图 WebP 花屏/乱色块修复**（`FluxUI` PR #189 `a2a7cf02`，Run #804）：替换为校验通过的 `crates/flux-web/src/assets/pocket_ais_dual.b64`（`9524` base64 字符 / `7142 B` / `680×506`），无头 Chromium 实测渲染清晰无 VP8 宏块噪点，`18/18` 热区正常，Console 零报错。
+- [x] **`POST /api/prefs/hotkeys/capture` 工作线程非阻塞与并发互斥**（`FluxUI` PR #189 `a2a7cf02`，Run #804）：`2000ms` 录入窗口内连续 3 次 `GET /api/status` 耗时 `39.2 / 30.6 / 28.3 ms`（均 `< 50ms`）；并发第 2 次 `capture` `3.2 ms` 内返回 `status:"busy"`；超时后 RAII 守卫正常释放。
+- [x] **满电连接 USB 禁入 S3 深度休眠回归修复**（`FluxUI` PR #189 `a2a7cf02`，Run #804）：`is_external_power_or_charging_in()` 与充电图标滞回解耦；实机 `usb/online=1`、`Full/100%`、`current_now` 低至 `-79000 / -24000 µA` 静置 `111.09s`（`sleep_timeout_secs=60`）仅走软休眠，ADB 零断连、`dmesg` 零 `PM: suspend entry (deep)`。
+- [x] **`#usb-mode-card` 降级提示路径校正**（`FluxUI` PR #189 `a2a7cf02`，Run #804）：`GET /` 已更新为 `/usr/sbin/baseos-usb-role`（1 次），旧路径 `/usr/share/baseos/usb-mode.sh` 清零。
 
 ### Run #552 + FluxUI #802 合并端到端验收批次（2026-12-31，eMMC `0 0 0 0`）
 - [x] **`P0-3` `power-quiesce.sh` 动态读取 FAT32 `BPB_BkBootSec`（`0x32`）**（`FluxOS` PR #199 `067afc72`，Run #552 slot `B` `committed`）：实机 TF 只读 `mmcblk1p1=6` / `mmcblk1p4=3`，隔离镜像 `real.img`（`BkBootSec=3`）、`bk6`、`bk3`/`bk9`（`sentinel_sec6=0x5a` 未误动）与 `bk0`（回退 `6`）全数 PASS。
 - [x] **游戏内热键免重启热重载 + 概览页截图项 + Web USB-C 模式卡片**（`FluxUI` PR #187 `2be20600`）：`Snes9x 2010` 运行态 `PUT /api/prefs` 实测 `seq=9/10` 热重载且 PID `921` 未变；概览 14 行含 `游戏内截图`；Web `#usb-mode-card` 与 `/api/system/usb-mode`（`mode:"adb", supported:true`、非法 `POST` 返回 `400`）PASS。
-- [x] **Web 热键工作室 & `POST /api/prefs/hotkeys/capture` 实机 `evdev` 录入**（`FluxUI` PR #188 `8ee718e8`，Run #802）：双视图 WebP 合图、`18/18` `data-btn` 热区、动态 `#hks-screen-hud` 悬停刷新、编辑器 `long_press`/`double_tap` 滑块、冲突一键互换/覆盖提示均浏览器 0 JS error 通过；`600ms` 自动超时返回 `status:"timeout"`；人工补测成功捕获 `SELECT + L2` 霍尔扳机组合键（`ok:true, suggested_kind:"modifier_combo"`）。（并发非阻塞阻塞缺陷已单列待修。）
+- [x] **Web 热键工作室 & `POST /api/prefs/hotkeys/capture` 实机 `evdev` 录入**（`FluxUI` PR #188 `8ee718e8`，Run #802）：双视图 WebP 合图、`18/18` `data-btn` 热区、动态 `#hks-screen-hud` 悬停刷新、编辑器 `long_press`/`double_tap` 滑块、冲突一键互换/覆盖提示均浏览器 0 JS error 通过；`600ms` 自动超时返回 `status:"timeout"`；人工补测成功捕获 `SELECT + L2` 霍尔扳机组合键（`ok:true, suggested_kind:"modifier_combo"`）。（后续非阻塞并发与 WebP 修复已在 PR #189 / Run #804 闭环。）
 ### Run #546 自动化验收批次（2026-12-31，eMMC 全程 `0 0 0 0`）
 - [x] **Run #546 整机 OTA (`B → A`) 与二次冷启 / 60 FPS 回归**（`FluxOS` `4d70575b` + `FluxUI` `c592afc5`）：slot `A` `committed`，eMMC 6 个检查点严格 `0 0 0 0`，二次冷启 `1261ms` / `3.00s`，着色器缓存全命中（`ui_shader=6ms`、`DynamicBgShader=13ms`、`OverlayShader=6ms`）；`waves` 199 稳态窗待机均 `59.89 FPS`、活跃均 `59.45 FPS`（零 `panic`/`error`/`stall:`）。
 - [x] **高价值功能补全 P0（4/4 自动化通过）**（`FluxUI` PR #182 + `FluxOS` PR #194）：`P0-1` 低电保护逻辑就位；`P0-2` `sleep_to_poweroff_mins` 持久化与 `/sys/class/rtc/rtc0/wakealarm` 读写清零 PASS；`P0-3` FAT32 Dirty Bit 清理脚本与 `mmcblk1p1` `0x00` 核验 PASS；`P0-4` 15s RK817 `current_now` 采样零抖动 PASS。
