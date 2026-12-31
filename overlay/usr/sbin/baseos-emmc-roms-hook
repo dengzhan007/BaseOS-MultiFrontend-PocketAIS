@@ -56,18 +56,28 @@ emit_hook_block() {
 # Auto-bind Pocket AIS BaseOS TF card (LABEL=BASEOS-AIS) into /storage/roms
 # via a clean tmpfs lowercase + ROCKNIX-alias view (zero pollution on TF card).
 # Strictly skips if LABEL=BASEOS-AIS is not inserted; safe when swapping TF cards.
+# Run asynchronously detached from autostart stdio so slow mounts or stock OS
+# differences (e.g. AISOS vs AisRock) can NEVER block or abort eMMC boot.
 (
-  # Idempotent guard if a distro invokes both autostart/* and autostart.sh.
+  # Atomic single-run guard if a distro invokes both autostart/* and autostart.sh.
+  mkdir /run/baseos-roms-hook.lock 2>/dev/null || exit 0
   if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
     exit 0
   fi
 
+  # Wait briefly (up to 3s) for automount and udev by-label symlinks to settle.
   _dev=""
-  if [ -b /dev/disk/by-label/BASEOS-AIS ]; then
-    _dev="$(readlink -f /dev/disk/by-label/BASEOS-AIS 2>/dev/null || echo /dev/disk/by-label/BASEOS-AIS)"
-  elif command -v blkid >/dev/null 2>&1; then
-    _dev="$(blkid -L BASEOS-AIS 2>/dev/null || true)"
-  fi
+  _tries=0
+  while [ "$_tries" -lt 6 ]; do
+    if [ -b /dev/disk/by-label/BASEOS-AIS ]; then
+      _dev="$(readlink -f /dev/disk/by-label/BASEOS-AIS 2>/dev/null || echo /dev/disk/by-label/BASEOS-AIS)"
+    elif command -v blkid >/dev/null 2>&1; then
+      _dev="$(blkid -L BASEOS-AIS 2>/dev/null || true)"
+    fi
+    [ -n "$_dev" ] && [ -b "$_dev" ] && break
+    _tries=$((_tries + 1))
+    sleep 0.5 2>/dev/null || sleep 1
+  done
   [ -n "$_dev" ] && [ -b "$_dev" ] || exit 0
 
   # Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
@@ -187,7 +197,7 @@ emit_hook_block() {
       break
     fi
   done
-)
+) </dev/null >/tmp/baseos-roms-hook.log 2>&1 &
 # <<< BASEOS-AIS-TF-ROMS <<<
 EOF
 }
