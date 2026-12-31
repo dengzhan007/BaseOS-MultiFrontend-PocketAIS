@@ -8,13 +8,15 @@
 #   baseos-rk817-audio [apply]                    Auto-route HP/SPK by extcon + restore volume
 #   baseos-rk817-audio route <spk|hp|off> [0-100] Atomically switch path & apply DAC volume
 #   baseos-rk817-audio spk|hp|off [0-100]         Force playback path (re-applies DAC volume)
-#   baseos-rk817-audio vol [0-100|+N|-N]          Get or set DAC volume (%) and persist
+#   baseos-rk817-audio vol [0-100|+N|-N]          Get or set active channel DAC volume (%) and persist
 #   baseos-rk817-audio watch                      Background headphone jack hotplug watcher
-#   baseos-rk817-audio status                     Print current path, jack state, and volume
+#   baseos-rk817-audio status                     Print current path, jack state, and per-channel volumes
 
 CARD=0
 CFG=/data/audio.conf
 DEFAULT_VOL=85
+# Perceptual 40% UI volume cap on first-ever headphone insert -> raw RK817 DAC 56%.
+DEFAULT_HP_MAX_VOL=56
 
 find_hp_state_node() {
 	for e in /sys/class/extcon/extcon*; do
@@ -41,18 +43,43 @@ read_hp_state() {
 }
 
 load_cfg() {
-	VOLUME="$DEFAULT_VOL"
+	VOLUME=""
+	VOLUME_SPK=""
+	VOLUME_HP=""
 	[ -r "$CFG" ] && . "$CFG" 2>/dev/null || :
 	case "$VOLUME" in
-		''|*[!0-9]*) VOLUME="$DEFAULT_VOL" ;;
+		''|*[!0-9]*) VOLUME="" ;;
+		*) [ "$VOLUME" -gt 100 ] && VOLUME=100 ;;
 	esac
-	[ "$VOLUME" -gt 100 ] && VOLUME=100
+	case "$VOLUME_SPK" in
+		''|*[!0-9]*) VOLUME_SPK="${VOLUME:-$DEFAULT_VOL}" ;;
+		*) [ "$VOLUME_SPK" -gt 100 ] && VOLUME_SPK=100 ;;
+	esac
+	case "$VOLUME_HP" in
+		''|*[!0-9]*) VOLUME_HP="" ;;
+		*) [ "$VOLUME_HP" -gt 100 ] && VOLUME_HP=100 ;;
+	esac
+	VOLUME="${VOLUME:-$VOLUME_SPK}"
+}
+
+effective_hp_vol() {
+	if [ -n "$VOLUME_HP" ]; then
+		echo "$VOLUME_HP"
+	elif [ "$VOLUME_SPK" -gt "$DEFAULT_HP_MAX_VOL" ]; then
+		echo "$DEFAULT_HP_MAX_VOL"
+	else
+		echo "$VOLUME_SPK"
+	fi
 }
 
 save_cfg() {
 	[ -w /data ] || return 0
 	tmp="${CFG}.tmp.$$"
-	if printf 'VOLUME=%s\n' "$VOLUME" > "$tmp" 2>/dev/null; then
+	if {
+		printf 'VOLUME=%s\n' "${VOLUME:-$VOLUME_SPK}"
+		printf 'VOLUME_SPK=%s\n' "$VOLUME_SPK"
+		[ -n "$VOLUME_HP" ] && printf 'VOLUME_HP=%s\n' "$VOLUME_HP"
+	} > "$tmp" 2>/dev/null; then
 		mv -f "$tmp" "$CFG" 2>/dev/null || rm -f "$tmp" 2>/dev/null || :
 	else
 		rm -f "$tmp" 2>/dev/null || :
@@ -74,38 +101,55 @@ get_current_path() {
 	fi
 }
 
-# Switch RK817 playback path and immediately re-apply DAC volume.
+# Switch RK817 playback path and immediately re-apply target channel DAC volume.
 # On RK817 codec, changing 'Playback Path' resets hardware DAC gain to max (0 dB),
 # so DAC volume MUST always be restored right after switching to HP or SPK.
 apply_path() {
 	command -v amixer >/dev/null 2>&1 || return 0
 	target="$1"
 	opt_vol="${2:-}"
+	load_cfg
+	parsed_vol=""
 	if [ -n "$opt_vol" ]; then
 		opt_vol="${opt_vol%\%}"
 		case "$opt_vol" in
-			''|*[!0-9]*) load_cfg ;;
+			''|*[!0-9]*) parsed_vol="" ;;
 			*)
-				VOLUME="$opt_vol"
-				[ "$VOLUME" -gt 100 ] && VOLUME=100
-				save_cfg
+				parsed_vol="$opt_vol"
+				[ "$parsed_vol" -gt 100 ] && parsed_vol=100
 				;;
 		esac
-	else
-		load_cfg
 	fi
 	case "$target" in
 		HP|hp)
+			if [ -n "$parsed_vol" ]; then
+				VOLUME_HP="$parsed_vol"
+				VOLUME="$VOLUME_HP"
+				save_cfg
+			elif [ -z "$VOLUME_HP" ]; then
+				VOLUME_HP="$(effective_hp_vol)"
+				VOLUME="$VOLUME_HP"
+				save_cfg
+			else
+				VOLUME="$VOLUME_HP"
+			fi
 			amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
-			apply_volume "$VOLUME"
+			apply_volume "$VOLUME_HP"
 			;;
 		SPK|spk)
+			if [ -n "$parsed_vol" ]; then
+				VOLUME_SPK="$parsed_vol"
+				VOLUME="$VOLUME_SPK"
+				save_cfg
+			else
+				VOLUME="$VOLUME_SPK"
+			fi
 			amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
 			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
 			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
-			apply_volume "$VOLUME"
+			apply_volume "$VOLUME_SPK"
 			;;
 		OFF|off)
 			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
@@ -138,33 +182,52 @@ do_route() {
 
 do_vol() {
 	load_cfg
+	path="$(get_current_path)"
+	if [ "$path" != "HP" ] && [ "$path" != "SPK" ]; then
+		if [ "$(read_hp_state)" = "1" ]; then
+			path="HP"
+		else
+			path="SPK"
+		fi
+	fi
+	if [ "$path" = "HP" ]; then
+		cur_v="$(effective_hp_vol)"
+	else
+		cur_v="$VOLUME_SPK"
+	fi
 	arg="${1:-}"
 	if [ -z "$arg" ]; then
-		echo "${VOLUME}%"
+		echo "${cur_v}%"
 		return 0
 	fi
 	case "$arg" in
 		+*)
 			delta="${arg#+}"
 			case "$delta" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
-			VOLUME=$((VOLUME + delta))
+			cur_v=$((cur_v + delta))
 			;;
 		-*)
 			delta="${arg#-}"
 			case "$delta" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
-			VOLUME=$((VOLUME - delta))
+			cur_v=$((cur_v - delta))
 			;;
 		*)
 			arg="${arg%\%}"
 			case "$arg" in ''|*[!0-9]*) echo "usage: baseos-rk817-audio vol [0-100|+N|-N]" >&2; return 2 ;; esac
-			VOLUME="$arg"
+			cur_v="$arg"
 			;;
 	esac
-	[ "$VOLUME" -lt 0 ] && VOLUME=0
-	[ "$VOLUME" -gt 100 ] && VOLUME=100
+	[ "$cur_v" -lt 0 ] && cur_v=0
+	[ "$cur_v" -gt 100 ] && cur_v=100
+	if [ "$path" = "HP" ]; then
+		VOLUME_HP="$cur_v"
+	else
+		VOLUME_SPK="$cur_v"
+	fi
+	VOLUME="$cur_v"
 	save_cfg
-	apply_volume "$VOLUME"
-	echo "${VOLUME}%"
+	apply_volume "$cur_v"
+	echo "${cur_v}%"
 }
 
 do_status() {
@@ -176,7 +239,8 @@ do_status() {
 		v="$(amixer -c "$CARD" sget DAC 2>/dev/null | sed -n 's/.*\[\([0-9]*%\)\].*/\1/p' | head -n 1)"
 		[ -n "$v" ] && cur_vol="$v"
 	fi
-	echo "PATH=$path HP_JACK=$hp VOL=$cur_vol"
+	hp_v="$(effective_hp_vol)"
+	echo "PATH=$path HP_JACK=$hp VOL=$cur_vol SPK_VOL=${VOLUME_SPK}% HP_VOL=${hp_v}%"
 }
 
 do_watch() {
