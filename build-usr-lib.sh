@@ -164,8 +164,9 @@ SEED_GROUPS = [
     (True, ["wpasupplicant"]),
     (True, ["iw"]),
     (True, ["alsa-utils"]),
-    # Bluetooth userspace (D-Bus system daemon + BlueZ bluetoothd/bluetoothctl/hciattach/btattach)
+    # Bluetooth userspace (D-Bus system daemon + system.conf + BlueZ bluetoothd/bluetoothctl/hciattach/btattach)
     (True, ["dbus-daemon"]),
+    (True, ["dbus-system-bus-common", "dbus"]),
     (False, ["dbus-bin"]),
     (True, ["bluez"]),
     (False, ["rfkill"]),
