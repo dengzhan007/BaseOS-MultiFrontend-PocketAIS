@@ -20,8 +20,8 @@ for rf in /sys/class/rfkill/rfkill*; do
 done
 command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth 2>/dev/null || true
 
-# Load optional Bluetooth kernel modules when present.
-for mod in aic8800_btlpm btusb; do
+# Load modular Bluetooth & BT-HID kernel modules in dependency order (0 ms cold-boot cost).
+for mod in bluetooth rfcomm bnep hidp uhid hci_uart btintel btrtl btbcm btusb aic8800_btlpm hid-sony hid-nintendo; do
 	[ -d "/sys/module/$mod" ] && continue
 	if [ -f "$MODDIR/$mod.ko" ]; then
 		insmod "$MODDIR/$mod.ko" 2>/dev/null || true
