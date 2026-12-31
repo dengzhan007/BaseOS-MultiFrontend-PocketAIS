@@ -168,3 +168,52 @@
 2. **【小优化 · `P0-3`】`power-quiesce.sh` 备份引导扇区偏移硬编码为 `6`**：`/dev/mmcblk1p4` BPB 显示 `backup_boot_sec=3`（当前 `sec=3 byte65=0x00`），而 `overlay/usr/share/baseos/power-quiesce.sh` 写死 `for _sector in 0 6; do`，建议改为从 BPB 偏移 `50` 动态读取备份引导扇区号。
 3. **【小观察 · `P1-6` / Web UI】**：`/api/system/usb-mode` 后端接口已就绪并返回 `200 OK`，但 `flux-web/src/assets/index.html` 中暂未提供 Web 端 USB 模式切换按钮/选择器（目前仅掌机端设置页有入口）。
 4. **【已跳过 · 留待人工抽空复核】**：按交接单第 3 节跳过 3 项纯物理/主观项——① S3 深度休眠拔线过夜功耗；② 3.5mm 耳机物理插拔 + 蓝牙听感与 `<=40%` 限幅体感；③ Level-2 设置标题 18px / Atelier Unslop 主题主观目视及 Ruffle Flash 物理 `HOME` 键实机退出（附注：本次误启动 `Bloxorz-翻滚方块.swf` 时 `evdev` 注入长按 `BACK` 亦未退出 `ruffle`，同 Run #534 观察 3）。
+---
+
+## 5. Run #552 + FluxUI #802 合并端到端验收回执（2026-12-31 · Antigravity 执行完成）
+
+- **目标改动**：
+  1. `FluxOS` PR #199（`067afc72`，Run #552）：`power-quiesce.sh` 动态读取 FAT32 `BPB_BkBootSec` 清理 dirty bit
+  2. `FluxUI` PR #187（`2be20600`）：游戏内热键免重启热重载、概览页新增截图热键、Web 端 USB-C 模式卡片
+  3. `FluxUI` PR #188（`8ee718e8`，Run #802）：Web 热键工作室（双视图实机图 + 18 键热区 + 动态 `#hks-screen-hud`）与 `POST /api/prefs/hotkeys/capture` evdev 实机按键录入
+- **总结论**：**核心功能全部 PASS（含人工补测 `SELECT + L2` 组合键录入 PASS）；抓出 1 项本次并发非阻塞 `FAIL`（`flux-web` 单线程同步处理导致 `capture` 阻塞并发 HTTP 请求）及 1 项前序 PR #182 实机回归（满电接 USB 时 `current_now` 滞回误判导致进入 S3 深度休眠）**；全程严禁且未触碰内置 eMMC `/dev/mmcblk0*`，写计数始终严格 **`0 0 0 0`**；临时修改的用户配置已完整还原（`PREFS_DIFFS_VS_ORIG: {}`）。
+- **实测版本**：
+  - `FluxOS main @ 067afc72425e39d3612475d38136562fe2953480`（Run #552 `52907095832`，slot **`A → B`** OTA 升级并 `committed`，`.aisupd` `132,464,640 B`，SHA-256 `3f75634539c9028cb74981a32a95b5161b7430cd40196e62bfbd4594c7e81864`）
+  - `FluxUI main @ 8ee718e8335efc0cdff109b92261212f6436549a`（Run #802 `52910353706`，原子替换 `/opt/fluxui/bin/fluxui` `11,771,696 B`，SHA-256 `74fa1d989e938c8ae2dca8cccc14d9bcd91ed7e404778345ecb893486f8b90b8`，`/data/fluxui-override/` 保持为空）
+
+### 验收明细表
+
+| PR | 验收项 | 结论 | 实测关键证据 |
+| :--- | :--- | :--- | :--- |
+| 基线同步 | FluxOS Run #552 + FluxUI Run #802 | **PASS** | `slot: B (active LBA 819200, inactive LBA 294912)` `trial: none (committed)`；`/opt/fluxui/bin/fluxui` SHA-256 一致，PID `921` 运行稳定、零 `panic/fatal/segfault` |
+| **FluxOS #199** | `power-quiesce.sh` 动态读取 `BPB_BkBootSec` (`0x32`) | **PASS** | L217–219 通过 `dd if="$_fdev" bs=1 skip=50 count=2` 动态解析并约束 `1..=32`（异常回退 `6`），无硬编码 `for _sector in 0 6` |
+| **FluxOS #199** | TF 卡只读检查 + 隔离镜像 `BkBootSec=6/3/9/0` 测试 | **PASS** | 实机 TF 只读：`/dev/mmcblk1p1` `BkBootSec=6`（`sec0=0x00, bk=0x00`）；`/dev/mmcblk1p4` `BkBootSec=3`（`backup_sig=FAT32`, `sec0=0x01` 运行态 rw 挂载正常, `bk=0x00`）。隔离镜像实测：`real.img`（`mkfs.vfat -F 32`, `BkBootSec=3`）`0x01→0x00`；`bk6` `0x01→0x00`；`bk3`/`bk9` 仅清理 `sec0` 与对应备份扇区且 `sentinel_sec6=0x5a` 未被误动；`bk0` 正确回退至 `sec6` 清理 |
+| **FluxUI #187** | Web USB-C 模式卡片 DOM 与 API | **PASS** | `GET /` 含 `id="usb-mode-card"`（1）与 `/api/system/usb-mode`（2）；`GET /api/system/usb-mode` 返回 `mode:"adb", supported:true`；浏览器实测显示 `当前: 充电与 ADB（默认）`；`POST {"mode":"bogus"}` 返回 HTTP `400`；为保持 ADB 会话未切离 `adb` |
+| **FluxUI #187** | 概览页包含 `screenshot` 截图热键条目 | **PASS** | `GET /api/prefs` 含 `hotkeys.screenshot`（`modifier_combo + down`）；`render_hotkey_overview_submenu` 扩至 14 行含 `("游戏内截图", ...)`，二进制含 `"游戏内截图"`，Web 页描述更新为 `15 项热键映射` |
+| **FluxUI #187** | 游戏内热键免重启热重载 | **PASS** | `evdev` 实机启动 `Snes9x 2010`（`超级玛利欧 耀西岛.sfc`），运行中两次 `PUT /api/prefs`（`Down → L3 → Down`），PID 保持 `921` 未重启，日志输出 `FluxUI ingame: hot-reloaded user_prefs from Web (seq=9, screenshot=ModifierCombo { key: L3 })` 与 `(seq=10, screenshot=ModifierCombo { key: Down })`；已长按 `BACK` 退出并还原 |
+| **FluxUI #188** | Web 热键工作室完整性（`GET /` + 浏览器实测） | **PASS** | 含 `#hotkey-studio`、`#hks-pad-svg`、`#hks-screen-hud`、双视图合图 `data:image/webp;base64,`（`9547` chars，`1` 张合图，渲染 `694×516 px`）、`18/18` `data-btn` 热区及兼容保留 `#hw-dpad`/`#hw-trigger-digital`/`#hk-tap-ms`/`#hk-back-ms`；控制台 **0 JS error**；悬停 `r1`/`down`/「游戏内截图」动态切换 `#hks-screen-hud`；点击打开编辑器、`long_press`/`double_tap` 动态显示 `#hks-m-ms` 滑块；制造 `MOD + R1` 冲突显示 `一键互换绑定` / `覆盖原绑定（禁用对方）`；取消退出未保存 |
+| **FluxUI #188** | `POST /api/prefs/hotkeys/capture` 自动超时（600ms） | **PASS** | `{"timeout_ms":600}` 返回 HTTP `200`、`wall_ms=773`、`elapsed_ms=600`、`status:"timeout"`、`devices_scanned:1`（`event4` `rk3562-joystick`；`event3` `adc-keys` 仅音量键被正确跳过） |
+| **FluxUI #188** | `POST /api/prefs/hotkeys/capture` 并发非阻塞 | **FAIL** | 基线 `GET /api/status` 仅 **`39 ms`**；在 `capture(600ms)` 发起后 `+150ms` 并发请求 `GET /api/status`，耗时飙升至 **`640 ms`**（`150+640≈773ms`，直到 capture 超时才返回） |
+| **FluxUI #188** | `POST /api/prefs/hotkeys/capture` 人工实机按键录入 | **PASS** | `{"timeout_ms":10000}` 实机按下组合键，HTTP `200`（`elapsed_ms:8443, wall_ms:8576`）返回 `{"ok":true,"status":"captured","button":"l2","modifier":"select","suggested_kind":"modifier_combo","devices_scanned":1,"message":"已录入组合键：SELECT + L2"}`（霍尔扳机 `L2` 识别正常） |
+
+### eMMC `/sys/block/mmcblk0/stat` 检查点（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| OTA 前基线（slot A） | `4406 750 73413 972 0 0 0 0 0 1450 972` | **`0 0 0 0`** |
+| OTA 后首启（slot B） | `4156 159 49978 794 0 0 0 0 0 1104 794` | **`0 0 0 0`** |
+| 全部测试及人工录入收尾终检 | `5080 346 196816 1707 0 0 0 0 0 2787 1707` | **`0 0 0 0`** |
+
+### 本轮新发现问题与后续修复建议
+
+1. **【FAIL · PR #188 需修复】`flux-web` 单线程同步模型导致 `capture` 阻塞并发 HTTP 请求**：
+   - **根因**：`crates/flux-web/src/lib.rs` 主循环单线程同步调用 `handle_request()`，导致 `POST /api/prefs/hotkeys/capture` 阻塞等待 `evdev`（最长 5–10s）期间，其他所有 Web API（`/api/status`、`/api/prefs` 等）均被挂起。
+   - **建议**：改为按连接/请求派发工作线程或独立处理 `capture` 路由并加互斥锁防重复并发录入，确保录入期间其他接口保持 `<50ms` 响应。
+2. **【回归 · 前序 PR #182 需修复】满电连接 USB 时仍误入 S3 深度休眠并踢断 ADB**：
+   - **实机证据**：`/sys/class/power_supply/usb/online=1`、`battery/status=Full`、`battery/capacity=100`、`battery/current_now=-15000`；`dmesg` 捕获到连续 3 次 `PM: suspend entry (deep)`（`829s`、`181s`、`183s`，前两次间隔仅 ~2s）与 `USB_STATE=DISCONNECTED`。
+   - **根因**：`crates/flux-app/src/ui/hwctrl.rs` 中 `is_external_power_or_charging()` 复用了充电图标滞回函数 `resolve_charging_with_hysteresis()`，当满电/负载峰值使 `current_now < -20000 µA` 时直接返回 `false`，强行覆盖了 `usb/online == 1`。
+   - **建议**：拆分「充电图标状态（保留 `current_now` 滞回）」与「外部供电/禁止 S3 判定（优先看 `usb/online == 1` 或 `ac/online == 1`，不被负电流覆盖）」，并确认 S3 唤醒后正确重置 `last_activity`。
+3. **【轻微文案/探活提示】**：
+   - `flux-web/src/assets/index.html` 中 `#usb-mode-card` 在 `supported === false` 时的提示文案写为 `/usr/share/baseos/usb-mode.sh`，实际后端检查路径为 `/usr/sbin/baseos-usb-role`。
+   - 浏览器打开首页时 3 个可选 SD 资源探活返回 HTTP `400/404`（`/api/ops/fs/list?root=sdcard&path=Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`），不影响功能且控制台零报错。
+4. **【说明】**：`test_ingame_reload` 启动并退出 `SFC/超级玛利欧 耀西岛.sfc` 时按现有 `auto_save_state` 机制自动保存了 `resume.state` 与 `.srm`，未做强删以免影响存档。
