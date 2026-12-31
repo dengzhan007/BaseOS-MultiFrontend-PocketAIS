@@ -1132,3 +1132,36 @@
 | T1 加载新 U-Boot 重启后 | `4205 127 57804 792 0 0 0 0 0 1140 792` | **`0 0 0 0`** |
 | T2 连续 10 次软重启（全部 10 次） | 见上表 | **`0 0 0 0`** |
 | T6 收尾终检（slot A / `c3f61d9c`） | `5336 374 237694 1925 0 0 0 0 0 3277 1925` | **`0 0 0 0`** |
+
+### 11.4 人工复测结论与交接给 Gemini-Web 的下一轮精修任务单（2027-01-01 · Current Owner → Gemini-Web）
+
+> **人工实机反馈（2027-01-01）**：
+> 1. **开机没问题** → 已将「物理断电冷开机」勾选为人工通过。
+> 2. **插耳机音量未到 40%、音量未再跳变，但建议耳机与扬声器音量分开记忆** → 已完成源码根因定位（见下）。
+> 3. **「关于 FluxOS」弹窗信息过于丰富导致字很小，要求改为单页（可上下滚动），并删除 Logo 下方的蓝色胶囊文字**。
+
+#### 派单给 Gemini-Web（轻量代码改动，CI 验证）
+
+1. **`FluxOS` · `overlay/usr/sbin/baseos-rk817-audio`：拆分扬声器 / 耳机双通道持久化音量**
+   - **现状问题**：`/data/audio.conf` 仅保存单一 `VOLUME=`，`do_watch()` 在游戏内（`FluxUI` 主循环暂停）切路时会用上一个通道的音量覆盖新通道。
+   - **改动要求**：
+     - 将 `/data/audio.conf` 扩展为分别保存 `VOLUME_SPK` 与 `VOLUME_HP`（兼容读取旧 `VOLUME=` 作为 `VOLUME_SPK` 回退）；
+     - 首次 `HP` 无 `VOLUME_HP` 时默认限幅 `<= 40%`（换算为对应 raw%），`do_route` / `apply_path` / `do_vol` / `do_watch` 按当前路由读写对应通道变量。
+
+2. **`FluxUI` · 双通道音量记忆完善 + 游戏内热插拔同步（`crates/flux-app/src/ui/`）**
+   - **根因说明**：机台旧 `user.toml` 已残留 `volume_speaker = 30` / `volume_headphone = 70`（高低相反），导致 `resolve_output_volume_on_switch()` 判定非首次插耳机而恢复 `70%`；同时 `ingame.rs` 主循环缺少 `state.poll_audio_output_switch()` 调用，游戏内插拔耳机后 `active_audio_output` 不更新，按音量键会记错到另一通道。
+   - **改动要求**：
+     - `ingame.rs`（`L1630..1825` 附近）：在游戏运行循环内定期调用 `state.poll_audio_output_switch()`，保证游戏内热插拔 3.5mm 耳机也能立即切路并同步记忆到对应通道（`volume_speaker` / `volume_headphone`）；
+     - 音量 OSD 与系统设置「系统音量」行显示当前通道标签（如 `扬声器音量` / `耳机音量`），直观区分两路独立记忆；
+     - 实机复测备注：验证首次插耳机 `<= 40%` 限幅前，需先清理机台 `user.toml` 中残留的 `volume_headphone = 70`。
+
+3. **`FluxUI` · 「关于 FluxOS」弹窗精简为单页大字垂直滚动并删除蓝底胶囊（`render.rs` + `mod.rs`）**
+   - **用户拍板**：**单页**（可上下滚动），**删掉 Logo 下方蓝色胶囊**。
+   - **定位与改动要求**：
+     - `crates/flux-app/src/ui/render.rs` `render_about_modal()`（约 `L5755–5945`）：
+       - 删除 `L5817–5837` 蓝色胶囊（`badge_text = "FluxOS ... · FluxUI v... · ..."` 及圆角背景描边）；顶部仅保留 `Flux`+`OS` 双色字标、短蓝横条与一行副标题；
+       - 取消当前拥挤的 `2×2` 小字卡片（`sec_sz=17` / `kv_sz=15`），改为**单页单列可上下滚动列表/分区卡片**（提升字号至标题 `22–24px`、正文 `20–22px`，行高宽裕、支持滚动条/底部提示 `[▲/▼] 滚动  ·  [A / B / BACK] 关闭`）；
+     - `crates/flux-app/src/ui/state.rs` & `crates/flux-app/src/ui/mod.rs`（约 `L2381`）：为 `info_modal`（或独立 `about_scroll: usize`）补上 `InputAction::Up` / `InputAction::Down` 上下滚动支持，打开时重置为 `0`。
+
+4. **CI 与后续验收**
+   - 以上两仓改动提交后由 GitHub Actions 跑 `cargo test --workspace` + `aarch64` 打包即可；完成后如需本地 `--dump-frame` 快照或再次实机刷入验证，再回派 Antigravity。
