@@ -55,6 +55,33 @@ export DEVICE_NAME="PocketAIS"
 export DEVICE_ARCH="aarch64"
 export DISPLAY_WIDTH=1024
 export DISPLAY_HEIGHT=768
+export SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD="${SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD:-0}"
+export ESUDO="${ESUDO:-}"
+export controlfolder="${controlfolder:-$TF_ROOT/Roms/PORTS/PortMaster}"
+export directory="${directory:-$TF_ROOT/Roms/PORTS}"
+
+# P2-5: Align PortMaster controller mapping & ALSA playback state with FluxUI.
+if [ -z "${SDL_GAMECONTROLLERCONFIG_FILE:-}" ]; then
+  for _gdb in \
+    "$TF_ROOT/Roms/PORTS/PortMaster/gamecontrollerdb.txt" \
+    "/usr/share/baseos/gamecontrollerdb.txt" \
+    "/etc/gamecontrollerdb.txt"; do
+    if [ -r "$_gdb" ]; then
+      export SDL_GAMECONTROLLERCONFIG_FILE="$_gdb"
+      break
+    fi
+  done
+fi
+
+if [ "$DRY_RUN" -eq 0 ] && command -v amixer >/dev/null 2>&1; then
+  for _ctl in Master Playback Speaker Headphone; do
+    amixer -q sset "$_ctl" unmute 2>/dev/null || :
+  done
+  if [ -n "${BASEOS_PORTMASTER_VOLUME:-}" ]; then
+    amixer -q sset Playback "${BASEOS_PORTMASTER_VOLUME}%" 2>/dev/null || \
+    amixer -q sset Master "${BASEOS_PORTMASTER_VOLUME}%" 2>/dev/null || :
+  fi
+fi
 
 USE_BRIDGE=0
 if [ -x "$BRIDGE" ]; then
