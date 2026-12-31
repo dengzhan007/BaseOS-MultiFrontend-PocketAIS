@@ -159,7 +159,9 @@ for sym in \
   "CONFIG_OVERLAY_FS=y" \
   "CONFIG_AIC_WLAN_SUPPORT=m" \
   "CONFIG_AIC8800_WLAN_SUPPORT=m" \
-  "CONFIG_RK915=m"; do
+  "CONFIG_RK915=m" \
+  "CONFIG_BT=y" \
+  "CONFIG_BT_HIDP=y"; do
   grep -qx "$sym" "$SRC/.config" || {
     echo "build-kernel: REQUIRED symbol missing after olddefconfig: $sym" >&2
     exit 1
@@ -183,9 +185,9 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
   -d "$WORK/Image.lz4" "$OUT/uImage.lz4" >/dev/null
 
-# Collect stripped Wi-Fi .ko modules and verify SDIO AIC8800 modules exist.
+# Collect stripped Wi-Fi & Bluetooth .ko modules and verify SDIO AIC8800 modules exist.
 rm -f "$OUT/modules/5.10.226/"*.ko
-find "$SRC/drivers/net/wireless" -type f -name '*.ko' | while read -r ko; do
+find "$SRC/drivers/net/wireless" "$SRC/drivers/bluetooth" -type f -name '*.ko' 2>/dev/null | while read -r ko; do
   dst="$OUT/modules/5.10.226/$(basename "$ko")"
   cp -f "$ko" "$dst"
   "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true
