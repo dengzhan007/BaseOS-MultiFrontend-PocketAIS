@@ -5,8 +5,8 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 067afc72`（Run #552 slot **`B`** `committed` 已实机验收）+ `dengzhan007/FluxUI` `main @ a2a7cf02`（Run #804 二进制已实机定向复验 4/4 PASS；PR #171–#189 全部合入）
-- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（Run #546、Run #552 + FluxUI #802 及 FluxUI PR #189 / Run #804 定向复验回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ b2699504`（Run #565 待实机 OTA `B → A`；前序 Run #552 slot **`B`** `committed` 已验收）+ `dengzhan007/FluxUI` `main @ e780438d`（Run #808 待实机验收；PR #171–#191 全部合入）
+- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 7 节 Run #565 + Run #808 实机验收与 AISOS 只读取证交接单）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
@@ -14,7 +14,12 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-- [ ] **原厂 AISOS TF 卡兼容方案 A 实机双系统验证**（`FluxOS` PR #193 已合入 `Roms/Saves/expand-storage` 方案 A 代码，不破坏 4 分区 GPT）：待实机在原厂 AISOS 与 FluxOS 之间互插 TF 卡，验证游戏与存档共用无异常。
+- [ ] **FluxOS Run #565 + FluxUI Run #808 合并实机验收（交接单第 7 节 T1–T5）**：
+  - `FluxUI` PR #190（`b54c2b44`）：`P2-2` 游戏内默认 `modifier_combo` 截图热键加固与启动日志、Web UI `GET /` 零 400/404（`/favicon.ico` + `?optional=1`）、GLES2 `GL_UNPACK_ALIGNMENT=4`、退役 `packaging/baseos/`。
+  - `FluxUI` PR #191（`e780438d`）：开机淡入结束立刻合成动态壁纸 + 后台线程 `spawn_deferred_boot_init` 消除动态壁纸加载前黑底与界面卡顿。
+  - `FluxOS` PR #205（`28d760c5`）：`baseos-ledd.sock` 权限收紧为 `0660`、`build-tools.sh` 为 `boot.ttf` / `dropbear-2024.85.tar.bz2` 锁定 SHA-256。
+  - `FluxOS` PR #206（`b2699504`）：`baseos-emmc-roms-hook` 改为后台异步脱离执行 + 原子锁防阻塞 eMMC 启动（自动验收阶段仅隔离验证，真机重装与切回 AisRock/AISOS 留待人工复核）。
+- [ ] **原厂 AISOS + AisRock 双系统 TF 卡兼容（方案 A 跟进，交接单第 7 节 T6 只读取证）**：AisRock 安装共用脚本已可正常读游戏；待只读确认 AISOS 前端弹出“找不到 TF 卡”的精确检测逻辑后，补齐双系统共用脚本。
 - [ ] **S3 深度休眠待机功耗实测（人工）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **3.5mm 耳机物理插拔 + 蓝牙实机听感（人工）**：`P1-5` 接口/节点与分输出音量配置已通过自动化检查，待人工实测物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
 - [ ] **Ruffle Flash `HOME` 键实机退出核验（人工）**（Run #534 观察 3，Run #546 `evdev` 长按 `BACK` 亦未退出 `ruffle`）：待实机按物理键确认是否可退，不可退则补退出映射。
@@ -26,16 +31,10 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 已知缺陷与核心体验
-- [ ] **`P2-2` 游戏内默认 `modifier_combo` 截图热键修复（Run #546 实机 FAIL）**：PNG 编码、截图相册、15 项热键 Web API 及竖屏 `关闭/逆时针 90°` 已通过（`short_press: l3` 实测生成合法 PNG `50,381 B`），但默认 `modifier_combo: down`（`HOME+DOWN` / `SELECT+DOWN`）及临时 `modifier_combo: b` 在 `FC`（`FCEUmm`）/ `SFC`（`Snes9x 2010`）内均未触发 `HotkeyCommand::Screenshot` 且 `HOME+DOWN` 误触发 `SuspendHome`，需排查修复 `FluxUI` 游戏内热键匹配路径。
-- [ ] **系统界面偶发卡顿长期观察与根治（按需）**：`FluxUI` PR #179 已上机且 Run #546 零 `FluxUI stall:`；若后续日常使用仍抓到 `FluxUI stall:` 日志，再针对性异步化（重点排查 `flux-audio` 1.2s 空闲重开 ALSA、TF 卡同步写 `user.toml` 或 `eglSwapBuffers`）。
+- [ ] **AISOS 双系统“找不到 TF 卡”脚本兼容补齐**：待交接单第 7 节 T6 只读取证定位 AISOS 检测条件后，在 `baseos-emmc-roms-hook` 中补充 AISOS 侧兼容映射（保持不破坏 4 分区 GPT 与 AisRock 现有兼容性）。
+- [ ] **系统界面偶发卡顿长期观察与根治（按需）**：`FluxUI` PR #179 已上机且 Run #546 零 `FluxUI stall:`，PR #191 已将开机延迟初始化移至后台线程；若后续日常使用仍抓到 `FluxUI stall:` 日志，再针对性异步化。
 - [ ] **Ruffle Flash 物理按键退出修复**（视上述实机补验结果决定是否需要改代码）。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
-
-### P2 · 仓库清理与可选优化
-- [ ] **清理 `FluxUI` 侧旧多前端打包外壳 `packaging/baseos/`**：`FluxOS` 侧已在 PR #186 完成解耦，待在 `FluxUI` 侧退役或精简 `packaging/baseos/`。
-- [ ] **Web UI 首页可选 SD 资源静默探活清理（可选）**：首次打开 `/` 时 4 个可选资源（`Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`、`favicon.ico`）返回 400/404，不影响功能且 Console 零报错，可按需改为静默检测或默认空响应。
-- [ ] **双仓代码审查剩余低优先级项**：`FluxUI` PR #181（`Mp4PreviewPlayer::drop` / `canvas_mt` / FTP 并发上限 / 原子 OTA 备份）与 `FluxOS` PR #193（shell 加固）已合入；剩余项（如 `baseos-ledd.c` socket 权限、`build-tools.sh` SHA-256 锁定）按需跟进。
-- [ ] *（可选优化）* **Sega CD 开机动画 `max_present_ms` 细化**：Run #314 实测 `segacd` 冷启动 `recv_ms` 已压至 `13–14 ms`、`59.8–59.9 FPS`，仅偶发 2–3 帧 `max_present_ms=23–28 ms`；后续有空可排查 `306×216` 宽度纹理上传对齐余量。
 
 ### P3 · 中远期加分项
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
