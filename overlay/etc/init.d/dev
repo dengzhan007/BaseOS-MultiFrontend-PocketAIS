@@ -116,3 +116,34 @@ dropbear -r /data/dropbear/dropbear_rsa_host_key \
 # performs the initial UDC bind, and launches a lightweight unplug/replug watcher
 # so RK3562 recovers ADB after cable disconnects.
 [ -x /usr/sbin/usb-gadget-adb ] && /usr/sbin/usb-gadget-adb setup &
+
+# Crash forensics: auto-mount pstore, archive any ramoops dumps from the previous
+# boot to /mnt/sdcard/.baseos/logs/, and enable reboot-on-oops/rcu-stall so future
+# hard hangs leave kernel diagnostics instead of failing silently.
+if [ -d /sys/fs/pstore ] && ! awk '$2 == "/sys/fs/pstore" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+	mount -t pstore pstore /sys/fs/pstore 2>/dev/null || :
+fi
+if [ -d /sys/fs/pstore ] && [ -d /mnt/sdcard ]; then
+	_pstore_saved=0
+	_pstore_dir="/mnt/sdcard/.baseos/logs"
+	_pstore_tag="$(date -u +%Y%m%d-%H%M%S 2>/dev/null || echo boot)"
+	for _pf in /sys/fs/pstore/console-ramoops* /sys/fs/pstore/dmesg-ramoops*; do
+		[ -f "$_pf" ] || continue
+		mkdir -p "$_pstore_dir" 2>/dev/null || :
+		_pbase="${_pf##*/}"
+		if cp -f "$_pf" "$_pstore_dir/${_pstore_tag}-${_pbase}" 2>/dev/null; then
+			rm -f "$_pf" 2>/dev/null || :
+			_pstore_saved=1
+		fi
+	done
+	if [ "$_pstore_saved" -eq 1 ]; then
+		ls -1t "$_pstore_dir"/*-ramoops* 2>/dev/null | sed -n '11,$p' | while IFS= read -r _old; do
+			rm -f "$_old" 2>/dev/null || :
+		done
+		sync 2>/dev/null || :
+	fi
+fi
+for _sc in "kernel/panic_on_oops 1" "kernel/panic_on_rcu_stall 1" "kernel/panic 5"; do
+	set -- $_sc
+	[ -w "/proc/sys/$1" ] && printf '%s\n' "$2" > "/proc/sys/$1" 2>/dev/null || :
+done
