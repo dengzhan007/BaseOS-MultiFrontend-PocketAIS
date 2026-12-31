@@ -16,6 +16,37 @@ EMMC_BOOT_MNT=/run/emmc-boot
 SYS_ROOT=/run/emmc-sys
 STATE_FILE=/run/emmc-bridge.state
 SD_ROOT=/mnt/sdcard
+LOCK_DIR=/run/emmc-bridge.lock
+LOCK_HELD=0
+
+release_lock() {
+	if [ "$LOCK_HELD" = "1" ]; then
+		rm -rf "$LOCK_DIR" 2>/dev/null || :
+		LOCK_HELD=0
+	fi
+}
+
+acquire_lock() {
+	tries=0
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		if [ -r "$LOCK_DIR/pid" ]; then
+			holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || :)"
+			if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+				rm -rf "$LOCK_DIR" 2>/dev/null || :
+				continue
+			fi
+		fi
+		tries=$((tries + 1))
+		if [ "$tries" -ge 50 ]; then
+			return 1
+		fi
+		usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+	done
+	echo "$$" > "$LOCK_DIR/pid" 2>/dev/null || :
+	LOCK_HELD=1
+	trap release_lock EXIT INT TERM
+	return 0
+}
 
 is_mounted() {
 	awk -v m="$1" '$2 == m { found=1; exit } END { exit !found }' /proc/mounts 2>/dev/null
@@ -74,21 +105,35 @@ do_mount() {
 	if is_mounted "$SYS_ROOT"; then
 		return 0
 	fi
-	sqfs="$(find_system_sqfs)" || { echo "none" > "$STATE_FILE"; return 1; }
-	mkdir -p "$SYS_ROOT"
-	if ! mount -t squashfs -o loop,ro,nodev,nosuid "$sqfs" "$SYS_ROOT" 2>/dev/null; then
-		umount "$EMMC_BOOT_MNT" 2>/dev/null || :
-		echo "mount_failed" > "$STATE_FILE"
-		return 1
-	fi
-	if ! check_whitelist; then
-		umount "$SYS_ROOT" 2>/dev/null || :
-		umount "$EMMC_BOOT_MNT" 2>/dev/null || :
-		echo "unsupported_os" > "$STATE_FILE"
-		return 1
-	fi
-	echo "ready:$sqfs" > "$STATE_FILE"
-	return 0
+	attempt=0
+	while [ "$attempt" -lt 6 ]; do
+		if is_mounted "$SYS_ROOT"; then
+			return 0
+		fi
+		if sqfs="$(find_system_sqfs)"; then
+			mkdir -p "$SYS_ROOT"
+			if mount -t squashfs -o loop,ro,nodev,nosuid "$sqfs" "$SYS_ROOT" 2>/dev/null; then
+				if ! check_whitelist; then
+					umount "$SYS_ROOT" 2>/dev/null || :
+					umount "$EMMC_BOOT_MNT" 2>/dev/null || :
+					echo "unsupported_os" > "$STATE_FILE"
+					return 1
+				fi
+				echo "ready:$sqfs" > "$STATE_FILE"
+				return 0
+			fi
+			umount "$EMMC_BOOT_MNT" 2>/dev/null || :
+			last_err="mount_failed"
+		else
+			last_err="none"
+		fi
+		attempt=$((attempt + 1))
+		if [ "$attempt" -lt 6 ]; then
+			usleep 500000 2>/dev/null || sleep 0.5 2>/dev/null || sleep 1
+		fi
+	done
+	echo "${last_err:-none}" > "$STATE_FILE"
+	return 1
 }
 
 bind_runtime_dirs() {
@@ -132,15 +177,20 @@ do_unmount() {
 
 case "${1:-}" in
 	probe)
+		acquire_lock || exit 1
 		do_mount
 		;;
 	mount)
+		acquire_lock || exit 1
 		do_mount && bind_runtime_dirs
 		;;
 	exec)
 		shift
 		[ "$#" -gt 0 ] || { echo "usage: baseos-emmc-bridge exec <cmd> [args...]" >&2; exit 2; }
+		acquire_lock || exit 1
 		do_mount && bind_runtime_dirs || exit 1
+		release_lock
+		trap - EXIT INT TERM
 		exec env \
 			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" \
 			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" \
@@ -149,6 +199,7 @@ case "${1:-}" in
 			chroot "$SYS_ROOT" "$@"
 		;;
 	unmount)
+		acquire_lock || exit 1
 		do_unmount
 		;;
 	status)
