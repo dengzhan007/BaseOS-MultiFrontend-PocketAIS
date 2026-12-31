@@ -20,10 +20,15 @@ for arg in "$@"; do
 done
 
 ensure_dbus() {
+	mkdir -p /run/dbus /var/lib/dbus /data/bluetooth 2>/dev/null || true
+	ln -sfn /data/bluetooth /var/lib/bluetooth 2>/dev/null || true
+	if [ ! -s /run/machine-id ]; then
+		dbus-uuidgen > /run/machine-id 2>/dev/null || \
+			tr -d '-' < /proc/sys/kernel/random/uuid > /run/machine-id 2>/dev/null || true
+	fi
+	ln -sfn /run/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
 	pidof dbus-daemon >/dev/null 2>&1 && return 0
-	mkdir -p /run/dbus
-	[ -s /run/machine-id ] || dbus-uuidgen > /run/machine-id 2>/dev/null
-	dbus-daemon --system 2>/dev/null
+	dbus-daemon --system >>/tmp/fluxos-bt.log 2>&1
 	n=0
 	while [ ! -S /run/dbus/system_bus_socket ] && [ "$n" -lt 20 ]; do
 		sleep 0.1 2>/dev/null || sleep 1
@@ -63,7 +68,7 @@ case "$cmd" in
 				[ "$cmd" = restart ] && killall bluetoothd 2>/dev/null
 				ensure_dbus
 				if ! pidof bluetoothd >/dev/null 2>&1; then
-					/usr/libexec/bluetooth/bluetoothd 2>/dev/null &
+					/usr/libexec/bluetooth/bluetoothd >>/tmp/fluxos-bt.log 2>&1 &
 				fi
 				n=0
 				while ! pidof bluetoothd >/dev/null 2>&1 && [ "$n" -lt 10 ]; do
