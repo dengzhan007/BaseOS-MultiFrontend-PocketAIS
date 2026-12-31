@@ -1,0 +1,97 @@
+#!/bin/sh
+# baseos-usb-role -- Manual USB-C OTG / gadget role switcher for Pocket AIS (RK3562) (P1-6).
+#
+# Modes (stored in /run/usb-role-mode on tmpfs so reboot always restores default 'adb'):
+#   adb  - Charging + ADB gadget (default)
+#   ums  - Exclusive USB Mass Storage (TF card only; never touches /dev/mmcblk0*)
+#   host - USB OTG Host mode (external USB gamepad / keyboard / hub)
+#
+# Usage:
+#   baseos-usb-role status
+#   baseos-usb-role set <adb|ums|host>
+set -eu
+
+SYS="${BASEOS_SYS_ROOT:-/sys}"
+STATE_FILE="${BASEOS_USB_ROLE_STATE:-/run/usb-role-mode}"
+CONFIGFS="$SYS/kernel/config/usb_gadget"
+
+unbind_all_gadgets() {
+	for udc in "$CONFIGFS"/*/UDC; do
+		[ -w "$udc" ] || continue
+		printf '' > "$udc" 2>/dev/null || :
+	done
+}
+
+set_dwc3_role() {
+	target="$1" # "host" or "device"
+	applied=0
+	for r in "$SYS"/class/usb_role/*/role; do
+		[ -w "$r" ] || continue
+		if printf '%s\n' "$target" > "$r" 2>/dev/null; then
+			applied=1
+		fi
+	done
+	if [ "$applied" -eq 0 ]; then
+		alt="$target"
+		[ "$target" = "device" ] && alt="peripheral"
+		for m in "$SYS"/devices/platform/*usb*/mode "$SYS"/bus/platform/drivers/dwc3/*/mode; do
+			[ -w "$m" ] || continue
+			if printf '%s\n' "$alt" > "$m" 2>/dev/null; then
+				applied=1
+			fi
+		done
+	fi
+	return 0
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+	status)
+		if [ -r "$STATE_FILE" ]; then
+			IFS= read -r cur < "$STATE_FILE" 2>/dev/null || cur="adb"
+			case "$cur" in
+				adb|ums|host) printf '%s\n' "$cur" ;;
+				*) printf 'adb\n' ;;
+			esac
+		else
+			printf 'adb\n'
+		fi
+		;;
+	set)
+		mode="${2:-}"
+		case "$mode" in
+			adb)
+				unbind_all_gadgets
+				set_dwc3_role device
+				mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || :
+				printf 'adb\n' > "$STATE_FILE"
+				if [ -x /usr/sbin/usb-gadget-adb ]; then
+					/usr/sbin/usb-gadget-adb setup >/dev/null 2>&1 &
+				fi
+				;;
+			ums)
+				unbind_all_gadgets
+				set_dwc3_role device
+				mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || :
+				printf 'ums\n' > "$STATE_FILE"
+				if [ -x /usr/sbin/baseos-usb-storage ]; then
+					/usr/sbin/baseos-usb-storage start >/dev/null 2>&1 &
+				fi
+				;;
+			host)
+				unbind_all_gadgets
+				set_dwc3_role host
+				mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || :
+				printf 'host\n' > "$STATE_FILE"
+				;;
+			*)
+				echo "usage: baseos-usb-role set <adb|ums|host>" >&2
+				exit 2
+				;;
+		esac
+		;;
+	*)
+		echo "usage: baseos-usb-role <status|set adb|ums|host>" >&2
+		exit 2
+		;;
+esac
