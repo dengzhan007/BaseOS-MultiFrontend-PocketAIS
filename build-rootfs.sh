@@ -63,7 +63,8 @@ rm -f \
   "$STAGE/usr/sbin/baseos-frontend-manager" \
   "$STAGE/usr/sbin/baseos-frontend-compat" \
   "$STAGE/usr/sbin/baseos-frontend-paths" \
-  "$STAGE/usr/sbin/boot-selector-held"
+  "$STAGE/usr/sbin/boot-selector-held" \
+  "$STAGE/usr/sbin/fluxos-bt-load"
 
 # Install compiled static aarch64 binaries and UI fonts.
 install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
@@ -216,13 +217,6 @@ EOF
   fi
   if [ -s "$USR_LIB_DIR/usr-sbin-wifi.tar" ]; then
     tar -xf "$USR_LIB_DIR/usr-sbin-wifi.tar" -C "$STAGE/usr"
-  fi
-  if [ -s "$USR_LIB_DIR/usr-sbin-bt.tar" ]; then
-    tar -xf "$USR_LIB_DIR/usr-sbin-bt.tar" -C "$STAGE"
-    mkdir -p "$STAGE/var/lib/dbus" "$STAGE/run/dbus"
-    ln -sf /data/bluetooth "$STAGE/var/lib/bluetooth"
-    ln -sf /run/machine-id "$STAGE/var/lib/dbus/machine-id"
-    ln -sf /run/machine-id "$STAGE/etc/machine-id"
   fi
   if [ -x "$USR_LIB_DIR/baseos-hwtest" ]; then
     install -m 0755 "$USR_LIB_DIR/baseos-hwtest" "$STAGE/usr/sbin/baseos-hwtest"

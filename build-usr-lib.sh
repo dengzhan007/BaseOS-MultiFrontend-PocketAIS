@@ -18,7 +18,6 @@ OUT_DIR="$WORK/usr-lib"
 OUT_SQFS="$OUT_DIR/usr-lib.sqfs"
 OUT_ALSA="$OUT_DIR/usr-share-alsa.tar"
 OUT_WIFI_BINS="$OUT_DIR/usr-sbin-wifi.tar"
-OUT_BT_BINS="$OUT_DIR/usr-sbin-bt.tar"
 OUT_HWTEST="$OUT_DIR/baseos-hwtest"
 OUT_CACHE="$OUT_DIR/ld.so.cache"
 STAMP_FILE="$OUT_DIR/.stamp"
@@ -35,7 +34,6 @@ if [ "${BASEOS_FORCE_USR_LIB:-0}" != "1" ] \
    && [ -s "$OUT_SQFS" ] \
    && [ -s "$OUT_ALSA" ] \
    && [ -s "$OUT_WIFI_BINS" ] \
-   && [ -s "$OUT_BT_BINS" ] \
    && [ -x "$OUT_HWTEST" ] \
    && [ -f "$STAMP_FILE" ] \
    && [ "$(cat "$STAMP_FILE")" = "$SCRIPT_HASH" ]; then
@@ -164,12 +162,6 @@ SEED_GROUPS = [
     (True, ["wpasupplicant"]),
     (True, ["iw"]),
     (True, ["alsa-utils"]),
-    # Bluetooth userspace (D-Bus system daemon + system.conf + BlueZ bluetoothd/bluetoothctl/hciattach/btattach)
-    (True, ["dbus-daemon"]),
-    (True, ["dbus-system-bus-common", "dbus"]),
-    (False, ["dbus-bin"]),
-    (True, ["bluez"]),
-    (False, ["rfkill"]),
 ]
 
 # Mesa/GL/EGL/GBM/Vulkan MUST be excluded so libmali owns EGL/GLES/GBM.
@@ -366,74 +358,6 @@ done
 tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
   -cf "$OUT_WIFI_BINS" -C "$WIFI_STAGE" .
 
-# Save Bluetooth & D-Bus userspace binaries and system bus configs for rootfs.
-BT_STAGE="$TMP/bt-bins"
-mkdir -p "$BT_STAGE/usr/bin" "$BT_STAGE/usr/sbin" "$BT_STAGE/usr/libexec/bluetooth" \
-  "$BT_STAGE/usr/share/dbus-1/system.d" "$BT_STAGE/etc/dbus-1/system.d" "$BT_STAGE/etc/bluetooth"
-for bin in dbus-daemon bluetoothctl; do
-  found=""
-  for dir in "$TMP/extract/usr/bin" "$TMP/extract/bin" "$TMP/extract/usr/sbin" "$TMP/extract/sbin"; do
-    if [ -f "$dir/$bin" ]; then
-      found="$dir/$bin"
-      break
-    fi
-  done
-  if [ -z "$found" ]; then
-    echo "::error::build-usr-lib missing Bluetooth/D-Bus binary: $bin"
-    echo "build-usr-lib: missing Bluetooth/D-Bus binary: $bin" >&2
-    exit 1
-  fi
-  install -m 0755 "$found" "$BT_STAGE/usr/bin/$bin"
-done
-for bin in dbus-uuidgen btattach hciattach hciconfig btmgmt rfkill; do
-  for dir in "$TMP/extract/usr/bin" "$TMP/extract/bin" "$TMP/extract/usr/sbin" "$TMP/extract/sbin"; do
-    if [ -f "$dir/$bin" ]; then
-      install -m 0755 "$dir/$bin" "$BT_STAGE/usr/bin/$bin"
-      break
-    fi
-  done
-done
-BTD_BIN=""
-for cand in \
-  "$TMP/extract/usr/libexec/bluetooth/bluetoothd" \
-  "$TMP/extract/usr/lib/bluetooth/bluetoothd" \
-  "$TMP/extract/usr/sbin/bluetoothd"; do
-  if [ -f "$cand" ]; then
-    BTD_BIN="$cand"
-    break
-  fi
-done
-if [ -z "$BTD_BIN" ]; then
-  echo "::error::build-usr-lib missing bluetoothd binary"
-  echo "build-usr-lib: missing bluetoothd binary" >&2
-  exit 1
-fi
-install -m 0755 "$BTD_BIN" "$BT_STAGE/usr/libexec/bluetooth/bluetoothd"
-for cfg in "$TMP/extract/usr/share/dbus-1/system.conf" "$TMP/extract/etc/dbus-1/system.conf"; do
-  if [ -f "$cfg" ]; then
-    install -m 0644 "$cfg" "$BT_STAGE/usr/share/dbus-1/system.conf"
-    ln -sf /usr/share/dbus-1/system.conf "$BT_STAGE/etc/dbus-1/system.conf"
-    break
-  fi
-done
-if [ ! -s "$BT_STAGE/usr/share/dbus-1/system.conf" ]; then
-  echo "::error::build-usr-lib missing /usr/share/dbus-1/system.conf (check dbus-system-bus-common)"
-  echo "build-usr-lib: missing /usr/share/dbus-1/system.conf" >&2
-  exit 1
-fi
-for d in "$TMP/extract/usr/share/dbus-1/system.d" "$TMP/extract/etc/dbus-1/system.d"; do
-  [ -d "$d" ] && cp -a "$d/." "$BT_STAGE/usr/share/dbus-1/system.d/" 2>/dev/null || true
-done
-if [ ! -s "$BT_STAGE/usr/share/dbus-1/system.d/bluetooth.conf" ]; then
-  echo "::error::build-usr-lib missing /usr/share/dbus-1/system.d/bluetooth.conf from bluez"
-  echo "build-usr-lib: missing /usr/share/dbus-1/system.d/bluetooth.conf" >&2
-  exit 1
-fi
-if [ -f "$TMP/extract/etc/bluetooth/main.conf" ]; then
-  install -m 0644 "$TMP/extract/etc/bluetooth/main.conf" "$BT_STAGE/etc/bluetooth/main.conf"
-fi
-tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
-  -cf "$OUT_BT_BINS" -C "$BT_STAGE" .
 
 # Compile lightweight dynamic ARM64 GPU/ALSA hardware self-test binary.
 gcc -O2 -Wall -Wextra -o "$OUT_HWTEST" "$HERE/src/baseos-hwtest.c" -ldl -lm
@@ -569,7 +493,7 @@ for so in libmali.so.1 libSDL2-2.0.so.0 libSDL2_image-2.0.so.0 libSDL2_ttf-2.0.s
     exit 1
   fi
 done
-for bin in "$WIFI_STAGE/sbin/wpa_supplicant" "$WIFI_STAGE/sbin/iw" "$WIFI_STAGE/bin/amixer" "$WIFI_STAGE/bin/aplay" "$BT_STAGE/usr/bin/dbus-daemon" "$BT_STAGE/usr/libexec/bluetooth/bluetoothd" "$BT_STAGE/usr/bin/bluetoothctl" "$OUT_HWTEST"; do
+for bin in "$WIFI_STAGE/sbin/wpa_supplicant" "$WIFI_STAGE/sbin/iw" "$WIFI_STAGE/bin/amixer" "$WIFI_STAGE/bin/aplay" "$OUT_HWTEST"; do
   if "$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep -q "not found"; then
     miss="$("$LD_SO" --inhibit-cache --library-path "$LIB_PATH" --list "$bin" | grep "not found" | tr '\n' ';')"
     echo "::error::build-usr-lib ld.so missing for $(basename "$bin"): $miss"

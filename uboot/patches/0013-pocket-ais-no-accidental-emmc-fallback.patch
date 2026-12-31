@@ -1,0 +1,85 @@
+diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
+--- a/board/rockchip/evb_rk3562/evb_rk3562.c
++++ b/board/rockchip/evb_rk3562/evb_rk3562.c
+@@ -40,20 +40,23 @@ static bool pocket_ais_back_key_held(void)
+ 	writel(0x000f0000UL, (void *)POCKET_AIS_IOC_GPIO2A_IOMUX);
+ 	writel(0x00030001UL, (void *)POCKET_AIS_IOC_GPIO2A_PULL);
+ 	writel(BIT(16), (void *)POCKET_AIS_GPIO2_DDR_L);
+-	udelay(50);
++	udelay(200);
+ 
+ 	if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev)) {
+ 		gpio_get_ops(gpio_dev)->direction_input(gpio_dev, 0);
+ 		dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 0);
+ 	}
+ 	raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
+ 	if (dm_val && raw_val)
+ 		return false;
+-	udelay(1000);
+-	if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev))
++	udelay(3000);
++	if (ret == 0 && gpio_dev && gpio_get_ops(gpio_dev)) {
+ 		dm_val = gpio_get_ops(gpio_dev)->get_value(gpio_dev, 0);
+-	raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
+-	return (dm_val == 0) || (raw_val == 0);
++		raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
++		return (dm_val == 0) && (raw_val == 0);
++	}
++	raw_val = (readl((void *)POCKET_AIS_GPIO2_EXT_PORT) & POCKET_AIS_BACK_KEY_BIT) ? 1 : 0;
++	return raw_val == 0;
+ }
+ 
+ static void pocket_ais_early_power_led_on(void)
+@@ -144,6 +147,8 @@ static void pocket_ais_upgrade_sd_uhs(void)
+ 				 sizeof(baseos_sd_uhs_status),
+ 				 "hs50,50,0,init_%d", ret);
+ 	}
++	/* Clear uhs_request so any subsequent `mmc rescan` falls back to 3.3V HS50. */
++	mmc->uhs_request = 0;
+ }
+ #endif
+ 
+@@ -165,7 +170,8 @@ int rk_board_late_init(void)
+ #if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
+ 		pocket_ais_upgrade_sd_uhs();
+ #endif
+-		env_set("boot_targets", "mmc1 mmc0");
++		/* Never silently fall back to internal eMMC (mmc0) unless Back key is held. */
++		env_set("boot_targets", "mmc1");
+ 		/*
+ 		 * Place kernel_addr_r at 0x04000000 (64 MiB, 2 MiB aligned):
+ 		 *  - Non-overlapping source buffer for LZ4 uImage decompressing to 0x00400000
+@@ -188,6 +194,9 @@ int rk_board_late_init(void)
+ 		env_set("bootcmd",
+ 			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
+ 			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
++			"mmc dev 1 && mmc rescan; "
++			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
++			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
+ 			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "
+ 			"run distro_bootcmd");
+ 	}
+diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
+--- a/drivers/mmc/dw_mmc.c
++++ b/drivers/mmc/dw_mmc.c
+@@ -863,7 +863,7 @@ void dwmci_rk3562_restore_voltage_3v3(struct mmc *mmc)
+ 			r_off = ops->set_value(vmmc, 0);
+ 		if (r_off && regulator_set_value(vmmc, 0))
+ 			regulator_set_enable(vmmc, false);
+-		mdelay(50);
++		mdelay(180);
+ 		if (ops && ops->set_value) {
+ 			if (ops->set_value(vmmc, 3300000))
+ 				regulator_set_enable(vmmc, true);
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -2484,7 +2484,7 @@ int mmc_init(struct mmc *mmc)
+ 	if (!err)
+ 		err = mmc_complete_init(mmc);
+ #if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
+-	if (err == -EAGAIN && mmc->uhs_request) {
++	if ((err == -EAGAIN && mmc->uhs_request) || (err && mmc->uhs_1v8)) {
+ 		if (mmc->uhs_1v8) {
+ 			mmc->uhs_1v8 = 0;
+ 			dwmci_rk3562_restore_voltage_3v3(mmc);

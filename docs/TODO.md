@@ -5,17 +5,19 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ e2d64d98`（Run #605 已上机 slot **`A`** `committed`，T1–T5 PASS，稳态冷启 `0.98s` / `2.54s`）+ `dengzhan007/FluxUI` `main @ b6bbf93e`（Run #828）
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main`（Run #610 V2 已上机验证 eMMC `0 0 0 0`，稳态冷启 `0.97–0.98s` / `2.54s`）+ `dengzhan007/FluxUI` `main`
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–10 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
-- **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
+- **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ---
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
+- [ ] **软重启 + 断电冷启误入原厂 eMMC 根治实机复验（人工）**：已双层修复（内核 `mmc_sd_shutdown()` 1.8V UHS-I 重置循环供电 + U-Boot `0013` 移除意外 eMMC 回退并增加 `mmc1` 3 次重试）；待实机连续软重启 5–10 次与断电冷启抽测确认稳定进 TF 卡（注：`.aisupd` 立即更新内核+rootfs，完整生效 U-Boot 需刷写 `rk3562-uboot-16m.bin` 或整卡镜像）。
+- [ ] **蓝牙彻底移除 + UI 视觉/交互优化实机抽检（人工）**：确认 `FluxOS`（`CONFIG_BT=n`、移除 BlueZ/D-Bus/`fluxos-bt-load`）与 `FluxUI`（移除蓝牙页面/入口、重构「关于 FluxOS」弹窗、优化设置菜单分组标题字号与间距、未配置云存档按 `A` 弹窗提示、重构 `START` 快捷菜单分组）实机正常且冷启无回退。
 - [ ] **3.5mm 耳机物理插拔音量终验（人工，P1-A）**：Run #605 T3 已完成 `fluxos-rk817-audio route spk 70` ↔ `hp 40` 多轮软件切换与 `do_watch` 2 秒复检（PASS），待人工物理插拔 3.5mm 耳机复核无音量跳变。
-- [ ] **Ruffle Flash 物理按键退出抽测（人工，P1-C）**：Run #605 T5 已核实内嵌 `FluxUI b6bbf93e` 仅保留长按 `BACK`（1.3s）与 `SELECT + START`（350ms）且移除 `HOME` 拦截，待人工在 Flash 游戏内实按确认。
+- [ ] **Ruffle Flash 物理按键退出抽测（人工，P1-C）**：Run #605 T5 已核实内嵌 `FluxUI` 仅保留长按 `BACK`（1.3s）与 `SELECT + START`（350ms）且移除 `HOME` 拦截，待人工在 Flash 游戏内实按确认。
 - [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
 
@@ -23,12 +25,7 @@
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P0 · 硬件安全红线
-- [ ] **修复 eMMC `mmcblk0p4` 只读探测漏传 `noload`（Run #605 T7 暴露，修复中）**：BusyBox v1.36.1 `blkid -s TYPE -o value` 忽略参数导致 `baseos-emmc-roms-hook` 与 `baseos-wifi-load` 在遇到脏 ext4 日志时触发内核日志回放写盘；已改用 `sed` 解析 `TYPE` 并强制 `ro,noload`（待下一轮实机复验）。
-
 ### P1 · 已知缺陷与核心体验
-- [ ] **蓝牙栈用户态补齐与板载 AIC8800D80 硬件核验（Run #605 T6 暴露，修复中）**：本轮补齐 `dbus-system-bus-common`（`/usr/share/dbus-1/system.conf`）、`/var/lib/bluetooth -> /data/bluetooth` 运行时软链、`fluxos-bt-load` 下划线模块名与 `CONFIG_AIC8800_BTLPM_SUPPORT=m`；另需注意 `/dev/ttyS1` 为摇杆 RGB 灯 MCU（不可接 `hciattach`），且原厂 DTB 中 `/wireless-bluetooth` 为 `disabled`，下轮验收需顺手核对原厂系统是否支持板载蓝牙及对应串口/驱动接线。
-- [ ] **排查软重启偶发误入原厂 eMMC 系统（Run #605 观察）**：记录到 OTA/软重启时偶发自动进入原厂 eMMC 系统，后续按需排查 U-Boot TF 卡检测或 `fluxos-reboot` 复位时序。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 编译与实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
 
 ### P3 · 中远期加分项
@@ -39,6 +36,9 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### FluxOS Run #610 V2 实机复验批次（2026-12-31，eMMC 0 0 0 0 PASS）
+- [x] **P0 · 修复 eMMC `mmcblk0p4` 只读探测漏传 `noload`**（`FluxOS` PR #225 / Run #610 V2）：改用 `sed` 解析 `blkid` `TYPE` 并强制 `ro,noload`，实机多轮复验 `/sys/block/mmcblk0/stat` 第 5–8 列严格保持 `0 0 0 0`；并经原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，蓝牙需求转入 Out of Scope 彻底移除。
 
 ### FluxOS Run #605 + FluxUI Run #828 实机验收批次（2026-12-31，T1–T5 PASS）
 - [x] **T1 · OTA `B → A` 与模块化蓝牙零冷启动回退**（`FluxOS` PR #223 `2b8cab9b` / Run #605 slot `A` `committed`）：内核维持 `7.3M`，稳态冷启 `/run/boot-frontend-exec = 0.98s`、`/run/boot-first-frame = 2.54s`（优于 Run #589 基线 `1.00s` / `2.56s`），蓝牙内核模块全部首帧后异步加载。

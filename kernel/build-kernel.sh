@@ -8,7 +8,7 @@
 # Output in work/pocket-ais/kernel-slim/:
 #   - uImage.lz4      (LZ4 -9 legacy uImage targeting 0x00400000 for U-Boot bootm)
 #   - Image           (uncompressed ARM64 Linux kernel)
-#   - modules/5.10.226/*.ko (stripped Wi-Fi modules: aic8800_bsp.ko, aic8800_fdrv.ko, rk915.ko)
+#   - modules/5.10.226/*.ko (stripped Wi-Fi/HID modules: aic8800_bsp.ko, aic8800_fdrv.ko, rk915.ko)
 #   - kernel-slim.config
 #   - SHA256SUMS
 set -eu
@@ -74,13 +74,8 @@ if [ ! -d "$AIC_SRC/drivers/net/wireless/aic8800" ]; then
 fi
 rm -rf "$SRC/drivers/net/wireless/aic8800"
 cp -a "$AIC_SRC/drivers/net/wireless/aic8800" "$SRC/drivers/net/wireless/aic8800"
-# Enable modular aic8800_btlpm build if present in the overlaid SDIO AIC8800 tree.
-if [ -d "$SRC/drivers/net/wireless/aic8800/aic8800_btlpm" ] && [ -f "$SRC/drivers/net/wireless/aic8800/Makefile" ]; then
-  sed -i 's/^#[[:space:]]*obj-\$(CONFIG_AIC8800_BTLPM_SUPPORT)/obj-$(CONFIG_AIC8800_BTLPM_SUPPORT)/' \
-    "$SRC/drivers/net/wireless/aic8800/Makefile"
-fi
 
-# 2b-1. Silence verbose AICWFDBG(LOGDEBUG) lines from aic8800_bsp during BT patch load
+# 2b-1. Silence verbose AICWFDBG(LOGDEBUG) lines from aic8800_bsp during firmware load
 # (keep LOGERROR = 1 so real firmware/SDIO errors still surface in dmesg).
 python3 - "$SRC/drivers/net/wireless/aic8800/aic8800_bsp" <<'PYEOF'
 import pathlib, re, sys
@@ -106,6 +101,80 @@ if patched == 0:
             if "AICWFDBG" in line or "dbg_level" in line or "LOGDEBUG" in line:
                 print(f"  {path.relative_to(bsp_dir)}:{lineno}: {line}", file=sys.stderr)
     sys.exit(1)
+PYEOF
+
+# 2b-2. Fix RK3562 soft-reboot accidental fallback to internal eMMC (mmc0):
+# On Pocket AIS, TF card (mmc1 / sdmmc0) runs at 1.8V UHS-I SDR104 during Linux runtime.
+# A warm reboot (SYS_RESTART -> CRU SoC reset) does NOT power-cycle the RK817 PMIC:
+#   - If vcc_sd (GPIO0_A5) is not discharged >=180ms, the TF card stays latched in 1.8V mode;
+#   - If vqmmc (vccio_sd, RK817 LDO_REG5) stays at 1.8V/disabled, RK3562 BootROM fails 3.3V
+#     TF card probe and falls back to internal eMMC (mmc0).
+# Patch mmc_sd_shutdown() (SD card only, NEVER eMMC) to discharge vcc_sd for 180ms after
+# _mmc_sd_suspend() and, on SYSTEM_RESTART, restore vqmmc=3.3V + vmmc enabled (20ms settle).
+python3 - "$SRC/drivers/mmc/core/sd.c" <<'PYEOF'
+import pathlib, re, sys
+
+sd_c = pathlib.Path(sys.argv[1])
+text = sd_c.read_text(encoding="utf-8", errors="replace")
+
+# Ensure required headers are included.
+for inc in ("#include <linux/delay.h>", "#include <linux/regulator/consumer.h>"):
+    if inc not in text:
+        anchor = "#include <linux/err.h>"
+        if anchor not in text:
+            sys.exit(f"ERROR: cannot find {anchor} in {sd_c}")
+        text = text.replace(anchor, anchor + "\n" + inc, 1)
+
+fn_match = re.search(r'\bstatic\s+int\s+mmc_sd_shutdown\s*\(\s*struct\s+mmc_host\s*\*\s*(\w+)\s*\)\s*\{', text)
+if not fn_match:
+    sys.exit(f"ERROR: failed to locate mmc_sd_shutdown() in {sd_c}")
+
+host_var = fn_match.group(1)
+body_start = fn_match.end()
+depth = 1
+i = body_start
+while i < len(text) and depth > 0:
+    if text[i] == "{":
+        depth += 1
+    elif text[i] == "}":
+        depth -= 1
+    i += 1
+if depth != 0:
+    sys.exit(f"ERROR: unmatched braces in mmc_sd_shutdown() in {sd_c}")
+
+fn_body = text[body_start:i - 1]
+ret_matches = list(re.finditer(r'([ \t]*)return\b[^;]*;', fn_body))
+if not ret_matches:
+    sys.exit(f"ERROR: no return statement found in mmc_sd_shutdown() in {sd_c}")
+
+last_ret = ret_matches[-1]
+indent = last_ret.group(1) or "\t"
+inject = (
+    f"{indent}/* FluxOS Pocket AIS: full 180ms vcc_sd discharge + 3.3V restore on warm reboot */\n"
+    f"{indent}msleep(180);\n"
+    f"{indent}if (system_state == SYSTEM_RESTART) {{\n"
+    f"{indent}\tif (!IS_ERR_OR_NULL({host_var}->supply.vqmmc)) {{\n"
+    f"{indent}\t\tif (regulator_set_voltage({host_var}->supply.vqmmc, 3300000, 3300000) < 0)\n"
+    f"{indent}\t\t\t;\n"
+    f"{indent}\t\tif (!regulator_is_enabled({host_var}->supply.vqmmc)) {{\n"
+    f"{indent}\t\t\tif (regulator_enable({host_var}->supply.vqmmc) < 0)\n"
+    f"{indent}\t\t\t\t;\n"
+    f"{indent}\t\t}}\n"
+    f"{indent}\t}}\n"
+    f"{indent}\tif (!IS_ERR_OR_NULL({host_var}->supply.vmmc)) {{\n"
+    f"{indent}\t\tif (!regulator_is_enabled({host_var}->supply.vmmc)) {{\n"
+    f"{indent}\t\t\tif (regulator_enable({host_var}->supply.vmmc) < 0)\n"
+    f"{indent}\t\t\t\t;\n"
+    f"{indent}\t\t}}\n"
+    f"{indent}\t}}\n"
+    f"{indent}\tmsleep(20);\n"
+    f"{indent}}}\n"
+)
+
+new_body = fn_body[:last_ret.start()] + inject + fn_body[last_ret.start():]
+new_text = text[:body_start] + new_body + text[i - 1:]
+sd_c.write_text(new_text, encoding="utf-8")
+print(f"Patched {sd_c}: mmc_sd_shutdown() 180ms discharge + SYSTEM_RESTART 3.3V restore")
 PYEOF
 
 # 2c. Apply Pocket AIS kernel patches (Stage 4A+ fast-boot & async probe).
@@ -164,9 +233,7 @@ for sym in \
   "CONFIG_OVERLAY_FS=y" \
   "CONFIG_AIC_WLAN_SUPPORT=m" \
   "CONFIG_AIC8800_WLAN_SUPPORT=m" \
-  "CONFIG_RK915=m" \
-  "CONFIG_BT=m" \
-  "CONFIG_BT_HIDP=m"; do
+  "CONFIG_RK915=m"; do
   grep -qx "$sym" "$SRC/.config" || {
     echo "build-kernel: REQUIRED symbol missing after olddefconfig: $sym" >&2
     exit 1
@@ -190,12 +257,11 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
   -d "$WORK/Image.lz4" "$OUT/uImage.lz4" >/dev/null
 
-# Collect stripped Wi-Fi, Bluetooth & BT-HID .ko modules and verify SDIO AIC8800 modules exist.
+# Collect stripped Wi-Fi & USB HID .ko modules and verify SDIO AIC8800 modules exist.
 rm -f "$OUT/modules/5.10.226/"*.ko
-find "$SRC/drivers/net/wireless" "$SRC/net/bluetooth" "$SRC/drivers/bluetooth" \
-  "$SRC/drivers/hid" -type f \( -name '*.ko' \) 2>/dev/null | while read -r ko; do
+find "$SRC/drivers/net/wireless" "$SRC/drivers/hid" -type f \( -name '*.ko' \) 2>/dev/null | while read -r ko; do
   case "$(basename "$ko")" in
-    aic8800_*.ko|rk915.ko|bluetooth.ko|rfcomm.ko|bnep.ko|hidp.ko|hci_uart.ko|btusb.ko|btintel.ko|btrtl.ko|btbcm.ko|uhid.ko|hid-sony.ko|hid-nintendo.ko)
+    aic8800_bsp.ko|aic8800_fdrv.ko|rk915.ko|hid-sony.ko|hid-nintendo.ko)
       dst="$OUT/modules/5.10.226/$(basename "$ko")"
       cp -f "$ko" "$dst"
       "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true

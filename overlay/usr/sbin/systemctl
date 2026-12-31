@@ -1,11 +1,8 @@
 #!/bin/sh
-# Minimal systemd compatibility shim for the base OS (no systemd on board).
-# Covers exactly the calls NextUI's h700 scripts make:
-#   systemctl stop NetworkManager                         -> no-op ok
-#   systemctl stop wpa_supplicant[@...]                    -> terminate and wait
-#   systemctl is-active [--quiet] bluetooth                -> pidof bluetoothd
-#   systemctl start|restart bluetooth                      -> dbus + bluetoothd
-#   systemctl stop bluetooth                               -> kill bluetoothd
+# Minimal systemd compatibility shim for FluxOS (no systemd on board).
+# Covers:
+#   systemctl stop NetworkManager          -> no-op ok
+#   systemctl stop wpa_supplicant[@...]    -> terminate and wait
 # Everything else: succeed quietly (callers guard with `|| true` anyway).
 
 cmd=""
@@ -19,26 +16,9 @@ for arg in "$@"; do
 	esac
 done
 
-ensure_dbus() {
-	mkdir -p /run/dbus /var/lib/dbus /data/bluetooth 2>/dev/null || true
-	ln -sfn /data/bluetooth /var/lib/bluetooth 2>/dev/null || true
-	if [ ! -s /run/machine-id ]; then
-		dbus-uuidgen > /run/machine-id 2>/dev/null || \
-			tr -d '-' < /proc/sys/kernel/random/uuid > /run/machine-id 2>/dev/null || true
-	fi
-	ln -sfn /run/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
-	pidof dbus-daemon >/dev/null 2>&1 && return 0
-	dbus-daemon --system >>/tmp/fluxos-bt.log 2>&1
-	n=0
-	while [ ! -S /run/dbus/system_bus_socket ] && [ "$n" -lt 20 ]; do
-		sleep 0.1 2>/dev/null || sleep 1
-		n=$((n + 1))
-	done
-}
-
 stop_supplicant() {
-	# NextUI calls this before starting a replacement. Returning before the old
-	# daemon exits lets its control-socket cleanup race the new daemon's startup.
+	# Wait for the old wpa_supplicant daemon to exit so its control-socket
+	# cleanup does not race a newly started daemon.
 	wpa_pids=$(pidof wpa_supplicant 2>/dev/null) || return 0
 	[ -n "$wpa_pids" ] || return 0
 	kill $wpa_pids 2>/dev/null || true
@@ -57,34 +37,15 @@ stop_supplicant() {
 
 case "$cmd" in
 	is-active)
-		case "$unit" in
-			bluetooth|bluetooth.service) pidof bluetoothd >/dev/null 2>&1; exit $? ;;
-			*) exit 3 ;;
-		esac
+		exit 3
 		;;
 	start|restart)
-		case "$unit" in
-			bluetooth|bluetooth.service)
-				[ "$cmd" = restart ] && killall bluetoothd 2>/dev/null
-				ensure_dbus
-				if ! pidof bluetoothd >/dev/null 2>&1; then
-					/usr/libexec/bluetooth/bluetoothd >>/tmp/fluxos-bt.log 2>&1 &
-				fi
-				n=0
-				while ! pidof bluetoothd >/dev/null 2>&1 && [ "$n" -lt 10 ]; do
-					sleep 1; n=$((n + 1))
-				done
-				pidof bluetoothd >/dev/null 2>&1
-				exit $?
-				;;
-			*) exit 0 ;;
-		esac
+		exit 0
 		;;
 	stop)
 		case "$unit" in
 			wpa_supplicant|wpa_supplicant.service|wpa_supplicant@*.service)
 				stop_supplicant; exit $? ;;
-			bluetooth|bluetooth.service) killall bluetoothd 2>/dev/null; exit 0 ;;
 			*) exit 0 ;;
 		esac
 		;;
