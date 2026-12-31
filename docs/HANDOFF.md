@@ -824,3 +824,60 @@
 #### 收尾确认
 - 已清理 `/tmp/mock_emmc_storage`、`/tmp/mock_baseos_data`、`/tmp/mock_bezels_src`、`/tmp/mock_bezels_ra`、`/tmp/mock_bezels_before.txt`、`/tmp/mock_bezels_after.txt`、`/tmp/mock_gen_snippet.sh`、`/tmp/inj.sh`、`/tmp/verify_t3.sh`、`/tmp/user.toml.bak`、`/mnt/sdcard/Screenshots` 并移除 `adb forward tcp:18080`。
 - 确认 `fluxui` PID `217` 正常常驻、`/data/fluxui-override/` 为空、`user.toml` 与 `/api/prefs` 均为 `sleep_timeout_secs = 180`、`aicwf_dbg_level = 1`、slot **`A`** `committed`（`31fd16e1`）。
+
+---
+
+## 10. FluxOS Run #589 + FluxUI Run #820 合并实机验收交接单（2026-12-31 · 待 Antigravity 执行）
+
+> **交接背景**：本轮已完成全部 4 个 P1 代码修复并合入 `main`——
+> 1. `FluxOS` PR [#217](https://github.com/dengzhan007/FluxOS/pull/217)（`baseos-emmc-bridge` 新增 POSIX 原子锁 `/run/emmc-bridge.lock` 与开机早期重试，消除开机并发竞态，全程严格只读 `ro` / `ro,noload`）；
+> 2. `FluxUI` PR [#196](https://github.com/dengzhan007/FluxUI/pull/196)（开机 SMB 竞态自动重试 + `GET /api/system/services` 节流自愈 + `lan_ip` 动态刷新，消除 `eMMC smbd not found` 缓存错误与 `127.0.0.1`）；
+> 3. `FluxUI` PR [#197](https://github.com/dengzhan007/FluxUI/pull/197)（新增单线程异步音频后端控制器 `AudioBackendWorker`，将 `SDL_CloseAudioDevice` / RK817 DAPM 功放关断移出 UI 主线程，消除退出游戏后 `220ms` 音频主线程卡顿，同时短路不存在目录的 SFX `stat`）；
+> 4. `FluxOS` PR [#218](https://github.com/dengzhan007/FluxOS/pull/218)（`kernel/build-kernel.sh` 将 `aic8800_bsp` 默认调试级别收敛为 `LOGERROR (1)`，彻底清零剩余 5 条 `aic8800_bsp` BT 补丁 `AICWFDBG(LOGDEBUG)` 日志）。
+>
+> 本次完成 **OTA `A → B` + T1–T4 自动化实机验收**。
+
+### 10.1 目标版本与部署基线
+
+| 维度 | 目标值 / 要求 |
+| :--- | :--- |
+| **FluxOS 待验制品** | `dengzhan007/FluxOS` `main @ 2d4b887d9ce747d97d9f064475261b4c21e7978a`（含 PR #217/#218），CI **Run #589**（`https://github.com/dengzhan007/FluxOS/actions/runs/52961932724`，下载前确认 `conclusion == success`）。执行 **`A → B`** OTA 升级至 slot **`B`** `committed`。注：若本交接单 PR 合并触发了新的仅文档构建，Run #589 二进制与代码基线完全一致，直接下载 **Run #589** 制品即可，无需等待重编。 |
+| **FluxUI 待验制品（已全绿）** | `dengzhan007/FluxUI` `main @ c5a532ca0b3845d416de33381566b42819e89135`（含 PR #196/#197），CI **Run #820**（`https://github.com/dengzhan007/FluxUI/actions/runs/52959958506`，已 `completed / success`）。Run #589 在 Run #820 之后拉取 `FluxUI main` 构建，OTA 后请核对 `/opt/fluxui/bin/fluxui` SHA-256 与 Run #820 制品一致，且 `/data/fluxui-override/` 保持为空。 |
+| **当前机台基线** | Run #581（`FluxOS 31fd16e1` / slot **`A`** `committed` + `FluxUI 7f255a34`）。 |
+| **硬件安全红线** | **严禁向内置 eMMC `/dev/mmcblk0*` 写入任何数据**；OTA 前、OTA 后首启、二次冷启、T2–T4 测后及收尾终检均须记录 `/sys/block/mmcblk0/stat` 第 5–8 列，全程严格保持 **`0 0 0 0`**。 |
+
+### 10.2 自动化实机验收清单（T1–T4）
+
+1. **T1 · OTA `A → B` 升级、制品对齐与 `aic8800` 全量 `LOGDEBUG` 清零核验（`FluxOS` #218）**
+   - 下载 Run #589 的 `.aisupd` 校验 SHA-256，执行 `baseos-update apply` 完成 **`A → B`** 升级并自动重启。
+   - 核验 `baseos-update status` 为 slot **`B`** `committed`、`2d4b887d`；核验 `/opt/fluxui/bin/fluxui` SHA-256 与 Run #820 制品一致且 `/data/fluxui-override/` 为空。
+   - 核验 `dmesg` 与 Wi-Fi：
+     - `dmesg | grep -c 'AICWFDBG(LOGDEBUG)'` 必须为 **`0`**（较 Run #581 的 `5` 条彻底清零，`aic8800_bsp` 与 `aic8800_fdrv` 均无 `LOGDEBUG` 刷屏）；
+     - `cat /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` 为 **`1`**；
+     - `wlan0` 正常连通（取得局域网 IP、`ping` 网关 `0%` 丢包）。
+
+2. **T2 · 二次冷启后 SMB 自动就绪、无竞态报错与 `lan_ip` 动态刷新（`FluxOS` #217 + `FluxUI` #196）**
+   - 确保 SMB 开关处于启用状态，执行一次**二次冷启**（严禁手动先调 `POST /api/system/services`），待联网后直接查询：
+     - `GET http://127.0.0.1:8080/api/system/services`：
+       - `smb.enabled == true`、`smb.running == true`、`smb.error == null`（不再出现 `eMMC smbd not found`）；
+       - `smb.url` 与 `lan_ip` 为真实 `wlan0` 局域网 IP（例如 `192.168.x.x`，**不再是 `127.0.0.1`**）；
+     - `GET http://127.0.0.1:8080/api/status`：`lan_ip` 同样为真实 `wlan0` IP（非 `127.0.0.1`）；
+     - 核验 `smbd` 进程在线且监听 `445` 端口，`/usr/sbin/baseos-emmc-bridge` 含 `/run/emmc-bridge.lock`，且 eMMC 写计数仍严格 **`0 0 0 0`**。
+
+3. **T3 · 音频后端异步关闭与零退出卡顿核验（`FluxUI` #197）**
+   - 记录二次冷启 `FluxUI boot_timing` 与 `boot-first-frame`（对照基线 Run #581 `1350ms` / `2510ms`），确认 `/proc/<fluxui_pid>/task/*/comm` 中存在 **`fluxui-audio-ctl`** 线程。
+   - 关闭 UI BGM（或保持默认无 BGM），连续进出 2 款游戏（建议 `SFC` `Snes9x 2010` 与 `GBC`/`FBNEO`，每款运行 3–5 秒后正常退出，退出后在 UI 停留 ≥ 3 秒触发 `1.2s` 空闲音频自动挂起，并按几次方向键触发 SFX 唤醒与再次挂起）。
+   - 核验 `/tmp/fluxui.log`：
+     - 全程 **零 `FluxUI stall:`**（`audio` 阶段不再出现 `200~220ms` 阻塞）；
+     - 零 `panic` / `fatal` / `ALSA` / `SDL` 音频报错；
+     - 确认声音/SFX 与游戏内 PCM 输出正常（可再触发一次软休眠唤醒验证 `pause_and_release` / 恢复正常）。
+
+4. **T4 · 收尾清理与 eMMC 终检**
+   - 清理测试临时文件，确保用户配置（`sleep_timeout_secs = 180` 等）未被污染、`fluxui` 正常常驻、`/data/fluxui-override/` 为空。
+   - 终检 `/sys/block/mmcblk0/stat`，确认全程所有检查点第 5–8 列严格 **`0 0 0 0`**。
+
+### 10.3 收尾与回执要求
+
+1. 在 `dengzhan007/FluxOS` 新建分支并提 PR：
+   - 在本节下方追加 **10.4 实机验收回执**（含 Run #589 / Run #820 校验值、T1–T4 实测数据与结论、eMMC 全程终检表）；
+   - 同步更新 `dengzhan007/FluxOS/docs/TODO.md`，将本次自动化验收通过的 3 项 P1 条目（SMB 竞态与 `lan_ip`、音频异步化消除退出卡顿、`aic8800_bsp` `LOGDEBUG` 清零）勾选并归档至「已做且已实机验收」。
