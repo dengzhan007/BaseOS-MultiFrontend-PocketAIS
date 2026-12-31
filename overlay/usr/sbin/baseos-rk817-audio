@@ -78,7 +78,9 @@ save_cfg() {
 	if {
 		printf 'VOLUME=%s\n' "${VOLUME:-$VOLUME_SPK}"
 		printf 'VOLUME_SPK=%s\n' "$VOLUME_SPK"
-		[ -n "$VOLUME_HP" ] && printf 'VOLUME_HP=%s\n' "$VOLUME_HP"
+		if [ -n "$VOLUME_HP" ]; then
+			printf 'VOLUME_HP=%s\n' "$VOLUME_HP"
+		fi
 	} > "$tmp" 2>/dev/null; then
 		mv -f "$tmp" "$CFG" 2>/dev/null || rm -f "$tmp" 2>/dev/null || :
 	else
@@ -254,7 +256,7 @@ do_watch() {
 	last="$(read_hp_state)"
 	do_apply
 	while :; do
-		sleep 1
+		sleep 2
 		cur="$(read_hp_state)"
 		if [ "$cur" != "$last" ]; then
 			last="$cur"
