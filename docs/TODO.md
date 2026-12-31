@@ -1,11 +1,11 @@
-﻿# Pocket AIS FluxOS & FluxUI 唯一待办清单 (`docs/TODO.md`)
+# Pocket AIS FluxOS & FluxUI 唯一待办清单 (`docs/TODO.md`)
 
 > **硬性规定（Single Source of Truth）**：
 > - **`dengzhan007/FluxOS/docs/TODO.md` 是 `FluxOS` 与 `FluxUI` 双仓唯一的待办清单**，所有待办的查看、新增、状态勾选与归档**只看且只改本文件**。
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main`（Run #610 V2 已上机验证 eMMC `0 0 0 0`，稳态冷启 `0.97–0.98s` / `2.54s`）+ `dengzhan007/FluxUI` `main`
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ c3f61d9c`（Run #618 OTA slot **`A`** `committed` + U-Boot Run #112 已刷 TF `mmcblk1`，T1–T6 自动化 PASS，eMMC `0 0 0 0`，10 次软重启 `0.93–1.00s` / `2.46–2.52s`）+ `dengzhan007/FluxUI` `main @ 2ceafac6`（Run #832 已对齐）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–10 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,10 +14,8 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-- [ ] **软重启 + 断电冷启误入原厂 eMMC 根治实机复验（人工）**：已双层修复（内核 `mmc_sd_shutdown()` 1.8V UHS-I 重置循环供电 + U-Boot `0013` 移除意外 eMMC 回退并增加 `mmc1` 3 次重试）；待实机连续软重启 5–10 次与断电冷启抽测确认稳定进 TF 卡（注：`.aisupd` 立即更新内核+rootfs，完整生效 U-Boot 需刷写 `rk3562-uboot-16m.bin` 或整卡镜像）。
-- [ ] **蓝牙彻底移除 + UI 视觉/交互优化实机抽检（人工）**：确认 `FluxOS`（`CONFIG_BT=n`、移除 BlueZ/D-Bus/`fluxos-bt-load`）与 `FluxUI`（移除蓝牙页面/入口、重构「关于 FluxOS」弹窗、优化设置菜单分组标题字号与间距、未配置云存档按 `A` 弹窗提示、重构 `START` 快捷菜单分组）实机正常且冷启无回退。
-- [ ] **3.5mm 耳机物理插拔音量终验（人工，P1-A）**：Run #605 T3 已完成 `fluxos-rk817-audio route spk 70` ↔ `hp 40` 多轮软件切换与 `do_watch` 2 秒复检（PASS），待人工物理插拔 3.5mm 耳机复核无音量跳变。
-- [ ] **Ruffle Flash 物理按键退出抽测（人工，P1-C）**：Run #605 T5 已核实内嵌 `FluxUI` 仅保留长按 `BACK`（1.3s）与 `SELECT + START`（350ms）且移除 `HOME` 拦截，待人工在 Flash 游戏内实按确认。
+- [ ] **断电冷开机 5 次与 Back 键进 eMMC 双系统复核（人工）**：软重启 10/10 自动化压测已 PASS（见 `docs/HANDOFF.md` 11.3），待人工补测 5 次物理断电冷开机与 1 次按住 Back 键主动进入 eMMC 双系统。
+- [ ] **3.5mm 耳机物理插拔音量终验（人工，P1-A）**：去蓝牙版 `baseos-rk817-audio`、扬声器通路及 `/api/prefs` 独立音量读写持久化已自动化 PASS（见 `docs/HANDOFF.md` 11.3），待人工物理插拔 3.5mm 耳机复核自动切换、首次 `<= 40%` 限幅与无音量跳变。
 - [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
 
@@ -36,6 +34,13 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### FluxOS Run #618 + U-Boot Run #112 + FluxUI Run #832 联合实机验收批次（2026-12-31，T1–T6 自动化 PASS，eMMC `0 0 0 0`）
+- [x] **T1 · 双层刷入、去蓝牙彻底清理与零冷启回退**（`FluxOS` PR #228 `c3f61d9c` + `FluxUI` PR #200 `2ceafac6`）：OTA `B → A` `committed`、U-Boot Run #112 `rk3562-uboot-16m.bin` 仅写 TF 卡 `/dev/mmcblk1`（`seek=64`，回读 SHA-256 一致），`/opt/fluxui/bin/fluxui` 与 Run #832 一致且 `/data/fluxui-override/` 为空；`lsmod` 仅剩 `aic8800_fdrv`/`aic8800_bsp`，蓝牙服务/文件/配置已清空（含遗留空目录 `/data/bluetooth/`），Wi-Fi `ping` `0%` 丢包、`aicwf_dbg_level=1`。
+- [x] **T2 · 软重启 10/10 自动化压测 PASS**：10 次 `adb shell reboot` 100% 进 TF 卡 FluxOS（含 #7 `sdr104,198,338` 相位重调后稳态恢复未误入 eMMC），`boot-frontend-exec = 0.93–1.00s`、`boot-first-frame = 2.46–2.52s`，全程 eMMC `0 0 0 0`。（5 次物理断电冷启 + Back 键进 eMMC 留待人工补充。）
+- [x] **T3 · FluxUI 四项界面与交互自动化验证 PASS**：二进制含新「关于 FluxOS」/设置分组/云存档未配置/START 三段分组文案且零 `volume_bt`/`bluetooth`；实机 `evdev` 遍历全流程零 `stall:`/零 `panic`/零真实错误（视觉排版可选人工复核）。
+- [x] **T4 · 去蓝牙版音频脚本与 `/api/prefs` 独立音量持久化 PASS（P1-A 自动化部分）**：`baseos-rk817-audio` 零蓝牙分支、`PATH=SPK`、`volume_bt` 移除、`volume_speaker`/`volume_headphone` 读写落盘 `user.toml` 正常（物理插拔 3.5mm 耳机留待人工确认）。
+- [x] **T5 · Ruffle Flash（`.swf`）运行与退出热键全项 PASS（P1-C）**：`Bloxorz-翻滚方块.swf` 实机 `Mali-G52 GLES3.2` + `CPAL 44100Hz` 运行正常；短/长按 `HOME`（1.5s）不干扰，短按 `BACK`（0.4s）不误退，**`SELECT + START`（0.5s）**与**长按 `BACK`（1.6s）**均干净退出返回 FluxUI 且零残留进程。
 
 ### FluxOS Run #610 V2 实机复验批次（2026-12-31，eMMC 0 0 0 0 PASS）
 - [x] **P0 · 修复 eMMC `mmcblk0p4` 只读探测漏传 `noload`**（`FluxOS` PR #225 / Run #610 V2）：改用 `sed` 解析 `blkid` `TYPE` 并强制 `ro,noload`，实机多轮复验 `/sys/block/mmcblk0/stat` 第 5–8 列严格保持 `0 0 0 0`；并经原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，蓝牙需求转入 Out of Scope 彻底移除。
