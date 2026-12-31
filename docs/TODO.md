@@ -5,8 +5,8 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 2d4b887d`（Run #589 已上机 slot **`B`** `committed`，4/4 验收 PASS，eMMC `0 0 0 0`）+ `dengzhan007/FluxUI` `main @ c5a532ca`（Run #820 已对齐 `/opt/fluxui/bin/fluxui`）
-- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 10 节 Run #589 + Run #820 实机验收交接单与 10.4 回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ e2d64d98`（Run #605 已上机 slot **`A`** `committed`，T1–T5 PASS，稳态冷启 `0.98s` / `2.54s`）+ `dengzhan007/FluxUI` `main @ b6bbf93e`（Run #828）
+- **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–10 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
@@ -14,6 +14,8 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
+- [ ] **3.5mm 耳机物理插拔音量终验（人工，P1-A）**：Run #605 T3 已完成 `fluxos-rk817-audio route spk 70` ↔ `hp 40` 多轮软件切换与 `do_watch` 2 秒复检（PASS），待人工物理插拔 3.5mm 耳机复核无音量跳变。
+- [ ] **Ruffle Flash 物理按键退出抽测（人工，P1-C）**：Run #605 T5 已核实内嵌 `FluxUI b6bbf93e` 仅保留长按 `BACK`（1.3s）与 `SELECT + START`（350ms）且移除 `HOME` 拦截，待人工在 Flash 游戏内实按确认。
 - [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
 
@@ -21,12 +23,12 @@
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
+### P0 · 硬件安全红线
+- [ ] **修复 eMMC `mmcblk0p4` 只读探测漏传 `noload`（Run #605 T7 暴露，修复中）**：BusyBox v1.36.1 `blkid -s TYPE -o value` 忽略参数导致 `baseos-emmc-roms-hook` 与 `baseos-wifi-load` 在遇到脏 ext4 日志时触发内核日志回放写盘；已改用 `sed` 解析 `TYPE` 并强制 `ro,noload`（待下一轮实机复验）。
+
 ### P1 · 已知缺陷与核心体验
-- [ ] **修复 3.5mm 耳机物理插拔音量错乱（人工实测暴露）**：外放 70% 首次插入 3.5mm 耳机降至 40% 正常，但拔下耳机后硬件音量直接飙到最大（UI 显示未同步），再次插入耳机也不再恢复 40%。需排查 RK817 混音器音量映射与 UI 双通道状态同步逻辑。
-- [ ] **系统设置补齐蓝牙选项（人工实测暴露）**：当前掌机系统设置菜单中看不到蓝牙入口，需排查底层蓝牙栈/服务现状并补齐设置界面。
-- [ ] **移除 `Atelier Unslop`（`unslop`）内置掌机主题（人工走查拍板）**：实机主观观感不佳，彻底移除该内置主题。
-- [ ] **Ruffle Flash 物理按键退出补齐（人工实测确认）**：实机确认目前仅长按 `BACK` 可正常退出，短/长按 `HOME` 与 `SELECT + START` 均无反应，需补齐退出映射。
-- [ ] **全仓 `baseos-*` 命名梳理并统一为 `fluxos-*`**：将 `baseos-emmc-roms-hook` 等脚本及双仓其余可安全统一的 `baseos-*` 命名统一为 `fluxos-*`（保留必要兼容软链/回退，避免升级断链）。
+- [ ] **蓝牙栈用户态补齐与板载 AIC8800D80 硬件核验（Run #605 T6 暴露，修复中）**：本轮补齐 `dbus-system-bus-common`（`/usr/share/dbus-1/system.conf`）、`/var/lib/bluetooth -> /data/bluetooth` 运行时软链、`fluxos-bt-load` 下划线模块名与 `CONFIG_AIC8800_BTLPM_SUPPORT=m`；另需注意 `/dev/ttyS1` 为摇杆 RGB 灯 MCU（不可接 `hciattach`），且原厂 DTB 中 `/wireless-bluetooth` 为 `disabled`，下轮验收需顺手核对原厂系统是否支持板载蓝牙及对应串口/驱动接线。
+- [ ] **排查软重启偶发误入原厂 eMMC 系统（Run #605 观察）**：记录到 OTA/软重启时偶发自动进入原厂 eMMC 系统，后续按需排查 U-Boot TF 卡检测或 `fluxos-reboot` 复位时序。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 编译与实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
 
 ### P3 · 中远期加分项
@@ -37,6 +39,11 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### FluxOS Run #605 + FluxUI Run #828 实机验收批次（2026-12-31，T1–T5 PASS）
+- [x] **T1 · OTA `B → A` 与模块化蓝牙零冷启动回退**（`FluxOS` PR #223 `2b8cab9b` / Run #605 slot `A` `committed`）：内核维持 `7.3M`，稳态冷启 `/run/boot-frontend-exec = 0.98s`、`/run/boot-first-frame = 2.54s`（优于 Run #589 基线 `1.00s` / `2.56s`），蓝牙内核模块全部首帧后异步加载。
+- [x] **T2 · 全仓 `baseos-*` → `fluxos-*` 命名统一（`P1-E`）**（`FluxOS` PR #223 + `FluxUI` PR #199）：`/etc/fluxos-release` + `/etc/baseos-release` 软链、8 组 `/usr/sbin/fluxos-*` 实体与 `baseos-*` 兼容软链及 `fluxos-bt-load` 全部实机 PASS。
+- [x] **T4 · 彻底移除 `Atelier Unslop` 内置主题（`P1-B`）**（`FluxUI` PR #198）：`strings /opt/fluxui/bin/fluxui | grep -ci unslop` 为 `0`，`/api/themes` 列表已清理完毕。
 
 ### 人工实机测试复核批次（2026-12-31）
 - [x] **原厂 AISOS + AisRock 双系统 TF 卡共用脚本与遮罩自动 `.cfg` 真机复核（人工）**：通过设置安装游戏库兼容脚本后，eMMC 原厂双系统均正常识别 TF 卡游戏与 `/storage/overlays/flux-bezels-ra/` 自动生成的遮罩 `.cfg`。
