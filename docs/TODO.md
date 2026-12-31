@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 5abdeeaa`（Run #534 slot `B` `committed`，无待合 PR）+ `dengzhan007/FluxUI` `main @ ea82ee68`（PR #171–#180 全部合入，无待合 PR）
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 461c740f`（PR #194–#195 已合入，待统一构建实机验收）+ `dengzhan007/FluxUI` `main @ c592afc5`（PR #171–#186 全部合入，无待合 PR）
 - **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（Run #534 自动化验收结果）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -15,6 +15,23 @@
 ## 🟡 已做但未验收（已合入 `main`，待下轮统一构建并实机验证）
 
 ### 已合入新代码（尚未打进 `.aisupd` 实机验证）
+- [ ] **高价值功能补全 P0（4/4 已合入）**（`FluxUI` PR #182 `a0eeadce` + `FluxOS` PR #194 `5126fbd6`）：
+  - `P0-1` 低电量自动保存 `.resume.state` 并安全关机（`10%` 警告、`5%` 连续采样保护）；
+  - `P0-2` S3 休眠 RTC 超时唤醒自动安全关机（可配 30m/1h/2h/4h）；
+  - `P0-3` TF FAT32 Dirty Bit 构建期与关机/卸载前清理；
+  - `P0-4` RK817 `current_now` 充电状态迟滞防抖。
+- [ ] **高价值功能补全 P1（7/7 已合入）**（`FluxUI` PR #183 `00894175`、PR #184 `15c50b2d`、PR #185 `13dec725` + `FluxOS` PR #195 `461c740f`）：
+  - `P1-1` `R2` 游戏快切器（Game Switcher 卡片轮播，`.resume.state.png` 缩略图 + `● 可秒续` 徽章，`A` 秒续/`Y` 移出）；
+  - `P1-2` 游戏内多盘热换碟（libretro `SET_DISK_CONTROL[_EXT]_INTERFACE`）；
+  - `P1-3` 即时存档撤销（`.undo` 备份 + `<=32 MiB` 读档前缓存）与自动递增槽位（默认关闭）；
+  - `P1-4` 摇杆死区（`0%–25%`，默认 `8%`）与四轴中心校准（合并入「摇杆与扳机校准」）；
+  - `P1-5` 耳机 / 蓝牙音频自动切换与分通道记忆音量（首次插耳机上限 `<= 40%`）；
+  - `P1-6` 手动 USB OTG 模式切换（`充电与 ADB` / `独占 UMS` / `OTG 主机`，重启恢复 ADB，含 `FluxUI`、`FluxWeb` `/api/system/usb-mode` 与 `/usr/sbin/baseos-usb-role`）；
+  - `P1-7` `START` 快捷菜单列表排序/筛选（`A-Z / 最近游玩 / 游玩最久 / 仅未玩 / 仅收藏`）、随机游玩一款、游玩统计总览。
+- [ ] **高价值功能补全 P2（已选 3/3 已合入；P2-1/P2-4/P2-6 暂不做）**（`FluxOS` PR #194 `5126fbd6` + `FluxUI` PR #186 `c592afc5`）：
+  - `P2-2` 游戏内无损 PNG 截图（`/mnt/sdcard/Screenshots/<platform>/<stem>_<ts>.png`，保留现有 `关闭/逆时针 90°` 竖屏旋转）、简易截图相册与掌机/Web `:8080` 全快捷键自定义（含截图热键，默认 `修饰键 + Down`）；
+  - `P2-3` Web `:8080` 配置与存档一键 `.zip` 备份/恢复（默认 `Config/` + 电池存档，勾选包含即时存档，含路径穿越防护与热重载）；
+  - `P2-5` TF FAT `authorized_keys` 开机自动导入 Dropbear + PortMaster 手感与音量对齐。
 - [ ] **Web `:8080` 回退 PR #177（恢复原配色与布局）**（`FluxUI` PR #180 `72e6f988`）：已回退暖色 Unslop Web 改版（掌机端可选主题 `unslop` PR #174 保留）；待下轮镜像实机核验 `:8080` 页面渲染与 29/29 API。
 - [ ] **设置分组标题 18px、去掉 50Hz 无效文案、后台 `fluxui-sysinfo` 与 `>=250ms` 卡顿日志**（`FluxUI` PR #179 `4d45a656`）：
   - 核验 Level-2 设置分组标题字号与 7 行间距（无重叠/截断）；
@@ -33,8 +50,6 @@
 
 ## ⬜ 未做（待开发 / 待拍板）
 
-### P0 · 路线拍板
-- [ ] **审阅功能差距分析并拍板 P0/P1/P2 路线**：见 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)（对标 `llj503/dArkOS-PokectAis` 及 OnionOS / muOS / MinUI·NextUI / ROCKNIX / Knulli / CrossMix / Spruce / ES-DE，待人工拍板排期）。
 
 ### P1 · 底层硬件与核心体验
 - [ ] **系统界面偶发卡顿后续根治**：待 PR #179 上机并收集 `FluxUI stall:` 日志；若确认非 `sysinfo` 阶段仍有阻塞（重点怀疑 `flux-audio` 1.2s 空闲 `SDL_QuitSubSystem(SDL_INIT_AUDIO)`/重开 ALSA、TF 卡同步写 `user.toml` 或 `eglSwapBuffers`），再做针对性异步化修复。
