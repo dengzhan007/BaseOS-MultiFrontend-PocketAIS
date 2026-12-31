@@ -131,10 +131,23 @@ try_aic8800_sdio() {
 	trap _wifi_cleanup EXIT HUP INT TERM
 	for part in /dev/mmcblk0p3 /dev/mmcblk0p2 /dev/mmcblk0p1; do
 		[ -b "$part" ] || continue
-		fstype="$(blkid -s TYPE -o value "$part" 2>/dev/null || true)"
+		fstype="$(blkid "$part" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
 		case "$fstype" in
-			ext3|ext4) mount -t "$fstype" -o ro,noload,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
-			*)         mount -o ro,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue ;;
+			ext3|ext4)
+				mount -t "$fstype" -o ro,noload,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue
+				;;
+			vfat|msdos|exfat|ext2|squashfs)
+				mount -t "$fstype" -o ro,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null || continue
+				;;
+			"")
+				mount -t vfat -o ro,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null \
+					|| mount -t ext4 -o ro,noload,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null \
+					|| mount -t ext2 -o ro,nosuid,nodev,noexec "$part" "$EMMC_MNT" 2>/dev/null \
+					|| continue
+				;;
+			*)
+				continue
+				;;
 		esac
 		search_root="$EMMC_MNT"
 		sys_mounted=0
