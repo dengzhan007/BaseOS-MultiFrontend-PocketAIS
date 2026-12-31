@@ -407,8 +407,9 @@ version_newer() {
 # Sets EV_VERSION / EV_BUILD / EV_SHA / EV_UIMAGE_SIZE / EV_UIMAGE_SHA, and EV_REASON for humans.
 evaluate() {
 	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_UIMAGE_SIZE=""; EV_UIMAGE_SHA=""; EV_REASON=""
-	manifest=/tmp/.aisupd-manifest
+	manifest="$(mktemp /tmp/.aisupd-manifest.XXXXXX 2>/dev/null || printf '/tmp/.aisupd-manifest.%s' "$$")"
 	if ! tar -xOf "$1" manifest > "$manifest" 2>/dev/null || [ ! -s "$manifest" ]; then
+		rm -f "$manifest"
 		EV_REASON="not a BaseOS update payload"; return 2
 	fi
 	EV_VERSION="$(field "$manifest" version)"
@@ -422,29 +423,30 @@ evaluate() {
 	ev_size="$(field "$manifest" image-size)"
 
 	if [ "$ev_format" != "baseos-update/1" ]; then
-		EV_REASON="unsupported payload format '$ev_format'"; return 2
+		rm -f "$manifest"; EV_REASON="unsupported payload format '$ev_format'"; return 2
 	fi
 	if [ "$ev_target" != "$BASEOS_TARGET" ]; then
-		EV_REASON="built for $ev_target, this is $BASEOS_TARGET"; return 2
+		rm -f "$manifest"; EV_REASON="built for $ev_target, this is $BASEOS_TARGET"; return 2
 	fi
 	if [ "$ev_slot" != "$SLOT_SECTORS" ] || [ "$ev_size" != "$((SLOT_SECTORS * 512))" ]; then
-		EV_REASON="slot geometry ${ev_slot}s/${ev_size}B does not fit ${SLOT_SECTORS}s"
+		rm -f "$manifest"; EV_REASON="slot geometry ${ev_slot}s/${ev_size}B does not fit ${SLOT_SECTORS}s"
 		return 2
 	fi
-	[ "${#EV_SHA}" -eq 64 ] || { EV_REASON="no usable image-sha256"; return 2; }
+	[ "${#EV_SHA}" -eq 64 ] || { rm -f "$manifest"; EV_REASON="no usable image-sha256"; return 2; }
 	case "$EV_SHA" in
-		*[!0-9a-f]*) EV_REASON="no usable image-sha256"; return 2 ;;
+		*[!0-9a-f]*) rm -f "$manifest"; EV_REASON="no usable image-sha256"; return 2 ;;
 	esac
 	if [ -n "$EV_UIMAGE_SIZE" ] || [ -n "$EV_UIMAGE_SHA" ]; then
 		case "$EV_UIMAGE_SIZE" in
-			''|*[!0-9]*|0) EV_REASON="invalid uimage-size '$EV_UIMAGE_SIZE'"; return 2 ;;
+			''|*[!0-9]*|0) rm -f "$manifest"; EV_REASON="invalid uimage-size '$EV_UIMAGE_SIZE'"; return 2 ;;
 		esac
-		[ "${#EV_UIMAGE_SHA}" -eq 64 ] || { EV_REASON="invalid uimage-sha256 length"; return 2; }
+		[ "${#EV_UIMAGE_SHA}" -eq 64 ] || { rm -f "$manifest"; EV_REASON="invalid uimage-sha256 length"; return 2; }
 		case "$EV_UIMAGE_SHA" in
-			*[!0-9a-f]*) EV_REASON="invalid uimage-sha256 characters"; return 2 ;;
+			*[!0-9a-f]*) rm -f "$manifest"; EV_REASON="invalid uimage-sha256 characters"; return 2 ;;
 		esac
 	fi
-	boot_compatible || return 2
+	boot_compatible || { rm -f "$manifest"; return 2; }
+	rm -f "$manifest"
 
 	# Only ever move forward. Without this an old payload the user left on the
 	# card becomes "applicable" again the moment you update past it, so the
