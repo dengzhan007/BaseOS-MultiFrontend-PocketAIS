@@ -217,3 +217,53 @@
    - `flux-web/src/assets/index.html` 中 `#usb-mode-card` 在 `supported === false` 时的提示文案写为 `/usr/share/baseos/usb-mode.sh`，实际后端检查路径为 `/usr/sbin/baseos-usb-role`。
    - 浏览器打开首页时 3 个可选 SD 资源探活返回 HTTP `400/404`（`/api/ops/fs/list?root=sdcard&path=Sounds`、`Bezels/viewport_align.txt`、`Sounds/preset.txt`），不影响功能且控制台零报错。
 4. **【说明】**：`test_ingame_reload` 启动并退出 `SFC/超级玛利欧 耀西岛.sfc` 时按现有 `auto_save_state` 机制自动保存了 `resume.state` 与 `.srm`，未做强删以免影响存档。
+
+---
+
+## 6. FluxUI PR #189（Run #804）定向实机复验交接单（2026-12-31 · 待 Antigravity 执行）
+
+> **交接背景**：针对第 5 节验收暴露的 3 项问题（`capture` 阻塞、满电 USB 误入 S3、USB 模式文案路径）及用户反馈的 Hotkey Studio 掌机双视图 WebP 花屏/乱色块问题，已完成代码修复并合并至 `dengzhan007/FluxUI`（PR [#189](https://github.com/dengzhan007/FluxUI/pull/189)，`main @ a2a7cf02c3206ecea3478711d5eb8038eeea2810`）。本次仅需定向替换 `fluxui` 二进制并复验以下 4 项，无需重刷 FluxOS OTA。
+
+### 6.1 目标版本与部署基线
+
+| 维度 | 目标值 / 要求 |
+| :--- | :--- |
+| **FluxOS 基线** | 保持当前 slot **`B`** `committed`（Run #552 `52907095832` / `main @ 067afc72425e39d3612475d38136562fe2953480`），无需升级 |
+| **FluxUI 待验制品** | `dengzhan007/FluxUI` `main @ a2a7cf02c3206ecea3478711d5eb8038eeea2810`，CI Run **#804**（`https://github.com/dengzhan007/FluxUI/actions/runs/52914888792`，写单时为 `in_progress`，执行前请先确认 `conclusion == success`） |
+| **部署方式** | 从 Run #804 下载 arm64 `fluxui` 制品，经 ADB 推送至 `/tmp/fluxui.new` 校验 `sha256sum` 与大小后，停止服务并原子替换 `/opt/fluxui/bin/fluxui`（`chmod 755` + `mv -f` + `sync`），确认 `/data/fluxui-override/` 为空，再重启 `fluxui` 服务 |
+| **硬件安全红线** | 严禁触碰内置 eMMC `/dev/mmcblk0*`；部署前与全部复验结束后均须记录 `/sys/block/mmcblk0/stat` 第 5–8 列，必须全程保持 **`0 0 0 0`** |
+
+### 6.2 定向复验清单（4 项）
+
+1. **T1 · Hotkey Studio 掌机双视图 WebP 修复（消除花屏/乱色块）**
+   - **修复点**：以校验通过的 `crates/flux-web/src/assets/pocket_ais_dual.b64` 替换原受损内联 base64，经 `hotkey_studio_html_rendered()` 注入。
+   - **验证步骤与通过标准**：
+     - 请求 `GET /hotkeys`，提取内嵌 `data:image/webp;base64,...` 负载：去除空白后 Base64 长度必须严格为 **`9524`**，前缀 `UklGRt4bAABXRUJQVlA4INIb`，后缀 `pllusH2pnmi4AAAAAAA=`，解码后 WebP 文件大小为 **`7142` B**、尺寸 **`680×506`**。
+     - 通过 Playwright/headless Chromium 渲染 `/hotkeys` 页面并截图（或校验解码后像素），确认掌机顶视图与正面图显示清晰完整、无 VP8 宏块紫绿噪点与乱色块，浏览器 Console 零报错。
+
+2. **T2 · `POST /api/prefs/hotkeys/capture` 非阻塞与并发互斥**
+   - **修复点**：`capture` 从 `tiny_http` 单线程接收循环拆出至独立工作线程 `fluxui-hk-capture`，配合 `HOTKEY_CAPTURE_BUSY` 原子锁与 RAII `Drop` 守卫防止并发抢读 `evdev`。
+   - **验证步骤与通过标准**：
+     - 发起一次 `POST /api/prefs/hotkeys/capture`（`timeout_ms: 2000`，不按键让其等待超时）；
+     - 在发起约 `200ms` 后（处于阻塞等待窗口内）：
+       - 连续发起 3 次 `GET /api/status`，每次端到端响应耗时必须 **`< 50ms`**；
+       - 并发发起第二次 `POST /api/prefs/hotkeys/capture`，必须立即返回且 JSON 包含 `"ok":false` 与 `"status":"busy"`（不可挂起至第一次结束）；
+     - 待第一次请求自然超时返回后，再发起一次短 `capture`（如 `timeout_ms: 400`），确认锁已正常释放、不再返回 `busy`。
+
+3. **T3 · 满电连接 USB 时禁止误入 S3 深度休眠（PR #182 回归复验）**
+   - **修复点**：`crates/flux-app/src/ui/hwctrl.rs` 将 `is_external_power_or_charging_in()` 与充电图标滞回函数 `resolve_charging_with_hysteresis()` 解耦，只要 `usb/online == 1` 或 `ac/online == 1` 即始终阻断 S3，不再被满电时的负 `current_now` 尖峰覆盖。
+   - **验证步骤与通过标准**：
+     - 记录 `/sys/class/power_supply/usb/online`、`battery/status`、`battery/capacity`、`battery/current_now`（确认处于 USB 在线且满电/高电量状态）；
+     - 记录当前 `sleep_timeout_secs`（若偏长可临时调为 `60` 并在测完后恢复原值），清空/标记 `dmesg` 基准时间戳；
+     - 保持设备无输入静置超过 `sleep_timeout_secs + 30s`（建议至少 `90s–120s`）；
+     - **通过标准**：全程 ADB 零断连、`dmesg` 自基线时间后**零次**出现 `PM: suspend entry (deep)` 或异常 `USB_STATE=DISCONNECTED`。
+
+4. **T4 · `#usb-mode-card` 提示文案路径校正**
+   - **修复点**：`crates/flux-web/src/assets/index.html` 降级提示由 `/usr/share/baseos/usb-mode.sh` 改为 `/usr/sbin/baseos-usb-role`。
+   - **验证步骤与通过标准**：
+     - `curl -s http://<device>:8080/` 返回的 HTML 中必须包含 `/usr/sbin/baseos-usb-role`，且不再包含 `/usr/share/baseos/usb-mode.sh`。
+
+### 6.3 收尾与回执要求
+
+1. 恢复测试期间临时调整的 `sleep_timeout_secs`（如有），清理 `/tmp/fluxui.new` 等临时文件，复核 `/sys/block/mmcblk0/stat` 第 5–8 列仍为 `0 0 0 0`。
+2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **6.4 实机复验回执**（包含 Run #804 制品校验值、T1–T4 实测数据与结论、eMMC 终检表）。
