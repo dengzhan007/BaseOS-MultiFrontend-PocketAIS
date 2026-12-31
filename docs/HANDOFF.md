@@ -301,3 +301,59 @@
 - 已恢复 `sleep_timeout_secs = 180`（回读确认）。
 - 已确认 `/tmp/fluxui.new` 已删除、`/data/fluxui-override/` 为空、`fluxui` PID `10280` 稳定常驻。
 - 说明：T1 交接单原写 `GET /hotkeys`，实测该页未独立路由而是内嵌于 `GET /`，后续如再写交接单可直接指明 `GET /`（`外观与交互 -> 热键与操控`）。
+
+---
+
+## 7. FluxOS Run #565 + FluxUI Run #808 合并实机验收与 AISOS 只读取证交接单（2026-12-31 · 待 Antigravity 执行）
+
+> **交接背景**：已完成 4 个 PR 合入 `main`——`FluxUI` PR [#190](https://github.com/dengzhan007/FluxUI/pull/190)（游戏内 `modifier_combo` 截图热键加固、Web UI `GET /` 零 400/404、`GL_UNPACK_ALIGNMENT=4`、退役 `packaging/baseos/`）、`FluxUI` PR [#191](https://github.com/dengzhan007/FluxUI/pull/191)（开机淡入后立刻合成动态壁纸 + 后台异步 `spawn_deferred_boot_init` 防界面卡住）、`FluxOS` PR [#205](https://github.com/dengzhan007/FluxOS/pull/205)（`baseos-ledd.sock` 权限 `0660` + `build-tools.sh` SHA-256 锁定）、`FluxOS` PR [#206](https://github.com/dengzhan007/FluxOS/pull/206)（`baseos-emmc-roms-hook` 改为后台异步脱离执行防阻塞 eMMC 启动）。本次需完成 **OTA `B → A` + T1–T5 自动化验收 + T6 只读排查 AISOS 提示“找不到 TF 卡”的精确判定逻辑**。
+
+### 7.1 目标版本与部署基线
+
+| 维度 | 目标值 / 要求 |
+| :--- | :--- |
+| **FluxOS 待验制品** | `dengzhan007/FluxOS` `main @ b2699504b260bb5e204192815e9bc48a1b0180e7`（含 PR #204/#205/#206），CI Run **#565**（`https://github.com/dengzhan007/FluxOS/actions/runs/52923913206`，写单时为 `in_progress`，下载前请先确认 `conclusion == success`），执行 **`B → A`** OTA 升级至 slot **`A`** `committed` |
+| **FluxUI 待验制品** | `dengzhan007/FluxUI` `main @ e780438dbdfd17e6d7919a41a030a92a2aa3a0dc`（含 PR #190/#191），CI Run **#808**（`https://github.com/dengzhan007/FluxUI/actions/runs/52923913402`，确认 `conclusion == success`）。注：若 Run #565 打包时 Run #808 尚未完成，OTA 后请核对 `/opt/fluxui/bin/fluxui` SHA-256，若非 Run #808 制品则原子替换为 Run #808 二进制（保持 `/data/fluxui-override/` 为空） |
+| **硬件安全红线** | **严禁向内置 eMMC `/dev/mmcblk0*` 写入任何数据**；OTA 前、OTA 后、T6 只读取证后及收尾终检均须记录 `/sys/block/mmcblk0/stat` 第 5–8 列，全程严格保持 **`0 0 0 0`**。**切勿在自动化阶段对真实 eMMC 执行 `baseos-emmc-roms-hook install`**（该操作会写 `mmcblk0p4`），仅用隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR` 验证脚本逻辑，真机安装留待人工复核 |
+
+### 7.2 自动化验收与只读取证清单（T1–T6）
+
+1. **T1 · OTA `B → A`、`baseos-ledd.sock` 权限 `0660` 与 `baseos-emmc-roms-hook` 隔离验证（`FluxOS` #205/#206）**
+   - 完成 `B → A` OTA 升级并确认 `baseos-update status` 为 slot **`A`** `committed`、`b2699504`。
+   - 核验 `ls -la /run/baseos-led.sock` 权限为 **`srw-rw----`**（`0660`），并验证 `baseos-led` 命令与摇杆灯响应正常。
+   - 对 `/usr/sbin/baseos-emmc-roms-hook` 执行 `sh -n` 语法检查，确认含 `mkdir /run/baseos-roms-hook.lock` 与 `) </dev/null >/tmp/baseos-roms-hook.log 2>&1 &`；使用临时目录 `BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data` 执行 `install` → 幂等二次 `install` → `status` → `uninstall` 全生命周期校验（不触碰 `/dev/mmcblk0*`），测后清理 `/tmp/mock_*`。
+
+2. **T2 · 开机动态壁纸即刻呈现 + 后台延迟初始化防卡死（`FluxUI` #191）**
+   - 保持 `dynamic_bg_shader = "waves"`（或 `"aurora"`），执行**二次冷启**，记录 `FluxUI boot_timing`、`boot-first-frame`（对照 Run #546 基线 `1261ms` / `3.00s`），确认着色器缓存 `cache=hit` 且启动时间无回退。
+   - 核验 `/tmp/fluxui.log` 零 `panic`/`error`、零 `FluxUI stall:`（`>=250ms`），确认冷启后 `evdev` 首轮按键响应即时且 `GET /api/prefs` / 主题壁纸列表正常加载完毕。
+
+3. **T3 · `P2-2` 游戏内默认 `modifier_combo` 截图热键复验（`FluxUI` #190）**
+   - 保持默认 `[hotkeys.screenshot] kind = "modifier_combo", key = "down"`，启动 `FC`（`FCEUmm`）或 `SFC`（`Snes9x 2010`）。
+   - 核验 `/tmp/fluxui.log` 输出 `FluxUI ingame: hotkeys modifiers=... screenshot=...`。
+   - 向 `/dev/input/event4` 注入 `HOME(316)+DOWN(545)` 与 `SELECT(314)+DOWN(545)`，验证：
+     - `/mnt/sdcard/Screenshots/<platform>/` 下成功生成非空 PNG（文件头 `89 50 4e 47 0d 0a 1a 0a`）；
+     - `HOME+DOWN` 释放后**不再误触发 `SuspendHome`** 退出游戏。
+   - 退出游戏并清理测试截图文件。
+
+4. **T4 · Web UI `GET /` 零 400/404 控制台噪声与路径穿越安全（`FluxUI` #190）**
+   - `GET /favicon.ico` 返回 `200 OK`（`Content-Type: image/svg+xml`）。
+   - 当目录/文件不存在时：`GET /api/ops/fs/list?root=sdcard&path=Sounds&optional=1` 返回 `200 OK`（`exists: false, entries: []`）；`GET /api/ops/fs/download?root=sdcard&path=Sounds/preset.txt&optional=1` 与 `Bezels/viewport_align.txt&optional=1` 返回 `204 No Content`（若存在则返回 `200 OK`）。
+   - 安全回归：`GET /api/ops/fs/list?root=sdcard&path=../../etc&optional=1` 与 `GET /api/ops/fs/download?root=sdcard&path=../../etc/passwd&optional=1` 仍严格返回 **`403`**。
+   - 无头 Chromium 打开 `GET /`（含 `外观与交互 -> 热键与操控`）：**0 个 400/404 失败网络请求**、**0 Console Error**。
+
+5. **T5 · GLES2 `GL_UNPACK_ALIGNMENT` 与 `packaging/baseos/` 退役核验（`FluxUI` #190）**
+   - 确认 Run #808 `fluxui-pocket-ais.zip` 不再包含 `launch.sh`。
+   - 简要验证游戏内渲染与退出无画面错位或 GL 报错。
+
+6. **T6 ·【只读取证】eMMC 双系统下 AISOS 提示“找不到 TF 卡”的精确判定逻辑**
+   - **严格只读**（仅读取 `/run/emmc-sys` 或 `mount -o ro,noload`，禁止任何写入，结束后核对 `/sys/block/mmcblk0/stat` 仍为 **`0 0 0 0`**）。
+   - 背景：用户机台内置 eMMC 为 **AisRock + AISOS 双系统**；AisRock 安装共用脚本后已可正常读游戏，但切到 **AISOS** 时界面仍提示“找不到 TF 卡”。
+   - 请只读排查 eMMC 分区（`mmcblk0p3` / `mmcblk0p4` / `/run/emmc-sys`）中 **AISOS** 侧的启动脚本、挂载脚本与前端（如 `rgbox` / `aisos` / `automount` / `udev` 规则 / `system.cfg`），定位：
+     1. AISOS 弹出“找不到 TF 卡”提示时检查的精确条件（设备节点 `mmcblk1p1`？挂载点 `/storage/games-external` / `/mnt/sdcard`？文件系统类型是否拒绝 `tmpfs`？特定卷标或目录名？）；
+     2. AISOS 是否也执行 `/storage/.config/autostart/00-baseos-roms.sh` 或 `.config/autostart.sh`，以及其前端进程名/启动顺序。
+   - 将完整只读取证结果（文件路径、关键代码片段、结论建议）写入下方 7.4 回执，供下一步在 `baseos-emmc-roms-hook` 中一次性兼容 AisRock + AISOS 双系统。
+
+### 7.3 收尾与回执要求
+
+1. 清理测试截图、`/tmp/mock_*` 及临时文件，确认 `fluxui` 正常常驻且日志零报错，复核 `/sys/block/mmcblk0/stat` 全程 **`0 0 0 0`**。
+2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **7.4 实机验收与 AISOS 只读取证回执**（含 Run #565 / Run #808 校验值、T1–T6 实测数据与结论、eMMC 终检表）。
