@@ -261,22 +261,34 @@ mount_emmc_storage() {
     done
   fi
   [ -n "$dev" ] && [ -b "$dev" ] || return 1
-  mkdir -p "$STORAGE_MNT"
   if [ "$mode" = "ro" ]; then
+    mnt_target="${BASEOS_EMMC_STORAGE_MNT:-/run/emmc-storage-ro}"
+    mkdir -p "$mnt_target"
     fstype=""
     if command -v blkid >/dev/null 2>&1; then
-      fstype="$(blkid -s TYPE -o value "$dev" 2>/dev/null || true)"
+      fstype="$(blkid "$dev" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')"
     fi
     case "$fstype" in
       ext3|ext4)
-        mount -t "$fstype" -o ro,noload "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+        # Always pass noload so probing eMMC ext3/ext4 never replays dirty journals.
+        mount -t "$fstype" -o ro,noload "$dev" "$mnt_target" 2>/dev/null || return 1
+        ;;
+      vfat|msdos|exfat|ext2|squashfs)
+        mount -t "$fstype" -o ro "$dev" "$mnt_target" 2>/dev/null || return 1
+        ;;
+      "")
+        mount -t ext4 -o ro,noload "$dev" "$mnt_target" 2>/dev/null \
+          || mount -t ext2 -o ro "$dev" "$mnt_target" 2>/dev/null \
+          || mount -t vfat -o ro "$dev" "$mnt_target" 2>/dev/null || return 1
         ;;
       *)
-        mount -o ro "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
+        return 1
         ;;
     esac
     MOUNTED_RW=0
+    STORAGE_MNT="$mnt_target"
   else
+    mkdir -p "$STORAGE_MNT"
     mount -o rw "$dev" "$STORAGE_MNT" 2>/dev/null || return 1
     MOUNTED_RW=1
   fi
