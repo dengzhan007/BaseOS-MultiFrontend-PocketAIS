@@ -74,18 +74,12 @@ diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
 diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
 --- a/drivers/mmc/mmc.c
 +++ b/drivers/mmc/mmc.c
-@@ -2476,6 +2476,14 @@ int mmc_init(struct mmc *mmc)
- 		return 0;
- 
- 	start = get_timer(0);
-+#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
-+	/* If re-initializing (e.g. `mmc rescan` after SDR104 read failure), drop to 3.3V HS50. */
-+	if (mmc->uhs_1v8 && !mmc->uhs_request) {
-+		mmc->uhs_1v8 = 0;
-+		mmc->uhs_disabled = 1;
-+		dwmci_rk3562_restore_voltage_3v3(mmc);
-+	}
-+#endif
- 
- #ifdef CONFIG_DM_MMC
- 	err = mmc_op_cond_complete(mmc);
+@@ -2484,7 +2484,7 @@ int mmc_init(struct mmc *mmc)
+ 	if (!err)
+ 		err = mmc_complete_init(mmc);
+ #if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
+-	if (err == -EAGAIN && mmc->uhs_request) {
++	if ((err == -EAGAIN && mmc->uhs_request) || (err && mmc->uhs_1v8)) {
+ 		if (mmc->uhs_1v8) {
+ 			mmc->uhs_1v8 = 0;
+ 			dwmci_rk3562_restore_voltage_3v3(mmc);
