@@ -75,6 +75,34 @@ fi
 rm -rf "$SRC/drivers/net/wireless/aic8800"
 cp -a "$AIC_SRC/drivers/net/wireless/aic8800" "$SRC/drivers/net/wireless/aic8800"
 
+# 2b-1. Silence verbose AICWFDBG(LOGDEBUG) lines from aic8800_bsp during BT patch load
+# (keep LOGERROR = 1 so real firmware/SDIO errors still surface in dmesg).
+python3 - "$SRC/drivers/net/wireless/aic8800/aic8800_bsp" <<'PYEOF'
+import pathlib, re, sys
+
+bsp_dir = pathlib.Path(sys.argv[1])
+pat = re.compile(r'(\b(?:int|unsigned\s+int|u32)\s+aicwf_dbg_level(?:_bsp)?\s*=\s*)([^;]+)(;)')
+patched = 0
+for path in sorted(bsp_dir.rglob("*.[ch]")):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    def repl(m):
+        global patched
+        patched += 1
+        print(f"Silenced {path.relative_to(bsp_dir)}: {m.group(0)} -> {m.group(1)}1 /* LOGERROR */{m.group(3)}")
+        return f"{m.group(1)}1 /* LOGERROR */{m.group(3)}"
+    new_text = pat.sub(repl, text)
+    if new_text != text:
+        path.write_text(new_text, encoding="utf-8")
+
+if patched == 0:
+    print("ERROR: failed to locate aicwf_dbg_level definition in aic8800_bsp:", file=sys.stderr)
+    for path in sorted(bsp_dir.rglob("*.[ch]")):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if "AICWFDBG" in line or "dbg_level" in line or "LOGDEBUG" in line:
+                print(f"  {path.relative_to(bsp_dir)}:{lineno}: {line}", file=sys.stderr)
+    sys.exit(1)
+PYEOF
+
 # 2c. Apply Pocket AIS kernel patches (Stage 4A+ fast-boot & async probe).
 if [ -d "$HERE/kernel/patches" ]; then
   for p in "$HERE/kernel/patches/"*.patch; do
