@@ -8,18 +8,28 @@
 # Strict label match: ONLY activates when a TF card with LABEL=BASEOS-AIS is inserted.
 # Swapping to any other TF card (or removing the TF card) exits cleanly with zero effect.
 
-# Idempotent guard if a distro invokes both autostart/* and autostart.sh.
+# Run asynchronously detached from autostart stdio so slow mounts or stock OS
+# differences (e.g. AISOS vs AisRock) can NEVER block or abort eMMC boot.
+(
+# Atomic single-run guard if a distro invokes both autostart/* and autostart.sh.
+mkdir /run/baseos-roms-hook.lock 2>/dev/null || exit 0
 if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
   exit 0
 fi
 
 BASEOS_LABEL="BASEOS-AIS"
 BASEOS_DEV=""
-if [ -b "/dev/disk/by-label/$BASEOS_LABEL" ]; then
-  BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$BASEOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$BASEOS_LABEL")"
-elif command -v blkid >/dev/null 2>&1; then
-  BASEOS_DEV="$(blkid -L "$BASEOS_LABEL" 2>/dev/null || true)"
-fi
+_tries=0
+while [ "$_tries" -lt 6 ]; do
+  if [ -b "/dev/disk/by-label/$BASEOS_LABEL" ]; then
+    BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$BASEOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$BASEOS_LABEL")"
+  elif command -v blkid >/dev/null 2>&1; then
+    BASEOS_DEV="$(blkid -L "$BASEOS_LABEL" 2>/dev/null || true)"
+  fi
+  [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] && break
+  _tries=$((_tries + 1))
+  sleep 0.5 2>/dev/null || sleep 1
+done
 
 # Strictly require LABEL=BASEOS-AIS (never fall back to generic partition numbers).
 [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] || exit 0
@@ -158,3 +168,4 @@ for saves_cand in "$BASEOS_MNT/Saves" "$BASEOS_MNT/saves"; do
     break
   fi
 done
+) </dev/null >/tmp/baseos-roms-hook.log 2>&1 &
