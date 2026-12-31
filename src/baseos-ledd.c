@@ -1113,7 +1113,7 @@ static int run_daemon(void) {
 		close(sfd);
 		return 1;
 	}
-	chmod(SOCK_PATH, 0666);
+	chmod(SOCK_PATH, 0660);
 
 	led_ctx_t ctx;
 	memset(&ctx, 0, sizeof(ctx));
