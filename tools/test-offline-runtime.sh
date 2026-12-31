@@ -116,6 +116,12 @@ test "$("$HOOK" status)" = "installed"
 test -f "$MOCK_STORAGE/.config/autostart.sh.baseos-bak"
 grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
 grep -q 'BASEOS-AIS' "$MOCK_STORAGE/.config/autostart.sh"
+grep -q '/storage/overlays/flux-bezels-ra' "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
+grep -q 'overlay0_overlay' "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
+grep -q '/storage/overlays/flux-bezels-ra' "$HERE/tools/emmc-rocknix-autostart.sh"
+grep -q 'overlay0_overlay' "$HERE/tools/emmc-rocknix-autostart.sh"
+sh -n "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
+sh -n "$HERE/tools/emmc-rocknix-autostart.sh"
 
 # Idempotent second install must not duplicate block
 "$HOOK" install >/dev/null
