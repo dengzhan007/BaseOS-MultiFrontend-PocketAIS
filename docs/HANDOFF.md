@@ -1,4 +1,4 @@
-﻿# Pocket AIS 全自动实机验收交接单（2026-12-31 · Run #546 高价值功能 14 项 + 积压项总验收）
+# Pocket AIS 全自动实机验收交接单（2026-12-31 · Run #546 高价值功能 14 项 + 积压项总验收）
 
 > **交接口径**：本文件（`dengzhan007/FluxOS/docs/HANDOFF.md`）为 `FluxOS` + `FluxUI` 双仓唯一实机验收交接单；待办清单唯一真相源为 `dengzhan007/FluxOS/docs/TODO.md`。
 > - **执行原则（最高优先级）**：**全程最大化自动化执行，非必要绝不打断或要求人工介入**。凡可通过 `adb` / `ssh` / `evdev` / `curl` / `sysfs` / 日志与文件校验完成的项目必须自主闭环跑完；仅需物理拔线/插拔外设/主观目视的极少数项（见第 3 节）不阻断流水线，留在验收报告末尾标注即可。
@@ -1022,4 +1022,146 @@
      - 在本节下方追加 **11.3 实机验收回执**（含制品校验值、T1–T6 实测数据与结论、eMMC 全程终检表）；
      - 同步更新 `dengzhan007/FluxOS/docs/TODO.md`，勾选/归档本次实机验收通过的条目。
 
-### 11.3 实机验收回执（待 Antigravity 执行后填写）
+### 11.3 实机验收回执（2026-12-31 · Antigravity 执行完成）
+
+- **总结论**：**6/6 项自动化验收全部通过（T1 PASS / T2 10/10 软重启 PASS / T3 交互与零报错 PASS / T4 自动化脚本与持久化 PASS / T5 Ruffle Flash 全项 PASS / T6 收尾与终检 PASS）**。
+- **待人工物理补测项**：
+  1. T2：物理断电冷开机 5 次（含按住 Back 键主动进入 eMMC 双系统 1 次验证）；
+  2. T3（可选）：肉眼确认「关于 FluxOS」Logo/2×2 卡片、设置页分组标题间距、云存档未配置弹窗及 START 菜单三段分组排版美观度；
+  3. T4（P1-A）：物理插拔 3.5mm 耳机确认前后端自动切换、首次 `<= 40%` 限幅及独立音量记忆。
+- **硬件安全终检**：OTA 前、推送 `.aisupd` 后、OTA 后首启（slot `A`）、刷写 TF 卡 U-Boot 前后、T1 重启后、T2 连续 10 次软重启（全部 10 次）及 T6 收尾终检，`/sys/block/mmcblk0/stat` 第 5–8 列写计数全程严格保持 **`0 0 0 0`**。
+
+#### 目标制品与双层刷入校验
+
+| 制品 / 路径 | 大小 (B) | SHA-256 | 对齐状态 |
+| :--- | ---: | :--- | :--- |
+| FluxUI Run #832 (`52995603643`, `2ceafac68c2b816d948a459efde2d93d4a42f5ac`) `fluxui-pocket-ais.zip` | `32,899,147` | — | `conclusion: success` |
+| Run #832 解包 `fluxui/bin/fluxui` | `11,837,296` | `43b96dc1cc3fbd3d3c31f6bacb9366f1d5c2d18ef4d55d684c585b043ab2abe2` | 与 Run #618 内置一致；`volume_bt`/`bluetooth` 计数 `0` |
+| FluxOS Run #618 (`52995941755`, `c3f61d9cb07c8b2c249c55a42240fd15b0cc3817`) `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` | `132,382,720` | `31b425e01e37a278a55dc4395082e919e243d32cc385a0064a8e92ca9492991a` | `conclusion: success`；机台端校验一致；`B → A` OTA 完成 |
+| 机台 `/opt/fluxui/bin/fluxui`（OTA 后） | `11,837,296` | `43b96dc1cc3fbd3d3c31f6bacb9366f1d5c2d18ef4d55d684c585b043ab2abe2` | **完全一致**，无需替换；`/data/fluxui-override/` 为空 |
+| FluxOS U-Boot Run #112 (`52995941763`, `c3f61d9cb07c8b2c249c55a42240fd15b0cc3817`) `rk3562-uboot-16m.bin` | `16,744,448` | `32fa8086d0b06a9339f6b6e5e2e7999a518abcd736fac342d5557ad5b9cfd7bf` | `conclusion: success`；与 Run #112 `SHA256SUMS` 一致 |
+| TF 卡 `/dev/mmcblk1`（`SA16G`, `seek=64`, `count=32704`）回读 | `16,744,448` | `32fa8086d0b06a9339f6b6e5e2e7999a518abcd736fac342d5557ad5b9cfd7bf` | **逐字节回读一致**；`mmcblk1p1` 起始 LBA `32768` 无重叠 |
+
+- **`baseos-update status`（OTA 后）**：`version: 0.1.0-rk3562-alpha (c3f61d9cb07c8b2c249c55a42240fd15b0cc3817)`，`slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`，`trial: none (committed)`，`payload: none on the card`。
+- **内核与 U-Boot**：`Linux pocket-ais 5.10.226 #1 SMP Thu Dec 31 16:04:45 UTC 2026 aarch64 Linux`；`androidboot.fwver=...,uboot-698ce1a-di-12/31/2026`（原基线 `12/25/2026`）。
+
+#### T1 · OTA + TF 卡 U-Boot 刷入、去蓝牙清理与零冷启回退（PASS）
+
+- **去蓝牙彻底清理**：
+  - `lsmod` 仅加载 `aic8800_fdrv`、`aic8800_bsp`（零 `bluetooth`/`rfcomm`/`bnep`/`btusb`/`hidp`/`uhid`/`hci_uart`/`aic8800_btlpm`/`btbcm`/`btrtl`/`btintel`）；
+  - `/usr/sbin/*bt*`、`/usr/sbin/*blue*`、`/etc/bluetooth`、`/var/lib/bluetooth`、`/usr/bin/bluetoothctl`、`/usr/sbin/bluetoothd` 均不存在；无 BT/HCI/D-Bus 进程；
+  - `dmesg` 无蓝牙栈加载报错（仅余 5 条 `aic8800_bsp` 无线 combo 芯片固件补丁参数打印 `aicbt_patch_table_load`）；
+  - 发现上一版遗留空目录 `/data/bluetooth/`，已在 T6 清理。
+- **Wi-Fi 与服务**：`aicwf_dbg_level = 1`；`wlan0` `UP`（`192.168.10.110/24`），`ping -c 4 -W 2 192.168.10.1` **`4/4`、`0%` 丢包**（`1.896/4.380/11.626 ms`）；`GET /api/system/services` 自动就绪（`smb.running == true`、`ftp.running == true`、`lan_ip == "192.168.10.110"`）。
+- **冷启耗时与着色器缓存**：
+  - OTA 前基线（slot B）：`/run/boot-frontend-exec = 0.97s`、`/run/boot-first-frame = 2.54s`、`FluxUI total = 1354ms`；
+  - T1 刷 U-Boot 后首次重启：`FluxUI total = 1304ms`（`ui_shader=4ms(hit)`、`DynamicBgShader 3ms(cache=hit)`、`OverlayShader 3ms(cache=hit)`）；该次 `boot-frontend-exec = 1.92s` / `boot-first-frame = 3.44s`（`dmesg` 显示 `mmc2` SDIO 探测单次阻塞 `mmcblk1p2` 挂载约 `0.9s`）；
+  - **T2 随后 10 次重启稳态**：`boot-frontend-exec = 0.93–1.00s`、`boot-first-frame = 2.46–2.52s`（第 10 次 `FluxUI total = 1315ms`，`ui_shader=6ms(hit)`），**优于基线且零冷启回退**。
+
+#### T2 · 软重启 10 次自动化压测（10/10 PASS）
+
+通过 `adb shell reboot` 连续执行 10 次软重启（全部 `root=PARTUUID=614e0000-0000` 进 TF 卡 FluxOS，**0/10 误入 eMMC**）：
+
+| # | 结果 | 重连耗时 | `fwver` | `baseos.uboot_sd_uhs` | `boot-frontend-exec` | `boot-first-frame` | `baseos.uboot_ts` | eMMC 写计数 |
+| :---: | :---: | ---: | :--- | :--- | ---: | ---: | :--- | :---: |
+| 1 | PASS | `10.4s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.97s` | `2.49s` | `0,52,84,108,108,568,568,612,619` | `0 0 0 0` |
+| 2 | PASS | `11.5s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `1.00s` | `2.51s` | `0,52,84,108,108,568,568,612,619` | `0 0 0 0` |
+| 3 | PASS | `10.6s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.96s` | `2.49s` | `0,52,84,108,108,568,568,612,620` | `0 0 0 0` |
+| 4 | PASS | `10.5s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.99s` | `2.51s` | `0,52,84,108,108,568,568,612,619` | `0 0 0 0` |
+| 5 | PASS | `10.8s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.99s` | `2.50s` | `0,52,84,108,108,567,567,612,619` | `0 0 0 0` |
+| 6 | PASS | `10.5s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.96s` | `2.51s` | `0,52,84,108,108,568,568,612,619` | `0 0 0 0` |
+| 7 | PASS | `10.4s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,338` | `0.98s` | `2.52s` | `0,52,84,108,108,1527,1527,1571,1579` | `0 0 0 0` |
+| 8 | PASS | `10.5s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.96s` | `2.50s` | `0,52,84,108,108,568,568,612,620` | `0 0 0 0` |
+| 9 | PASS | `9.4s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.95s` | `2.46s` | `0,52,84,108,108,568,568,612,620` | `0 0 0 0` |
+| 10 | PASS | `10.5s` | `uboot-698ce1a-di-12/31/2026` | `sdr104,198,4` | `0.93s` | `2.46s` | `0,52,84,108,108,568,568,612,620` | `0 0 0 0` |
+
+> **关键观察（#7/10）**：第 7 次软重启出现偶发 UHS 相位重调（`sdr104,198,338`，U-Boot 段耗时增加约 `959ms`），新版 U-Boot 成功完成重试并稳态进入 TF 卡 `mmc1` FluxOS，未误入 eMMC。物理断电冷开机 5 次及按住 Back 键主动进入 eMMC 双系统 1 次留待人工补充。
+
+#### T3 · FluxUI 四项界面与交互核验（自动化 PASS，视觉待人工可选复核）
+
+- **二进制文案/符号核验（Run #832）**：
+  - `github.com/dengzhan007/FluxOS` (`1`)、`github.com/dengzhan007/FluxUI` (`1`)、`系统与内核` (`1`)、`硬件平台` (`1`)、`游戏库与服务` (`1`)、`开源仓库与技术栈` (`1`)；
+  - `云存档尚未配置` (`2`)、`未配置 · 按 A 查看` (`1`)；
+  - `当前游戏` (`4`)、`当前平台` (`4`)、`列表与快捷工具` (`1`)；
+  - `volume_bt` (`0`)、`bluetooth` (`0`)。
+- **实机 `evdev`（`/dev/input/event4`）全路径驱动验证**：
+  - 在 `GET /api/cloud/profiles` 返回 `profiles: []`（未配置云存档）状态下，依次执行：
+    1. 有选中游戏（`segacd`）下按 `START` 打开快捷菜单、上下遍历 12 项、按 `Y` 触发云存档未配置引导弹窗、按 `B` 关闭；
+    2. 按 `BACK` 打开系统设置 →「界面与外观」完整上下滚动遍历；
+    3. 进入「网络与共享」→「云存档方式」按 `A` 弹出未配置引导弹窗、按 `B` 关闭；
+    4. 进入「硬件与系统」→「关于 FluxOS」打开弹窗再按 `B` 返回主界面。
+  - **结果**：`fluxui`（PID `216`）全程稳定响应渲染，`/tmp/fluxui.log` `stall = 0`、`panic = 0`、`fatal = 0`、真实 FluxUI error = `0`（`OverlayShader` 懒加载 `6ms cache=hit`）。
+
+#### T4 · P1-A 3.5mm 耳机音频通路与独立音量记忆校验（自动化 PASS，物理插拔待人工确认）
+
+- **脚本与蓝牙清理**：`sh -n /usr/sbin/baseos-rk817-audio` 通过，`grep -in bt` 为 `0` 处残留（已移除 `bt`/`BT` 分支）。
+- **ALSA 扬声器通路**：`/usr/sbin/baseos-rk817-audio status` 返回 `PATH=SPK HP_JACK=0 VOL=48%`；`Speaker: Playback [on]`、`Headphone: Playback [off]`、`DAC: 122 [48%]`。
+- **`/api/prefs` 与落盘持久化**：`volume_bt` 字段已彻底移除；通过 `PUT /api/prefs` 将 `volume_speaker`/`volume_headphone` 由 `30/70` 修改为 `55/35`，确认 API 与 `/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml` 同步落盘；测后已还原为 `30/70` 并复核落盘一致。
+- **待人工确认**：物理插拔 3.5mm 耳机（前端 + 游戏内自动切换、首次 `<= 40%` 限幅与独立音量记忆）。
+
+#### T5 · P1-C Ruffle Flash（`.swf`）实机运行与退出热键（PASS）
+
+- **启动与渲染/音频**：通过 FluxUI `flash` 平台启动 `Bloxorz-翻滚方块.swf`（`SWF v8, 550x300 @ 36 FPS`），调用 `/usr/sbin/fluxos-launch-flash` → `/mnt/sdcard/Roms/applyCenter/.ruffle-flash/ruffle --fullscreen --renderer opengl-es`：
+  - 图形：`KMSDRM 1024x768`、`Mali-G52`、`OpenGL ES 3.2 v1.g29p1`；
+  - 音频：`CPAL default`（`2ch 44100Hz F32`），`/proc/asound/card0/pcm0p/sub0/status` 为 `state: RUNNING (owner_pid: 3426, hw_ptr=96281)`。
+- **退出热键矩阵（`evdev` 实注入）**：
+
+| 测试动作 | 期望行为 | 实测结果 |
+| :--- | :--- | :--- |
+| 短按 `HOME`（tap） | 不干扰、保持运行 | PASS（PID `3426` 存活） |
+| 长按 `HOME`（1.5s） | 不干扰、保持运行 | PASS（PID `3426` 存活） |
+| `SELECT + START`（0.5s >= 350ms） | 干净退出返回 FluxUI | PASS（`pid=3426` 退出、`progress_flushed=true`、`audio=paused`，零残留） |
+| 短按 `BACK`（0.4s） | 不误退、保持运行 | PASS（PID `5135` 存活） |
+| 长按 `BACK`（1.6s >= 1.3s） | 干净退出返回 FluxUI | PASS（`pid=5135` 退出返回 FluxUI，零残留） |
+
+#### T6 · 收尾清理与 eMMC 终检（PASS）
+
+- 已清理 `/tmp/ev`、临时测试文件及上一版遗留空目录 `/data/bluetooth/`；`/tmp/` 仅保留 `fluxui-smb` 与 `fluxui.log`；`/data/fluxui-override/` 为空。
+- 已还原 `user.toml`（`last_category = "disc_console"`、`last_platform_id = "segacd"`、`volume_speaker = 30`、`volume_headphone = 70`、`sleep_timeout_secs = 180`、`theme_id = "editorial-dark"`），`fluxui`（PID `216`）与 `smbd`（PID `513`/`537`/`538`）常驻正常。
+- 日志审计（`/tmp/fluxui.log`）：`stall = 0`、`panic = 0`、`fatal = 0`、`ALSA error = 0`（30 条含 `error` 的日志均为误触 `ports` 时 `emmc-bridge` chroot 内 `LD_PRELOAD` `libflux_drm_handoff.so` 忽略提示，非 FluxUI 报错）。
+
+#### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :---: |
+| OTA 前基线（slot B / `664e0b39`） | `4202 130 57748 806 0 0 0 0 0 1180 806` | **`0 0 0 0`** |
+| `adb push` `.aisupd` 后 / `apply` 前 | `4202 130 57748 806 0 0 0 0 0 1180 806` | **`0 0 0 0`** |
+| T1 OTA 后首启（slot A / `c3f61d9c`） | `4203 129 57748 798 0 0 0 0 0 1150 798` | **`0 0 0 0`** |
+| 刷写 TF 卡 U-Boot 前 | `4203 129 57748 798 0 0 0 0 0 1150 798` | **`0 0 0 0`** |
+| 刷写 TF 卡 U-Boot 并回读校验后 | `4203 129 57748 798 0 0 0 0 0 1150 798` | **`0 0 0 0`** |
+| T1 加载新 U-Boot 重启后 | `4205 127 57804 792 0 0 0 0 0 1140 792` | **`0 0 0 0`** |
+| T2 连续 10 次软重启（全部 10 次） | 见上表 | **`0 0 0 0`** |
+| T6 收尾终检（slot A / `c3f61d9c`） | `5336 374 237694 1925 0 0 0 0 0 3277 1925` | **`0 0 0 0`** |
+
+### 11.4 人工复测结论与交接给 Gemini-Web 的下一轮精修任务单（2027-01-01 · Current Owner → Gemini-Web）
+
+> **人工实机反馈（2027-01-01）**：
+> 1. **开机没问题** → 已将「物理断电冷开机」勾选为人工通过。
+> 2. **插耳机音量未到 40%、音量未再跳变，但建议耳机与扬声器音量分开记忆** → 已完成源码根因定位（见下）。
+> 3. **「关于 FluxOS」弹窗信息过于丰富导致字很小，要求改为单页（可上下滚动），并删除 Logo 下方的蓝色胶囊文字**。
+
+#### 派单给 Gemini-Web（轻量代码改动，CI 验证）
+
+1. **`FluxOS` · `overlay/usr/sbin/baseos-rk817-audio`：拆分扬声器 / 耳机双通道持久化音量**
+   - **现状问题**：`/data/audio.conf` 仅保存单一 `VOLUME=`，`do_watch()` 在游戏内（`FluxUI` 主循环暂停）切路时会用上一个通道的音量覆盖新通道。
+   - **改动要求**：
+     - 将 `/data/audio.conf` 扩展为分别保存 `VOLUME_SPK` 与 `VOLUME_HP`（兼容读取旧 `VOLUME=` 作为 `VOLUME_SPK` 回退）；
+     - 首次 `HP` 无 `VOLUME_HP` 时默认限幅 `<= 40%`（换算为对应 raw%），`do_route` / `apply_path` / `do_vol` / `do_watch` 按当前路由读写对应通道变量。
+
+2. **`FluxUI` · 双通道音量记忆完善 + 游戏内热插拔同步（`crates/flux-app/src/ui/`）**
+   - **根因说明**：机台旧 `user.toml` 已残留 `volume_speaker = 30` / `volume_headphone = 70`（高低相反），导致 `resolve_output_volume_on_switch()` 判定非首次插耳机而恢复 `70%`；同时 `ingame.rs` 主循环缺少 `state.poll_audio_output_switch()` 调用，游戏内插拔耳机后 `active_audio_output` 不更新，按音量键会记错到另一通道。
+   - **改动要求**：
+     - `ingame.rs`（`L1630..1825` 附近）：在游戏运行循环内定期调用 `state.poll_audio_output_switch()`，保证游戏内热插拔 3.5mm 耳机也能立即切路并同步记忆到对应通道（`volume_speaker` / `volume_headphone`）；
+     - 音量 OSD 与系统设置「系统音量」行显示当前通道标签（如 `扬声器音量` / `耳机音量`），直观区分两路独立记忆；
+     - 实机复测备注：验证首次插耳机 `<= 40%` 限幅前，需先清理机台 `user.toml` 中残留的 `volume_headphone = 70`。
+
+3. **`FluxUI` · 「关于 FluxOS」弹窗精简为单页大字垂直滚动并删除蓝底胶囊（`render.rs` + `mod.rs`）**
+   - **用户拍板**：**单页**（可上下滚动），**删掉 Logo 下方蓝色胶囊**。
+   - **定位与改动要求**：
+     - `crates/flux-app/src/ui/render.rs` `render_about_modal()`（约 `L5755–5945`）：
+       - 删除 `L5817–5837` 蓝色胶囊（`badge_text = "FluxOS ... · FluxUI v... · ..."` 及圆角背景描边）；顶部仅保留 `Flux`+`OS` 双色字标、短蓝横条与一行副标题；
+       - 取消当前拥挤的 `2×2` 小字卡片（`sec_sz=17` / `kv_sz=15`），改为**单页单列可上下滚动列表/分区卡片**（提升字号至标题 `22–24px`、正文 `20–22px`，行高宽裕、支持滚动条/底部提示 `[▲/▼] 滚动  ·  [A / B / BACK] 关闭`）；
+     - `crates/flux-app/src/ui/state.rs` & `crates/flux-app/src/ui/mod.rs`（约 `L2381`）：为 `info_modal`（或独立 `about_scroll: usize`）补上 `InputAction::Up` / `InputAction::Down` 上下滚动支持，打开时重置为 `0`。
+
+4. **CI 与后续验收**
+   - 以上两仓改动提交后由 GitHub Actions 跑 `cargo test --workspace` + `aarch64` 打包即可；完成后如需本地 `--dump-frame` 快照或再次实机刷入验证，再回派 Antigravity。
