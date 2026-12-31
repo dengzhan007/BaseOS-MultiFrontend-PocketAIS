@@ -683,3 +683,51 @@
 #### 收尾确认
 - 已清理 `/mnt/sdcard/Screenshots`、`/tmp/inj.sh`、`/tmp/ev4_cap.txt`、`/tmp/cap_*.txt`、`/tmp/ev_atom.txt`、`/tmp/lat_*.txt`、`/tmp/up500.txt`、`/tmp/sel500.txt`、`/tmp/mock_emmc_storage`、`/tmp/mock_baseos_data`。
 - 确认 `fluxui` PID `251` 正常常驻，`/tmp/fluxui.log` 零 `panic`/`fatal`/`segfault`/`traceback`，`/data/fluxui-override/` 为空，`user.toml` 保持 `sleep_timeout_secs = 180` 与 `hotkeys.screenshot = { kind = "modifier_combo", key = "down" }`，slot **`B`** `committed`（`2ea1e101`）。
+
+---
+
+## 9. FluxOS Run #581 + FluxUI Run #816 合并实机验收交接单（2026-12-31 · 待 Antigravity 执行）
+
+> **交接背景**：已完成 4 个 PR 合入 `main` 且 CI 全部构建通过——`FluxOS` PR [#213](https://github.com/dengzhan007/FluxOS/pull/213)（`baseos-wifi-load` 设置 `aicwf_dbg_level=1` 静默 `aic8800_fdrv` 刷屏 + 同步 `TODO.md`）、`FluxOS` PR [#214](https://github.com/dengzhan007/FluxOS/pull/214)（原系统 eMMC 共用脚本新增 2 MB `tmpfs` `/storage/overlays/flux-bezels-ra` 自动为 TF 卡 `Bezels/` 生成 RetroArch `.cfg` + PNG 软链，零 TF 卡污染）、`FluxUI` PR [#194](https://github.com/dengzhan007/FluxUI/pull/194)（清理 PR #193 临时热键诊断日志）、`FluxUI` PR [#195](https://github.com/dengzhan007/FluxUI/pull/195)（修复开机淡入、退出游戏与挂起/唤醒返回 UI 时短暂丢失动态壁纸的问题）。本次完成 **OTA `B → A` + T1–T3 自动化实机验收**。
+
+### 9.1 目标版本与部署基线
+
+| 维度 | 目标值 / 要求 |
+| :--- | :--- |
+| **FluxOS 待验制品（已全绿）** | `dengzhan007/FluxOS` `main @ 31fd16e1bf535e4862f89b8f72f6756bd2d8ff85`（含 PR #213/#214），CI **Run #581**（`https://github.com/dengzhan007/FluxOS/actions/runs/52944676365`，已 `completed / success`）。执行 **`B → A`** OTA 升级至 slot **`A`** `committed`。注：若本交接单 PR 合并触发了新的仅文档构建，Run #581 二进制与代码基线完全一致，直接下载 **Run #581** 制品即可，无需等待重编。 |
+| **FluxUI 待验制品（已全绿）** | `dengzhan007/FluxUI` `main @ 7f255a34f4be81bb6eef655549c7fa11acdd88bf`（含 PR #194/#195），CI **Run #816**（`https://github.com/dengzhan007/FluxUI/actions/runs/52943605948`，已 `completed / success`）。Run #581 在 Run #816 之后拉取 `FluxUI main` 构建，OTA 后请核对 `/opt/fluxui/bin/fluxui` SHA-256 与 Run #816 制品一致，且 `/data/fluxui-override/` 保持为空。 |
+| **当前机台基线** | Run #573（`FluxOS 2ea1e101` / slot **`B`** `committed` + `FluxUI 8a02620a`）。 |
+| **硬件安全红线** | **严禁向内置 eMMC `/dev/mmcblk0*` 写入任何数据**；OTA 前、OTA 后、T2/T3 测后及收尾终检均须记录 `/sys/block/mmcblk0/stat` 第 5–8 列，全程严格保持 **`0 0 0 0`**。**切勿在自动化阶段对真实 eMMC 执行 `baseos-emmc-roms-hook install`**，仅用隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR` 验证脚本；真机刷新原系统脚本留待人工操作。 |
+
+### 9.2 自动化实机验收清单（T1–T3）
+
+1. **T1 · OTA `B → A` 升级、制品对齐与 `aic8800_fdrv` 静音核验（`FluxOS` #213）**
+   - 下载 Run #581 的 `.aisupd` 校验 SHA-256，执行 `baseos-update apply` 完成 **`B → A`** 升级。
+   - 核验 `baseos-update status` 为 slot **`A`** `committed`、`31fd16e1`；核验 `/opt/fluxui/bin/fluxui` SHA-256 与 Run #816 制品一致且 `/data/fluxui-override/` 为空。
+   - 核验 Wi-Fi 驱动静音生效：
+     - `cat /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` 必须为 **`1`**（原为 `1039`）；
+     - `dmesg | grep -c 'AICWFDBG(LOGDEBUG)'` 为 **`0`**（无高频 `LOGDEBUG` 刷屏）；
+     - Wi-Fi 正常联网（`ip addr` 取得 IP 或常规连通性正常）。
+
+2. **T2 · 动态壁纸全转场无缝衔接（`FluxUI` #195）+ 热键诊断日志清理（`FluxUI` #194）**
+   - 保持 `dynamic_bg_shader = "waves"`（或当前已选动态壁纸），验证以下 3 个转场路径及整体稳定性：
+     1. **二次冷启淡入**：记录 `FluxUI boot_timing` 与 `boot-first-frame`（对照基线 Run #546 `1261ms` / `3.00s`、Run #565 `1289ms` / `3.45s`），确认 `DynamicBgShader (cache=hit)` 在首帧淡入前就绪且无黑色/纯色底闪现。
+     2. **进出游戏与挂起回主界面**：启动一款游戏（如 `FC` / `SFC` / `FBNEO`），分别执行「正常退出回列表」与「`HOME` 挂起回主界面」，确认过程无 GL 报错、无 `panic`/`error`、无 `>= 250ms` `FluxUI stall:`，且返回 UI 时动态壁纸平滑在线（可通过日志确认无 shader 重建或切换异常；如有 DRM 帧缓冲截屏条件可顺带抽检）。
+     3. **软休眠唤醒**：短暂触发一次软休眠并唤醒（若临时缩短 `sleep_timeout_secs` 测后须还原为 `180`），确认唤醒恢复正常且零报错。
+   - **PR #194 诊断日志清理核验**：游戏内输入按键后检查 `/tmp/fluxui.log`，确认不再输出高频 `FluxUI hotkeys: pressed=...` 诊断行（启动时单行 `FluxUI ingame: hotkeys ...` 与常规日志仍正常）。
+
+3. **T3 · 原系统遮罩自动 `.cfg` 脚本隔离与功能干跑验证（`FluxOS` #214）**
+   - **严禁触碰真实 `/dev/mmcblk0*`**。
+   - `sh -n /usr/sbin/baseos-emmc-roms-hook` 通过，确认内嵌脚本含 `/storage/overlays/flux-bezels-ra`、`size=2M,mode=0755`、`overlay0_overlay` 与既有 `.cfg` 优先软链分支。
+   - 使用隔离目录 `BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data` 执行 `install` → 校验生成的 `00-baseos-roms.sh` 与 `autostart.sh` 均包含 `/storage/overlays/flux-bezels-ra` 且 `sh -n` 通过 → `uninstall` 还原。
+   - 在临时目录 `/tmp/mock_bezels_src` 构造测试遮罩树（`integer/gba/gba.png`、`fit/gb/gb.png`、`ps1/ps1.png` 以及带手工配置的 `fit/sfc/custom.png` + `fit/sfc/custom.cfg`），干跑 `.cfg` 生成逻辑输出至 `/tmp/mock_bezels_ra`，验证：
+     - 3 个裸 PNG 均生成合法 `.cfg`（含 `overlays = 1`、`overlay0_overlay = "<file>.png"`、`overlay0_full_screen = true`、`overlay0_descs = 0`）及对应 PNG 软链；
+     - `fit/sfc/custom.cfg` 保持软链指向源文件而未被覆盖；
+     - 源目录 `/tmp/mock_bezels_src` 未新增任何文件（零 TF 卡污染）。
+
+### 9.3 收尾与回执要求
+
+1. 清理 `/tmp/mock_*` 及测试产生的临时文件，还原临时修改的 `user.toml`（如有，保持 `sleep_timeout_secs = 180`），确认 `fluxui` 正常常驻、`/data/fluxui-override/` 为空、`/tmp/fluxui.log` 零 `panic`/`error`，终检 `/sys/block/mmcblk0/stat` 全程严格 **`0 0 0 0`**。
+2. 在 `dengzhan007/FluxOS` 新建分支并提 PR：
+   - 在本节下方追加 **9.4 实机验收回执**（含 Run #581 / Run #816 校验值、T1–T3 实测数据与结论、eMMC 全程终检表）；
+   - 同步更新 `dengzhan007/FluxOS/docs/TODO.md`，将本次自动化验收通过的条目勾选/归档（人工复核项如真机刷新原系统共用脚本仍保留在待人工项中）。
