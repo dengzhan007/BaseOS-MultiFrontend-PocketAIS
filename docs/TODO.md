@@ -5,8 +5,8 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 1b6e1ea0`（Run #573 slot **`B`** `committed` 已验收 4/4 PASS；含 PR #208 `pstore`/panic sysctl、PR #210 AISOS 兼容修复与 `aic8800_fdrv` 静音优化）+ `dengzhan007/FluxUI` `main @ 8a02620a`（Run #812 已验收；PR #193 临时诊断日志已清理）
-- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 8 节 Run #573 + Run #812 验收与 T3 根因回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 31fd16e1`（Run #581 已构建全绿，含 PR #213 `aic8800_fdrv` 静音与 PR #214 原系统遮罩自动 `.cfg`；当前机台在 Run #573 slot **`B`** `committed`）+ `dengzhan007/FluxUI` `main @ 7f255a34`（Run #816 已构建全绿，含 PR #194 清理热键诊断日志与 PR #195 动态壁纸全转场无缝衔接）
+- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 9 节 Run #581 + Run #816 实机验收交接单）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
@@ -14,8 +14,9 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-- [ ] **原厂 AISOS + AisRock 双系统 TF 卡共用脚本真机复核（人工）**：`FluxOS` PR #206（后台异步脱离 + 原子锁防阻塞启动）与本轮 AISOS 兼容修复（`/storage/roms` `tmpfs` `4M → 64M` + 创建 `/tmp/.roms_exist` 满足 `RGBox::is_sd_card_exist()`）已完成隔离验证；待人工在真机重新执行 `baseos-emmc-roms-hook install` 后切回 AisRock 与 AISOS 实测无卡机且正常识别游戏。
-- [ ] **`aic8800_fdrv` Wi-Fi 驱动 `dmesg` 刷屏静音验证**：`baseos-wifi-load` 已设置 `aicwf_dbg_level=1`（仅保留 `LOGERROR`，替代默认 `1039` / `0x40f`），待下一轮 OTA 后核对 `dmesg` 零 `AICWFDBG(LOGDEBUG)` 刷屏且 Wi-Fi 正常连接。
+- [ ] **原厂 AISOS + AisRock 双系统 TF 卡共用脚本与遮罩自动 `.cfg` 真机复核（人工）**：`FluxOS` PR #206（后台异步脱离 + 原子锁）、PR #210（`/storage/roms` `tmpfs` `4M → 64M` + `/tmp/.roms_exist`）与 PR #214（`/storage/overlays/flux-bezels-ra` 2 MB `tmpfs` 自动生成 RetroArch `.cfg` + PNG 软链，兼容 `integer/`、`fit/` 与旧版目录且零写 TF 卡）已合入 `main`；待 OTA 后隔离验证，并由人工在真机执行 `baseos-emmc-roms-hook install` 后切回 AisRock / AISOS 复核游戏识别与遮罩加载。
+- [ ] **`aic8800_fdrv` Wi-Fi 驱动 `dmesg` 刷屏静音验证**：`FluxOS` PR #213 已在 `baseos-wifi-load` 中设置 `aicwf_dbg_level=1`（仅保留 `LOGERROR`，替代默认 `1039` / `0x40f`），待 Run #581 OTA 后核对 `dmesg` 零 `AICWFDBG(LOGDEBUG)` 刷屏且 Wi-Fi 正常连接。
+- [ ] **动态壁纸全转场无缝衔接验收（`FluxUI` PR #195）**：已修复开机淡入、退游戏返回 UI 与软休眠唤醒三处转场短暂无动态壁纸问题（`gles2.rs` / `sdl2/mod.rs` / `boot_fx.rs` / `page_fx.rs` / `ui/mod.rs`），待 Run #581 + Run #816 实机验收（含开机、游戏进出与软休眠唤醒）。
 - [ ] **S3 深度休眠待机功耗实测（人工）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **3.5mm 耳机物理插拔 + 蓝牙实机听感（人工）**：`P1-5` 接口/节点与分输出音量配置已通过自动化检查，待人工实测物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
 - [ ] **Ruffle Flash `HOME` 键实机退出核验（人工）**（Run #534 观察 3，Run #546 `evdev` 长按 `BACK` 亦未退出 `ruffle`）：待实机按物理键确认是否可退，不可退则补退出映射。
