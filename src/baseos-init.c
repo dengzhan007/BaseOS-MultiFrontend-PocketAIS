@@ -787,8 +787,11 @@ static void spawn_deferred_services(void)
 	 * main() Step 7 remain active.
 	 */
 
-	const char *const wifi_argv[] = { "/usr/sbin/baseos-wifi-load", NULL };
+	const char *const wifi_argv[] = { "/usr/sbin/fluxos-wifi-load", NULL };
 	run_cmd(wifi_argv, false, false);
+
+	const char *const bt_argv[] = { "/usr/sbin/fluxos-bt-load", NULL };
+	run_cmd(bt_argv, false, false);
 
 	/* Probe eMMC bridge and check optional ROMs autostart hook in background. */
 	pid_t ep = fork();

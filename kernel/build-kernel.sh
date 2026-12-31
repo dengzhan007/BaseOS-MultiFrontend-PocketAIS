@@ -159,7 +159,9 @@ for sym in \
   "CONFIG_OVERLAY_FS=y" \
   "CONFIG_AIC_WLAN_SUPPORT=m" \
   "CONFIG_AIC8800_WLAN_SUPPORT=m" \
-  "CONFIG_RK915=m"; do
+  "CONFIG_RK915=m" \
+  "CONFIG_BT=m" \
+  "CONFIG_BT_HIDP=m"; do
   grep -qx "$sym" "$SRC/.config" || {
     echo "build-kernel: REQUIRED symbol missing after olddefconfig: $sym" >&2
     exit 1
@@ -183,12 +185,17 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
   -d "$WORK/Image.lz4" "$OUT/uImage.lz4" >/dev/null
 
-# Collect stripped Wi-Fi .ko modules and verify SDIO AIC8800 modules exist.
+# Collect stripped Wi-Fi, Bluetooth & BT-HID .ko modules and verify SDIO AIC8800 modules exist.
 rm -f "$OUT/modules/5.10.226/"*.ko
-find "$SRC/drivers/net/wireless" -type f -name '*.ko' | while read -r ko; do
-  dst="$OUT/modules/5.10.226/$(basename "$ko")"
-  cp -f "$ko" "$dst"
-  "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true
+find "$SRC/drivers/net/wireless" "$SRC/net/bluetooth" "$SRC/drivers/bluetooth" \
+  "$SRC/drivers/hid" -type f \( -name '*.ko' \) 2>/dev/null | while read -r ko; do
+  case "$(basename "$ko")" in
+    aic8800_*.ko|rk915.ko|bluetooth.ko|rfcomm.ko|bnep.ko|hidp.ko|hci_uart.ko|btusb.ko|btintel.ko|btrtl.ko|btbcm.ko|uhid.ko|hid-sony.ko|hid-nintendo.ko)
+      dst="$OUT/modules/5.10.226/$(basename "$ko")"
+      cp -f "$ko" "$dst"
+      "$STRIP_BIN" --strip-debug "$dst" 2>/dev/null || true
+      ;;
+  esac
 done
 for req_ko in aic8800_bsp.ko aic8800_fdrv.ko rk915.ko; do
   [ -s "$OUT/modules/5.10.226/$req_ko" ] || {
