@@ -129,10 +129,42 @@
 
 ---
 
-## 4. 本次自动化验收回执（待 Antigravity 执行完成后填写）
+## 4. 本次自动化验收回执（2026-12-31 · Antigravity 执行完成）
 
-- **总结论**：待填写
-- **实测版本**：待填写（Run #546 / `FluxOS` SHA / `FluxUI` SHA / `.aisupd` SHA-256）
-- **项 1 ～ 项 6 实测明细与对比表**：待填写
-- **eMMC `/sys/block/mmcblk0/stat` 全程记录**：待填写
-- **发现的问题 / 失败项复现步骤**：待填写
+- **总结论**：**5/6 项 PASS，1 项 PARTIAL/FAIL（仅 `P2-2` 默认 `modifier_combo` 截图热键未在游戏内触发；`short_press: l3` 截图、PNG 编码、相册与 15 项热键 API 均 PASS）**；全程 6 个检查点 `/sys/block/mmcblk0/stat` 写计数严格 **`0 0 0 0`**。
+- **实测版本**：
+  - GitHub Actions Run #546 (`52893790659`)
+  - `FluxOS main @ 4d70575b2f3c4ffb5483be0ea9d2bdea3c6240ec`（slot **`A`** `committed`，自 slot **`B`** `7e079297` OTA 升级）
+  - `FluxUI main @ c592afc50cdb911a99aa8c399a971712dcbca625`（`/opt/fluxui/bin/fluxui` `11,706,160 B`，`/data/fluxui-override/` 为空）
+  - `.aisupd`：`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（`132,454,400 B`，SHA-256 `42ebe2a7f08d6b87894a6cdce923a77d08f07a303ecf149684c7092c0169dca7`，本机与机台一致）
+
+### 项 1 ～ 项 6 实测明细与 Run #534 对照表
+
+| 验收项 | 结论 | 关键原始实测数据 / 对照 Run #534 |
+| :--- | :--- | :--- |
+| **项 1：OTA `B → A`、二次冷启、线程、着色器缓存** | **PASS** | `slot: A (active LBA 294912, inactive LBA 819200, 524288 sectors)`，`trial: none (committed)`。首启 `Startup: 1.09 s before Linux, 1.27 s Linux to menu, 2.36 s total`，`boot_timing total=1271ms`，`ui_shader=4ms(hit)`；**二次冷启** `Startup: 1.08 s before Linux, 1.92 s Linux to menu, 3.00 s total`（vs Run #534 `3.28 s`），`boot_timing uptime_start=2140ms uptime_ui=3390ms total=1261ms`（vs Run #534 `1245 ms`），`ui_shader=6ms(hit)`，`DynamicBgShader 13ms (cache=hit)`，`OverlayShader 6ms (cache=hit)`。`/proc/214/task/*/comm` 确认 `fluxui-raster-1/2/3`、`fluxui-fan-ctrl`、`fluxui-web`、`fluxui-ftp`、**`fluxui-sysinfo`（PR #179）** 均存在；`fluxui-cover` 经源码 `crates/flux-app/src/ui/state.rs:4596` 确认属于按需懒启动（`ensure_cover_worker`），本机 ROM 目录下无常规封面 PNG 故未触发启动。 |
+| **项 2：`waves` 60 FPS 防回退 + PR #179 刷新率/卡顿日志** | **PASS** | `dynamic_bg_shader="waves"`、`wallpaper_dim=0.30`、`perf_profile="auto"`、`FLUXUI_BENCH_FPS=1`，共采 200 个 20 帧窗口（199 稳态）。报告 FPS：`min=58.50 / avg=63.56 / max=65.80`；墙钟 FPS（`20f/wall`）：`min=54.35 / avg=59.58 / max=61.54`，其中**待机前 60 窗均 `59.89 FPS`（`render=0.00ms`）**（对照 Run #534 `59.72–59.89 FPS`），**切换平台+滚动 139 窗均 `59.45 FPS`（`render=0.73ms`，仅 2 窗 `wall=368ms` / `58.5–58.7 FPS`）**。全程 **零 `panic` / 零 `error` / 零 `FluxUI stall:`（`>=250ms`）**。二进制含 ` (59.7/60.1 Hz)  `（PR #179）。 |
+| **项 3：P0 底层电源、存储与充电防抖（`P0-1` ~ `P0-4`）** | **PASS**（附 1 项优化建议） | **`P0-3`**：`/usr/share/baseos/power-quiesce.sh:201` 已含卸载/RO 后清理 FAT32 Dirty Bit 逻辑；`/dev/mmcblk1p1` `sec=0/6 byte65=0x00`（干净）；`/dev/mmcblk1p4` 运行态 `rw` 挂载下 `sec=0 byte65=0x01`（Linux vfat 挂载正常行为），**且 BPB 报告 `backup_boot_sec=3`（`sec=3 byte65=0x00` 干净）**，而脚本硬编码 `for _sector in 0 6`。**`P0-4`**：连续 15s 每秒采样 `status=Full`、`cap=100%`、`current_now=-17000→-19000→-31000uA`、`voltage_now=4256000→4255000uV`、`usb_online=1`，零抖动。**`P0-2`**：`sleep_to_poweroff_mins` 默认 `60`，`PUT 120` 持久化回读 `120` 后还原 `60`；`/sys/class/rtc/rtc0/wakealarm` 可写可读（`[] → +60=[1798688773] → 0=[]`）。**`P0-1`**：二进制含 `low_battery_menu` 与 `.resume.state` 自动存读逻辑。 |
+| **项 4：P1 交互、存档与硬件控制（`P1-1` ~ `P1-7`）** | **PASS** | **`P1-1`**：`R2` 游戏快切器卡片轮播唤起、`LEFT/RIGHT` 切换、`A` 秒续拉起 `星际战士.nes`（`FCEUmm` 热载入 `10ms`，`60.1–60.3 FPS`）。**`P1-3`**：`auto_increment_save_slot` 默认 `false`（`PUT true` 回读后还原 `false`）；`HOME+R1` 连续两次即时存档生成 `星际战士.state0`（`13744 B`）、`.state0.png`（`24273 B`）、**`.state0.undo`（`13744 B`）** 与 **`.state0.png.undo`（`24244 B`）**；`SELECT+L1` 成功快读 `state0`。**`P1-2`**：全卡 `/mnt/sdcard/Roms` 无 `.m3u` 测试盘，源码确认 `flux-libretro/src/core.rs` 已接线 `SET_DISK_CONTROL[_EXT]_INTERFACE`。**`P1-4`**：`stick_deadzone_pct` 默认 `8`（`PUT 12` 回读后还原 `8`），`stick_cal_lx/ly/rx/ry` 均为 `0`；`摇杆与扳机校准` 界面进出无崩溃。**`P1-5`**：RK817 声卡 0 + `extcon1` + `Headphone Jack` / `DAC Playback Volume` / `HP Output Gain` 正常，`/data/audio.conf` `VOLUME=28`，`/api/prefs` 含 `volume_speaker` / `volume_headphone` / `volume_bt`。**`P1-6`（只读保活 ADB）**：`/usr/sbin/baseos-usb-role` 可执行、`status=adb`、非法参数退出码 `2`；`GET /api/system/usb-mode` → `200 OK`（`mode="adb"`，`supported=true`，3 选项）；`POST {"mode":"invalid"}` → `400 Bad Request`。**`P1-7`**：`START` 快捷菜单开启、`DOWN/RIGHT/LEFT` 切换与 `B` 退出零报错。 |
+| **项 5：P2 截图、相册、15 快捷键、Web 备份、SSH/PortMaster + PR #180/#173/#172** | **PARTIAL**（`P2-2` 默认组合键 FAIL，其余全 PASS） | **PR #180**：Web `/` `200 OK`（`309,473 B`），无暖色 Unslop 残留；**24/24 只读 GET API 全返回 `200 OK`**（含 `/api/collections/export?platform=fc` `32,800 B`、`/api/system/usb-mode`）。**`P2-2`**：① 15 项快捷键齐全（含 `screenshot`），`/api/prefs` 读写持久化往返正常；② 竖屏旋转仅保留 `关闭 / 逆时针 90°`；③ 临时改绑 `screenshot = short_press: l3` 成功保存 `/mnt/sdcard/Screenshots/sfc/超级玛利欧 耀西岛_1798689077.png`（`50,381 B`，合法 PNG 头 `89 50 4e 47 0d 0a 1a 0a`），`游戏与画面 -> 游戏截图相册` 进出无报错；④ **FAIL**：默认 `modifier_combo: down`（`HOME+DOWN` / `SELECT+DOWN`）未触发截图（详见下方复现步骤）。**`P2-3`**：`include_states=0` 导出有效 `.zip`（`19,054,374 B`，`330` 项，`Config=6`，`states=0`，`testzip()=None`）；`include_states=1` 导出有效 `.zip`（`40,646,747 B`，`398` 项，`Config=6`，`states=68`，`testzip()=None`）；恶意路径穿越包（`../evil_traversal.txt`、`Config/../../evil_traversal2.txt`）被 **`400 Bad Request`** 拦截且未写出越界文件；正常恢复 `POST /api/backup/import` → **`200 OK`** `{"ok":true,"restored_config":6,"restored_saves":324,"skipped":0}` 且 `fluxui` 无崩溃。**`P2-5`**：`/etc/init.d/dev` 已含 `/mnt/sdcard/authorized_keys` / `/boot/authorized_keys` / `BASEOS_BOOT` 导入 Dropbear（`chmod 600` + `/root/.ssh/authorized_keys` 软链）；`/usr/sbin/baseos-launch-portmaster` 可执行且含 `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=0` 与 `BASEOS_PORTMASTER_VOLUME`。**PR #173**：`/api/esde/preview` 与 `/api/esde/import` 空 JSON 均返回 `400 Bad Request`。**PR #172**：`/api/fxp/installed` `200 OK`（`{"items":[]}`），`/api/cores` `200 OK`。 |
+| **项 6：收尾清理、配置还原与 eMMC 终检** | **PASS** | 已删除 `/mnt/sdcard/Screenshots`、`/run/fluxui-bench-fps`、`/tmp/inj.sh`、`/tmp/fluxui_coldboot.log`、`/tmp/test_backup_*.zip`、`/tmp/evil_traversal.zip` 及 `Saves/fc/` 测试 `.state0`/`.undo`；已还原 `user.toml`、`play_stats.toml`、`cloud_sync.toml`、`audio.conf`、`led.conf`、`Saves/fc`、`Saves/gb`；重启 `fluxui`（`pid 16962`，无 `FLUXUI_BENCH_FPS`），日志零 `panic`/`error`/`stall:`。注：`Saves/sfc/超级玛利欧 耀西岛.srm` 因测试中 `HOME+DOWN` 意外触发 `SuspendHome` 而正常回写一次，后续启动时 CRC32 存档哈希保护正常拦截了旧 `.resume.state`（`dfe2e5ce -> 59071156`）。 |
+
+### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| 初始基线（slot B） | `5392 852 223814 1854 0 0 0 0 0 3017 1854` | **`0 0 0 0`** |
+| OTA 前 | `5396 1233 224199 1867 0 0 0 0 0 3037 1867` | **`0 0 0 0`** |
+| OTA 后首启（slot A） | `4231 175 60002 830 0 0 0 0 0 1167 830` | **`0 0 0 0`** |
+| 二次冷启（slot A） | `4240 160 59274 812 0 0 0 0 0 1194 812` | **`0 0 0 0`** |
+| P1 非交互验证后 | `4278 227 62336 836 0 0 0 0 0 1227 836` | **`0 0 0 0`** |
+| 收尾终检 | `4402 369 73028 917 0 0 0 0 0 1394 917` | **`0 0 0 0`** |
+
+### 发现的问题 / 失败项复现步骤与跟进建议
+
+1. **【FAIL · `P2-2` 需修复】默认 `modifier_combo` 截图热键在游戏内未触发 `HotkeyCommand::Screenshot`**：
+   - **复现步骤**：在 `FC`（`FCEUmm`）或 `SFC`（`Snes9x 2010`）运行态，保持 `[hotkeys.screenshot] kind = "modifier_combo", key = "down"`（默认），向 `/dev/input/event4` 注入 `SELECT(314)+DOWN(545)` 或 `HOME(316)+DOWN(545)`（间隔 `80ms` 按下、保持 `250–600ms`），`/mnt/sdcard/Screenshots/` 未创建且无 `FluxUI screenshot failed:` 错误；`HOME+DOWN` 释放后因 `combo_consumed[HOME]` 仍为 `false` 反而触发 `SuspendHome` 退出游戏。临时改为 `modifier_combo: b` 注入 `HOME+B` 同样未触发并退出；改为 `short_press: l3` 注入 `L3(317)` 立即成功保存有效 PNG（`50,381 B`）。
+   - **对照**：同一 `evdev` 注入脚本下，`HOME+R1`（`quick_save`）、`SELECT+R1`（`quick_save`）、`SELECT+L1`（`quick_load`）、`HOME+UP`（`aspect_cycle`）均稳定触发。请上游排查 `FluxUI` 中 `HotkeyCommand::Screenshot` 的 `ModifierCombo` 匹配路径（`hotkeys.rs` / `ingame.rs`）。
+2. **【小优化 · `P0-3`】`power-quiesce.sh` 备份引导扇区偏移硬编码为 `6`**：`/dev/mmcblk1p4` BPB 显示 `backup_boot_sec=3`（当前 `sec=3 byte65=0x00`），而 `overlay/usr/share/baseos/power-quiesce.sh` 写死 `for _sector in 0 6; do`，建议改为从 BPB 偏移 `50` 动态读取备份引导扇区号。
+3. **【小观察 · `P1-6` / Web UI】**：`/api/system/usb-mode` 后端接口已就绪并返回 `200 OK`，但 `flux-web/src/assets/index.html` 中暂未提供 Web 端 USB 模式切换按钮/选择器（目前仅掌机端设置页有入口）。
+4. **【已跳过 · 留待人工抽空复核】**：按交接单第 3 节跳过 3 项纯物理/主观项——① S3 深度休眠拔线过夜功耗；② 3.5mm 耳机物理插拔 + 蓝牙听感与 `<=40%` 限幅体感；③ Level-2 设置标题 18px / Atelier Unslop 主题主观目视及 Ruffle Flash 物理 `HOME` 键实机退出（附注：本次误启动 `Bloxorz-翻滚方块.swf` 时 `evdev` 注入长按 `BACK` 亦未退出 `ruffle`，同 Run #534 观察 3）。
