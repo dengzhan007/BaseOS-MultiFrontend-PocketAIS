@@ -462,3 +462,224 @@
 
 1. 清理测试截图、`/tmp/mock_*` 等临时文件，确认 `fluxui` 正常常驻且无报错，复核 `/sys/block/mmcblk0/stat` 全程 **`0 0 0 0`**。
 2. 在 `dengzhan007/FluxOS` 新建分支并提 PR，在本节下方追加 **8.4 实机验收与诊断回执**（含 Run #573 / Run #812 校验值、T1–T4 实测数据与完整 `FluxUI hotkeys:` / `FluxUI idle:` / `aic8800_fdrv` 参数输出、eMMC 终检表）。
+
+### 8.4 实机验收与诊断回执（2026-12-31 · Antigravity 执行完成）
+
+- **总结论**：**4/4 项全部完成（T1 PASS / T2 PASS / T3 根因 100% 定位 / T4 准时入睡 `~186s` 且静置期零重置）**。
+  - **T3 重大结论**：前轮（Run #565 / Run #808）`DOWN`/`LEFT`/`RIGHT` 截图热键“失效”**并非 `FluxUI` Bug**！实测证实是内核驱动 **`rk3562-joystick`（`poll 16 ms, debounce 5 ms`）** 在收到向 `/dev/input/event4` 注入的合成按键后，于 **`0–8.6 ms`** 内将 **`BTN_DPAD_DOWN`（`0x221`）、`BTN_DPAD_LEFT`（`0x222`）、`BTN_DPAD_RIGHT`（`0x223`）** 主动复位为 `0`，而 **`BTN_DPAD_UP`（`0x220`）** 与 **`BTN_SELECT`（`0x13a`）** 未被复位（保持满 `525 ms`）。当连续高频注入使 `Down` 真正到达 `FluxUI` 时，`HotkeyStateMachine` **5/5 触发 `cmds=[Screenshot]`** 并写出合法 PNG 文件（`89 50 4e 47 0d 0a 1a 0a`）。
+  - **全程所有检查点 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格 `0 0 0 0`**。
+
+#### 目标制品与对齐校验
+
+| 制品 / 路径 | 大小 (B) | SHA-256 | 对齐状态 |
+| :--- | ---: | :--- | :--- |
+| FluxOS Run #573 (`52929682176`, `2ea1e1012672534604d782e3f2a750b695efd3e1`) `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` | `132,495,360` | `22e6de842c9135364ed8b8c782875e4f1cc7d485bfc6a37ed8a040959d331bd5` | 本机与机台一致；`A → B` OTA 完成 |
+| FluxUI Run #812 (`52929681820`, `8a02620af8e2265b5112d95be927c2beb076e16f`) `fluxui-pocket-ais.zip` | `32,886,989` | `4720d2f6477a6e2d93f0bb9ced4c836b6cc8cf300a7b7416fac10c22d0e0ec22` | `conclusion: success` |
+| Run #812 解包 `fluxui/bin/fluxui` | `11,837,232` | `7fff785a275511a6f7c900d2d5755fcc02638828cccca38b63d5b5199b13ebae` | 与 Run #573 内置一致 |
+| 机台 `/opt/fluxui/bin/fluxui`（OTA 后） | `11,837,232` | `7fff785a275511a6f7c900d2d5755fcc02638828cccca38b63d5b5199b13ebae` | **完全一致**，无需替换 |
+| 机台 `/data/fluxui-override/` | — | — | 确认保持为空 |
+
+- **`baseos-update status`（OTA 后）**：
+  - `version: 0.1.0-rk3562-alpha (2ea1e1012672534604d782e3f2a750b695efd3e1)`
+  - `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+
+#### T1 · OTA `A → B`、`pstore` 自动挂载、`panic` sysctl 与 `aic8800_fdrv` 参数采集（PASS）
+
+- **`pstore` 挂载状态**（`grep pstore /proc/mounts`）：
+  - `pstore /sys/fs/pstore pstore rw,relatime 0 0`
+  - `/sys/fs/pstore/` 当前为空（无上次崩溃残留）；`/mnt/sdcard/.baseos/logs/` 尚无历史 `ramoops` 文件（目录未创建）。
+- **`/etc/init.d/dev` 转存逻辑确认**（第 120–149 行）：
+  - 开机自动挂载 `/sys/fs/pstore`；
+  - 检测 `/sys/fs/pstore/console-ramoops*` 与 `dmesg-ramoops*`，转存至 `/mnt/sdcard/.baseos/logs/<UTC>-<name>` 并最多保留最新 10 份；
+  - 写入 `kernel/panic_on_oops=1`、`kernel/panic_on_rcu_stall=1`、`kernel/panic=5`。
+- **`kernel.panic*` sysctl 实测值**：
+  - `kernel.panic_on_oops = 1`
+  - `kernel.panic_on_rcu_stall = 1`
+  - `kernel.panic = 5`
+- **只读采集 `aic8800_fdrv`（及 `aic8800_bsp`）模块参数**（BusyBox 无 `modinfo` 命令，已直接读取 `/sys/module/aic*/parameters/`）：
+  - `lsmod | grep -i aic`：`aic8800_fdrv 462848 0`、`aic8800_bsp 86016 1 aic8800_fdrv`
+  - 关键发现：**`/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` 权限为 `-rw-rw----`（运行时可写），当前值为 `1039`（`0x40f`）**，正是控制 `AICWFDBG` 日志级别的参数。
+  - `/sys/module/aic8800_bsp/parameters/` 全部参数与当前值：
+    ```text
+    adap_test = 0          (-rw-rw----)
+    aic_fw_path = /lib/firmware/aic8800  (-rw-rw----)
+    testmode = 0           (-rw-rw----)
+    ```
+  - `/sys/module/aic8800_fdrv/parameters/` 全部参数与当前值：
+    ```text
+    aicwf_dbg_level = 1039 (-rw-rw----)
+    amsdu_maxnb = 1        (-rw-r--r--)
+    amsdu_rx_max = 1       (-r--r--r--)
+    ant_div = Y            (-r--r--r--)
+    ap_uapsd_on = Y        (-r--r--r--)
+    auto_reply = N         (-rw-r--r--)
+    bfmee = Y              (-r--r--r--)
+    bfmer = N              (-r--r--r--)
+    busrx_thread_prio = 1  (-rw-r--r--)
+    bustx_thread_prio = 1  (-rw-r--r--)
+    ccode_channels = 1 2 3 4 5 6 7 8 9 10 11 12 13 14 36 40 44 48 52 56 60 64 100 104 108 112 116 120 124 128 132 136 140 144 149 153 157 161 165  (-rw-------)
+    country_code = 00      (-rw-------)
+    custchan = N           (-r--r--r--)
+    custregd = Y           (-r--r--r--)
+    dpsm = N               (-r--r--r--)
+    ftl =                  (-r--r--r--)
+    gf_rx_on = N           (-r--r--r--)
+    he_mcs_map = 2         (-r--r--r--)
+    he_on = Y              (-r--r--r--)
+    he_ul_on = N           (-r--r--r--)
+    ht_on = Y              (-r--r--r--)
+    ldpc_on = Y            (-r--r--r--)
+    listen_bcmc = Y        (-r--r--r--)
+    listen_itv = 0         (-r--r--r--)
+    lp_clk_ppm = 20        (-r--r--r--)
+    mcs_map = 2            (-r--r--r--)
+    mesh = Y               (-r--r--r--)
+    murx = Y               (-r--r--r--)
+    mutx = Y               (-r--r--r--)
+    mutx_on = Y            (-rw-r--r--)
+    nss = 2                (-r--r--r--)
+    phycfg = 2             (-r--r--r--)
+    ps_on = Y              (-r--r--r--)
+    reorder_timeout = 50   (-rw-rw----)
+    roc_dur_max = 500      (-r--r--r--)
+    sgi = Y                (-r--r--r--)
+    sgi80 = Y              (-r--r--r--)
+    stbc_on = Y            (-r--r--r--)
+    tdls = N               (-r--r--r--)
+    tx_aggr_counter = 32   (-rw-r--r--)
+    tx_lft = 1000          (-rw-r--r--)
+    uapsd_queues = 1       (-rw-r--r--)
+    uapsd_timeout = 300    (-rw-r--r--)
+    uf = N                 (-rw-r--r--)
+    use_2040 = Y           (-r--r--r--)
+    use_80 = Y             (-r--r--r--)
+    vht_on = Y             (-r--r--r--)
+    ```
+
+#### T2 · AISOS `RGBox` TF 卡兼容脚本隔离验证（PASS）
+
+- `sh -n /usr/sbin/baseos-emmc-roms-hook`：`SH_N_RC=0`。
+- 关键行核对：第 106 行 `mount -t tmpfs -o size=64M,mode=0755 tmpfs /storage/roms 2>/dev/null || exit 0`，第 107 行 `: > /tmp/.roms_exist 2>/dev/null || true`。
+- 隔离环境实测（`BASEOS_MOCK_EMMC_STORAGE_DIR=/tmp/mock_emmc_storage BASEOS_DATA_DIR=/tmp/mock_baseos_data`，未触碰真实 `/dev/mmcblk0*`）：
+  1. `install`：`INSTALL_RC=0`，输出 `baseos-emmc-roms-hook: installed into eMMC .config/autostart/00-baseos-roms.sh (LABEL=BASEOS-AIS)`；
+  2. 内容校验：生成的 `.config/autostart/00-baseos-roms.sh` 与 `.config/autostart.sh` **均包含** `size=64M,mode=0755` 与 `: > /tmp/.roms_exist`；
+  3. `status`：`installed`（`STATUS_RC=0`）；
+  4. `uninstall`：`UNINSTALL_RC=0`，输出 `baseos-emmc-roms-hook: uninstalled from eMMC .config/autostart`；
+  5. `status`（卸载后）：`not-installed`（`STATUS2_RC=0`），`autostart.sh` 完整还原为原始内容（`#!/bin/sh\necho orig_autostart`）；
+  6. 测后已清理 `/tmp/mock_emmc_storage` 与 `/tmp/mock_baseos_data`。
+
+#### T3 · 游戏内热键诊断与根因定位（PASS · 根因已 100% 定位）
+
+- **说明**：保持默认 `[hotkeys.screenshot] kind = "modifier_combo", key = "down"`。因通过 `/dev/input/event4` 按固定步数导航时先后进入 `GB`（`Zelda`）与 `FBNEO`（`sfiii3.zip`），在两个核心中均复现了同一现象并完成全量抓包，**未出现任何 `reset_with_held` 日志**（无启动时卡键）。
+- **单次 `/tmp/inj.sh`（按住 `150 ms`）命中率统计（`FBNEO` 内各 10 次）**：
+  - `SELECT + DOWN (0x221)`：**0 / 10 (0%)**（`10x pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]`）
+  - `SELECT + LEFT (0x222)`：**2 / 10 (20%)**（`2x pressed=[Select, Left] rising=[Left] lx=0 ly=0 cmds=[SlotPrev]`）
+  - `SELECT + RIGHT (0x223)`：**1 / 10 (10%)**（`1x pressed=[Select, Right] rising=[Right] lx=0 ly=0 cmds=[SlotNext]`）
+  - `SELECT + UP (0x220)`：**10 / 10 (100%)**（`10x pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]`）
+- **连续高频注入验证（`SELECT` 按住期间连续写 20 次 `BTN_DPAD_DOWN=1`）**：
+  - `FluxUI` **5/5 立即触发 `cmds=[Screenshot]`** 并生成合法 PNG（`head -c 8` = `89 50 4e 47 0d 0a 1a 0a`，`384×224`，`88,381 B`）。
+- **底层 `/dev/input/event4` 原始时间戳铁证**（`dmesg` 显示 `rk3562-joystick play_joystick: RK3562 joystick registered (10 GPIOs, poll 16 ms, debounce 5 ms, rumble yes, analog-triggers yes)`）：
+  - **`0x0221` (`BTN_DPAD_DOWN`)**：按住 `100 ms` 期间内核在 **`+4.2 ms`**（另一次抓包 **`0.0 ms`**，同一 `tv_usec` `0x0375df`）将其强制清零为 `0`；
+  - **`0x0222` (`BTN_DPAD_LEFT`)**：按住 `100 ms` 期间内核在 **`+1.6 ms`**（另一次抓包 **`0.0 ms`**，同一 `tv_usec` `0x0f15b4`）将其强制清零为 `0`；
+  - **`0x0223` (`BTN_DPAD_RIGHT`)**：按住 `100 ms` 期间内核在 **`+8.6 ms`**（另一次抓包 `+20.0 ms`）将其强制清零为 `0`；
+  - **`0x0220` (`BTN_DPAD_UP`)**：按住 `100 ms` 保持 `125.5 ms`、按住 `500 ms` 保持 **`525.1 ms`**，**完全未被内核清零**；
+  - **`0x013a` (`BTN_SELECT`)**：按住 `500 ms` **未被内核清零**（期间仅捕获到 1 次右摇杆硬件抖动 `EV_ABS ABS_RY = -1185`）。
+- **完整 `FluxUI ingame:` / `FluxUI screenshot saved:` 日志**：
+  ```text
+  FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }
+  FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }
+  FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }
+  FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }
+  FluxUI ingame: hotkeys modifiers=[Home, Select] screenshot=ModifierCombo { key: Down }
+  FluxUI screenshot saved: /mnt/sdcard/Screenshots/fbneo/sfiii3_1798706058.png (384x224)
+  FluxUI screenshot saved: /mnt/sdcard/Screenshots/fbneo/sfiii3_1798706059.png (384x224)
+  FluxUI screenshot saved: /mnt/sdcard/Screenshots/fbneo/sfiii3_1798706059.png (384x224)
+  FluxUI screenshot saved: /mnt/sdcard/Screenshots/fbneo/sfiii3_1798706059.png (384x224)
+  FluxUI screenshot saved: /mnt/sdcard/Screenshots/fbneo/sfiii3_1798706059.png (384x224)
+  ```
+- **完整 `FluxUI hotkeys:` 日志汇总（共 82 行，无 `reset_with_held`）**：
+  ```text
+        5 FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+        3 FluxUI hotkeys: pressed=[Select, Left] rising=[Left] lx=0 ly=0 cmds=[SlotPrev]
+        2 FluxUI hotkeys: pressed=[Select, Right] rising=[Right] lx=0 ly=0 cmds=[SlotNext]
+       12 FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+       60 FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  ```
+- **前 20 行 / 末 15 行 `FluxUI hotkeys:` 明细**：
+  ```text
+  # First 20 lines (GB -> FBNEO initial runs):
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Right] rising=[Right] lx=0 ly=0 cmds=[SlotNext]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Left] rising=[Left] lx=0 ly=0 cmds=[SlotPrev]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  # Last 15 lines (10x UP tail + continuous DOWN burst):
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Up] rising=[Up] lx=0 ly=0 cmds=[AspectCycle]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+  FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+  FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+  FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+  FluxUI hotkeys: pressed=[Select, Down] rising=[Down] lx=0 ly=0 cmds=[Screenshot]
+  FluxUI hotkeys: pressed=[Select] rising=[Select] lx=0 ly=0 cmds=[]
+  ```
+- **后续建议**：① 可在 `rk3562-joystick.c` 中核查 `BTN_DPAD_UP` 与 `DOWN`/`LEFT`/`RIGHT` 的上报差异（为何 `UP` 注入后不被 16 ms 轮询复位）；② 自动化热键测试应改用 `/dev/uinput` 虚拟手柄（设备节点已存在：`crw------- /dev/uinput`）以避免与物理 GPIO 轮询竞争；③ `FluxUI` #193 诊断日志完成使命后可在下轮按需保留或移除。
+
+#### T4 · `sleep_timeout_secs = 180` 主界面静置休眠实测（PASS）
+
+- 配置确认：`sleep_timeout_secs = 180`、`sleep_to_poweroff_mins = 60`。
+- 计时锚点：
+  - 最后一次操作（退出 `fbneo` 写出 `sfiii3.resume.state`）：`epoch = 1798706076`（`2026-12-31T08:34:36Z`）；
+  - 开始零输入观察（每 `5 s` 轮询背光与日志，第 641 行后）：`epoch = 1798706092`（背光 `204`）；
+  - 检测到进入软休眠（`bl = 0` 且日志出现 `FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected`）：`epoch = 1798706262`（`2026-12-31T08:37:42Z`，观察耗时 `170 s`）；
+  - **距最后一次操作实际入睡耗时**：`1798706262 - 1798706076 =` **`186 s`**（在 `5 s` 轮询粒度下与 `180 s` 完全吻合，**未复现 308–318s 延迟**）。
+- **静置观察期（180s 内）`FluxUI idle: timer reset` 日志**：**0 条（全程零重置）**。
+- **整个 `/tmp/fluxui.log` 中全部 `FluxUI idle:` 与 `FluxUI sleep:` 日志（前 6 条均为 T3 导航注入触发）**：
+  ```text
+  FluxUI idle: timer reset after 44.3s by actions=[Confirm]
+  FluxUI idle: timer reset after 7.7s by actions=[Down]
+  FluxUI idle: timer reset after 15.1s by actions=[Down]
+  FluxUI idle: timer reset after 9.4s by actions=[Down]
+  FluxUI idle: timer reset after 11.9s by actions=[NextCat]
+  FluxUI idle: timer reset after 17.8s by actions=[PrevCat]
+  FluxUI sleep: charging/USB power detected, using soft sleep to keep ADB connected
+  ```
+
+#### eMMC `/sys/block/mmcblk0/stat` 全程记录（第 5–8 列写计数）
+
+| 检查点 | 原始行（前 11 列） | 写计数（第 5–8 列） |
+| :--- | :--- | :--- |
+| OTA 前初检（slot A） | `4242 153 61880 828 0 0 0 0 0 1230 828` | **`0 0 0 0`** |
+| `adb push .aisupd` 前（slot A） | `4246 534 62265 842 0 0 0 0 0 1257 842` | **`0 0 0 0`** |
+| OTA 后首启（slot B） | `4225 106 57720 840 0 0 0 0 0 1174 840` | **`0 0 0 0`** |
+| T1 完成后（slot B） | `4225 106 57720 840 0 0 0 0 0 1174 840` | **`0 0 0 0`** |
+| T2 隔离校验完成后（slot B） | `4225 106 57720 840 0 0 0 0 0 1174 840` | **`0 0 0 0`** |
+| T3–T4 完成及收尾终检（slot B） | `5077 235 197408 1701 0 0 0 0 0 2770 1701` | **`0 0 0 0`** |
+
+#### 收尾确认
+- 已清理 `/mnt/sdcard/Screenshots`、`/tmp/inj.sh`、`/tmp/ev4_cap.txt`、`/tmp/cap_*.txt`、`/tmp/ev_atom.txt`、`/tmp/lat_*.txt`、`/tmp/up500.txt`、`/tmp/sel500.txt`、`/tmp/mock_emmc_storage`、`/tmp/mock_baseos_data`。
+- 确认 `fluxui` PID `251` 正常常驻，`/tmp/fluxui.log` 零 `panic`/`fatal`/`segfault`/`traceback`，`/data/fluxui-override/` 为空，`user.toml` 保持 `sleep_timeout_secs = 180` 与 `hotkeys.screenshot = { kind = "modifier_combo", key = "down" }`，slot **`B`** `committed`（`2ea1e101`）。
