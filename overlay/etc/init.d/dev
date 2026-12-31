@@ -51,6 +51,63 @@ for t in rsa ed25519; do
 	fi
 done
 
+# P2-5: Auto-import SSH public keys placed on TF card FAT partitions
+# (/mnt/sdcard/authorized_keys, /boot/authorized_keys, or BASEOS_BOOT /dev/mmcblk1p1)
+# into /data/dropbear/authorized_keys, then rename source to .installed.
+import_authorized_keys_file() {
+	src="$1"
+	[ -f "$src" ] && [ -s "$src" ] || return 0
+	dst="/data/dropbear/authorized_keys"
+	tmp="$dst.tmp.$$"
+	chmod 700 /data/dropbear 2>/dev/null || :
+	{
+		[ -f "$dst" ] && cat "$dst" 2>/dev/null || :
+		tr -d '\r' < "$src" 2>/dev/null | grep -E '^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)[[:space:]]+' || :
+	} | awk '!seen[$0]++' > "$tmp" 2>/dev/null
+	if [ -s "$tmp" ]; then
+		chmod 600 "$tmp" 2>/dev/null || :
+		sync
+		if mv -f "$tmp" "$dst" 2>/dev/null; then
+			mv -f "$src" "${src}.installed" 2>/dev/null || :
+			sync
+		else
+			rm -f "$tmp" 2>/dev/null || :
+		fi
+	else
+		rm -f "$tmp" 2>/dev/null || :
+	fi
+}
+
+import_authorized_keys_file /mnt/sdcard/authorized_keys
+import_authorized_keys_file /boot/authorized_keys
+if [ -b /dev/mmcblk1p1 ]; then
+	_boot_mnt="$(awk '$1 == "/dev/mmcblk1p1" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
+	_boot_own=0
+	if [ -z "$_boot_mnt" ]; then
+		_boot_mnt="$(mktemp -d /tmp/dev-boot.XXXXXX 2>/dev/null || :)"
+		if [ -n "$_boot_mnt" ] && mount -o rw /dev/mmcblk1p1 "$_boot_mnt" 2>/dev/null; then
+			_boot_own=1
+		else
+			[ -n "$_boot_mnt" ] && rmdir "$_boot_mnt" 2>/dev/null || :
+			_boot_mnt=""
+		fi
+	fi
+	if [ -n "$_boot_mnt" ]; then
+		import_authorized_keys_file "$_boot_mnt/authorized_keys"
+		if [ "$_boot_own" -eq 1 ]; then
+			sync
+			umount "$_boot_mnt" 2>/dev/null || :
+			rmdir "$_boot_mnt" 2>/dev/null || :
+		fi
+	fi
+fi
+if [ -f /data/dropbear/authorized_keys ]; then
+	mkdir -p /root/.ssh 2>/dev/null || :
+	chmod 700 /root /root/.ssh /data/dropbear 2>/dev/null || :
+	chmod 600 /data/dropbear/authorized_keys 2>/dev/null || :
+	ln -sf /data/dropbear/authorized_keys /root/.ssh/authorized_keys 2>/dev/null || :
+fi
+
 # SSH daemon (root password from baseos.conf; default root — dev images only).
 dropbear -r /data/dropbear/dropbear_rsa_host_key \
          -r /data/dropbear/dropbear_ed25519_host_key -B 2>/dev/null
