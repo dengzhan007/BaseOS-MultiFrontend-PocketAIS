@@ -53,9 +53,11 @@ docker run --rm --platform linux/arm64 \
 
   # Stage UI fonts required by fbsplash and baseos-control-center.
   if [ ! -s /out/boot.ttf ]; then
+    BOOT_TTF_SHA256=07f7a337f7114bbf001dbe89d884f6e0661390c8dccebc1fe76ab5a5039a2a31
     curl -fsSL --retry 3 --retry-delay 2 \
       "https://raw.githubusercontent.com/dengzhan007/BaseOS-MultiFrontend/09ad4f917eed7dd04a96069a888af389ef81a6d2/assets/boot.ttf" \
       -o /out/boot.ttf
+    echo "$BOOT_TTF_SHA256  /out/boot.ttf" | sha256sum -c -
   fi
   if [ ! -s /out/boot-cjk.ttc ]; then
     cp /usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc /out/boot-cjk.ttc
@@ -98,9 +100,11 @@ docker run --rm --platform linux/arm64 \
 
   # Build static dropbearmulti (dropbear + dropbearkey + dbclient + scp).
   if [ ! -x /out/dropbearmulti ]; then
+    DROPBEAR_SHA256=86b036c433a69d89ce51ebae335d65c47738ccf90d13e5eb0fea832e556da502
     cd /tmp
     curl -fsSLO --retry 3 --retry-delay 2 --retry-connrefused \
       https://matt.ucc.asn.au/dropbear/releases/dropbear-2024.85.tar.bz2
+    echo "$DROPBEAR_SHA256  dropbear-2024.85.tar.bz2" | sha256sum -c -
     tar xf dropbear-2024.85.tar.bz2
     cd dropbear-2024.85
     ./configure --enable-static --disable-lastlog --disable-wtmp >/dev/null
