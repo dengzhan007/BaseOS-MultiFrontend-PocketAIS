@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ b2699504`（Run #565 待实机 OTA `B → A`；前序 Run #552 slot **`B`** `committed` 已验收）+ `dengzhan007/FluxUI` `main @ e780438d`（Run #808 待实机验收；PR #171–#191 全部合入）
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 1f93bbbb`（Run #565 slot **`A`** `committed` 已验收 5/6 PASS；PR #208 `pstore`/panic sysctl 已合入）+ `dengzhan007/FluxUI` `main @ 9af449e6`（Run #808 已验收；PR #192 休眠计时器重置日志已合入）
 - **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 7 节 Run #565 + Run #808 实机验收与 AISOS 只读取证交接单）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,12 +14,8 @@
 
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
-- [ ] **FluxOS Run #565 + FluxUI Run #808 合并实机验收（交接单第 7 节 T1–T5）**：
-  - `FluxUI` PR #190（`b54c2b44`）：`P2-2` 游戏内默认 `modifier_combo` 截图热键加固与启动日志、Web UI `GET /` 零 400/404（`/favicon.ico` + `?optional=1`）、GLES2 `GL_UNPACK_ALIGNMENT=4`、退役 `packaging/baseos/`。
-  - `FluxUI` PR #191（`e780438d`）：开机淡入结束立刻合成动态壁纸 + 后台线程 `spawn_deferred_boot_init` 消除动态壁纸加载前黑底与界面卡顿。
-  - `FluxOS` PR #205（`28d760c5`）：`baseos-ledd.sock` 权限收紧为 `0660`、`build-tools.sh` 为 `boot.ttf` / `dropbear-2024.85.tar.bz2` 锁定 SHA-256。
-  - `FluxOS` PR #206（`b2699504`）：`baseos-emmc-roms-hook` 改为后台异步脱离执行 + 原子锁防阻塞 eMMC 启动（自动验收阶段仅隔离验证，真机重装与切回 AisRock/AISOS 留待人工复核）。
-- [ ] **原厂 AISOS + AisRock 双系统 TF 卡兼容（方案 A 跟进，交接单第 7 节 T6 只读取证）**：AisRock 安装共用脚本已可正常读游戏；待只读确认 AISOS 前端弹出“找不到 TF 卡”的精确检测逻辑后，补齐双系统共用脚本。
+- [ ] **原厂 AISOS + AisRock 双系统 TF 卡共用脚本真机复核（人工）**：`FluxOS` PR #206（后台异步脱离 + 原子锁防阻塞启动）与本轮 AISOS 兼容修复（`/storage/roms` `tmpfs` `4M → 64M` + 创建 `/tmp/.roms_exist` 满足 `RGBox::is_sd_card_exist()`）已完成隔离验证；待人工在真机重新执行 `baseos-emmc-roms-hook install` 后切回 AisRock 与 AISOS 实测无卡机且正常识别游戏。
+- [ ] **崩溃现场留存与休眠计时器重置诊断上机验证**：`FluxOS` PR #208（`62f14677`，开机挂载 `pstore` 转存 `ramoops` + `panic_on_oops`/`panic_on_rcu_stall`/`panic=5`）与 `FluxUI` PR #192（`9af449e6`，`>=5s` 空闲重置日志）已合入 `main`，待下一轮 OTA/二进制部署后验证。
 - [ ] **S3 深度休眠待机功耗实测（人工）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **3.5mm 耳机物理插拔 + 蓝牙实机听感（人工）**：`P1-5` 接口/节点与分输出音量配置已通过自动化检查，待人工实测物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
 - [ ] **Ruffle Flash `HOME` 键实机退出核验（人工）**（Run #534 观察 3，Run #546 `evdev` 长按 `BACK` 亦未退出 `ruffle`）：待实机按物理键确认是否可退，不可退则补退出映射。
@@ -31,7 +27,7 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 已知缺陷与核心体验
-- [ ] **AISOS 双系统“找不到 TF 卡”脚本兼容补齐**：待交接单第 7 节 T6 只读取证定位 AISOS 检测条件后，在 `baseos-emmc-roms-hook` 中补充 AISOS 侧兼容映射（保持不破坏 4 分区 GPT 与 AisRock 现有兼容性）。
+- [ ] **【P1 · 已知缺陷】`P2-2` 游戏内 `DOWN`/`LEFT`/`RIGHT` 方向键热键不触发（Run #565/Run #808 T3 FAIL）**：实机矩阵确认 `UP`/`R1`/`L3` 均正常触发截图，而 `DOWN`/`LEFT`/`RIGHT`（含 `short_press: down`、`ABS_HAT0Y=1`、`ABS_Y=30000`）全部不触发且 `HOME+DOWN` 仍误触 `SuspendHome`。已提 `HotkeyStateMachine` 诊断日志 PR 定位运行时 `joy` 状态后根治。
 - [ ] **系统界面偶发卡顿长期观察与根治（按需）**：`FluxUI` PR #179 已上机且 Run #546 零 `FluxUI stall:`，PR #191 已将开机延迟初始化移至后台线程；若后续日常使用仍抓到 `FluxUI stall:` 日志，再针对性异步化。
 - [ ] **Ruffle Flash 物理按键退出修复**（视上述实机补验结果决定是否需要改代码）。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
@@ -44,6 +40,12 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### FluxOS Run #565 + FluxUI Run #808 合并实机验收与 AISOS 取证批次（2026-12-31，5/6 PASS，eMMC `0 0 0 0`）
+- [x] **T1 · OTA `B → A`、`baseos-ledd.sock` `0660`、`build-tools.sh` SHA-256 与 `baseos-emmc-roms-hook` 异步隔离验证**（`FluxOS` PR #205 `28d760c5` + PR #206 `b2699504`，Run #565 slot `A` `committed`）：`baseos-led.sock` 实测 `srw-rw----`（`660`）；`baseos-emmc-roms-hook` 隔离目录 `install` → 幂等二次 `install` → `status` → `uninstall` 全生命周期通过，eMMC 全程 `0 0 0 0`。
+- [x] **T2 · 开机动态壁纸即刻呈现 + 后台延迟初始化防卡顿**（`FluxUI` PR #191 `e780438d`，Run #808）：二次冷启 `boot-first-frame = 3.45s` / `boot_timing = 1289ms`，`DynamicBgShader`（`3ms`）与 `OverlayShader`（`1ms`）在淡入前即命中缓存并就绪，零启动卡顿与零报错。
+- [x] **T4 & T5 · Web UI `GET /` 零 400/404 噪声、路径穿越 `403`、GLES2 `GL_UNPACK_ALIGNMENT=4` 与 `packaging/baseos/` 退役**（`FluxUI` PR #190 `b54c2b44`，Run #808）：`/favicon.ico` `200 OK`，`?optional=1` 静音探活 `200/204`，`../../etc` 严格 `403`；无头 Chromium `FAILED_4XX_5XX: 0`、`CONSOLE_ERRORS: 0`；制品包已移除 `launch.sh`。
+- [x] **T6 · AISOS（`RGBox`）“找不到 TF 卡”只读取证**（`FluxOS` PR #209 `1f93bbbb`，eMMC `0 0 0 0`）：反汇编 `/usr/bin/RGBox` 确认 `is_sd_card_exist()` 检查 `/tmp/.roms_exist` 或 `df '/storage/roms' > 8 MB`，直接定位到旧脚本 `tmpfs size=4M` 触发门槛。
 
 ### FluxUI PR #189（Run #804）定向实机复验批次（2026-12-31，4/4 PASS，eMMC `0 0 0 0`）
 - [x] **Hotkey Studio 掌机双视图 WebP 花屏/乱色块修复**（`FluxUI` PR #189 `a2a7cf02`，Run #804）：替换为校验通过的 `crates/flux-web/src/assets/pocket_ais_dual.b64`（`9524` base64 字符 / `7142 B` / `680×506`），无头 Chromium 实测渲染清晰无 VP8 宏块噪点，`18/18` 热区正常，Console 零报错。
