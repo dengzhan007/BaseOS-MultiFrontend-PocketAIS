@@ -8,8 +8,13 @@ set -u
 KVER="$(uname -r 2>/dev/null || echo 5.10.226)"
 MODDIR="/lib/modules/$KVER"
 
-# Ensure persistent pairing directory exists on /data (linked from /var/lib/bluetooth).
-mkdir -p /data/bluetooth /run/dbus 2>/dev/null || true
+BT_LOG=/tmp/fluxos-bt.log
+
+# /var is mounted tmpfs at boot, so recreate /var/lib/bluetooth -> /data/bluetooth
+# and /var/lib/dbus/machine-id -> /run/machine-id at runtime.
+mkdir -p /data/bluetooth /run/dbus /var/lib/dbus 2>/dev/null || true
+ln -sfn /data/bluetooth /var/lib/bluetooth 2>/dev/null || true
+ln -sfn /run/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
 
 # Unblock Bluetooth rfkill nodes (Rockchip rfkill-bt GPIO power/reset).
 for rf in /sys/class/rfkill/rfkill*; do
@@ -21,25 +26,27 @@ done
 command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth 2>/dev/null || true
 
 # Load modular Bluetooth & BT-HID kernel modules in dependency order (0 ms cold-boot cost).
+# Note: /sys/module/ normalizes hyphens to underscores (e.g. hid-sony.ko -> hid_sony).
 for mod in bluetooth rfcomm bnep hidp uhid hci_uart btintel btrtl btbcm btusb aic8800_btlpm hid-sony hid-nintendo; do
-	[ -d "/sys/module/$mod" ] && continue
+	sysmod="$(printf '%s' "$mod" | tr '-' '_')"
+	[ -d "/sys/module/$sysmod" ] && continue
 	if [ -f "$MODDIR/$mod.ko" ]; then
-		insmod "$MODDIR/$mod.ko" 2>/dev/null || true
+		insmod "$MODDIR/$mod.ko" >>"$BT_LOG" 2>&1 || true
 	else
-		modprobe "$mod" 2>/dev/null || true
+		modprobe "$mod" >>"$BT_LOG" 2>&1 || true
 	fi
 done
 
 # Start D-Bus system bus and BlueZ daemon (zero-cost no-op if already active).
 if [ -x /usr/sbin/systemctl ]; then
-	/usr/sbin/systemctl start bluetooth >/dev/null 2>&1 || true
+	/usr/sbin/systemctl start bluetooth >>"$BT_LOG" 2>&1 || true
 fi
 
 # Bring up any detected HCI adapter if still down (leaves radio policy to BlueZ).
 if command -v hciconfig >/dev/null 2>&1; then
 	for hci in /sys/class/bluetooth/hci*; do
 		[ -e "$hci" ] || continue
-		hciconfig "$(basename "$hci")" up 2>/dev/null || true
+		hciconfig "$(basename "$hci")" up >>"$BT_LOG" 2>&1 || true
 	done
 fi
 
