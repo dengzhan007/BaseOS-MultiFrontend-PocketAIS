@@ -217,6 +217,13 @@ EOF
   if [ -s "$USR_LIB_DIR/usr-sbin-wifi.tar" ]; then
     tar -xf "$USR_LIB_DIR/usr-sbin-wifi.tar" -C "$STAGE/usr"
   fi
+  if [ -s "$USR_LIB_DIR/usr-sbin-bt.tar" ]; then
+    tar -xf "$USR_LIB_DIR/usr-sbin-bt.tar" -C "$STAGE"
+    mkdir -p "$STAGE/var/lib/dbus" "$STAGE/run/dbus"
+    ln -sf /data/bluetooth "$STAGE/var/lib/bluetooth"
+    ln -sf /run/machine-id "$STAGE/var/lib/dbus/machine-id"
+    ln -sf /run/machine-id "$STAGE/etc/machine-id"
+  fi
   if [ -x "$USR_LIB_DIR/baseos-hwtest" ]; then
     install -m 0755 "$USR_LIB_DIR/baseos-hwtest" "$STAGE/usr/sbin/baseos-hwtest"
   fi
@@ -240,8 +247,8 @@ link_bb /sbin \
   blkid blockdev devmem fdisk fsck getty halt hwclock ifconfig init insmod ip klogd \
   losetup lsmod mdev mkfs.vfat mkswap modprobe pivot_root rmmod route swapoff \
   swapon switch_root sysctl syslogd udhcpc
-ln -sf /usr/sbin/baseos-poweroff "$STAGE/sbin/poweroff"
-ln -sf /usr/sbin/baseos-reboot "$STAGE/sbin/reboot"
+ln -sf /usr/sbin/fluxos-poweroff "$STAGE/sbin/poweroff"
+ln -sf /usr/sbin/fluxos-reboot "$STAGE/sbin/reboot"
 
 link_bb /usr/bin \
   awk basename chvt clear cmp cut dirname du env expr find free head hexdump id \
@@ -251,9 +258,11 @@ link_bb /usr/bin \
 link_bb /usr/sbin \
   chroot crond ntpd rdate
 
-# Write /etc/baseos-release (checked by mkupdate.py and runtime scripts).
-cat > "$STAGE/etc/baseos-release" <<EOF
+# Write /etc/fluxos-release with /etc/baseos-release compatibility symlink.
+cat > "$STAGE/etc/fluxos-release" <<EOF
 PRETTY_NAME="FluxOS $BASEOS_VERSION ($PROFILE_MODEL)"
+FLUXOS_VERSION=$BASEOS_VERSION
+FLUXOS_BUILD=$BASEOS_BUILD
 BASEOS_VERSION=$BASEOS_VERSION
 BASEOS_BUILD=$BASEOS_BUILD
 BASEOS_TARGET=$PROFILE_TARGET
@@ -271,6 +280,22 @@ BASEOS_FAN=$PROFILE_FAN
 BASEOS_HDMI=$PROFILE_HDMI
 BASEOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
 EOF
+ln -sf fluxos-release "$STAGE/etc/baseos-release"
+
+# Unify runtime tool naming: promote /usr/sbin/baseos-* and /usr/bin/baseos-*
+# to canonical fluxos-* filenames and keep baseos-* symlinks for compatibility.
+for dir in "$STAGE/usr/sbin" "$STAGE/usr/bin"; do
+  [ -d "$dir" ] || continue
+  for src in "$dir"/baseos-*; do
+    [ -e "$src" ] || [ -L "$src" ] || continue
+    base="$(basename "$src")"
+    flux="fluxos-${base#baseos-}"
+    if [ ! -e "$dir/$flux" ]; then
+      mv "$src" "$dir/$flux"
+      ln -sf "$flux" "$src"
+    fi
+  done
+done
 
 # Ensure executable bits on all overlay scripts.
 find "$STAGE/etc/init.d" "$STAGE/usr/sbin" "$STAGE/usr/bin" "$STAGE/usr/share/udhcpc" \
