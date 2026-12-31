@@ -62,7 +62,11 @@ if grep -q " /storage/roms " /proc/mounts 2>/dev/null; then
 fi
 
 mkdir -p /storage/roms
-mount -t tmpfs -o size=4M,mode=0755 tmpfs /storage/roms 2>/dev/null || exit 0
+# AISOS RGBox::is_sd_card_exist() requires either /tmp/.roms_exist or
+# `df /storage/roms` total size > 8 MB (and check_sd_card_space() calls statvfs).
+# tmpfs only allocates RAM for actual directory entries (~few KB).
+mount -t tmpfs -o size=64M,mode=0755 tmpfs /storage/roms 2>/dev/null || exit 0
+: > /tmp/.roms_exist 2>/dev/null || true
 
 bind_dir() {
   _src="$1"
