@@ -1165,3 +1165,110 @@
 
 4. **CI 与后续验收**
    - 以上两仓改动提交后由 GitHub Actions 跑 `cargo test --workspace` + `aarch64` 打包即可；完成后如需本地 `--dump-frame` 快照或再次实机刷入验证，再回派 Antigravity。
+
+---
+
+## 12. FluxOS Run #623 + FluxUI Run #835 实机回归验收回执（2027-01-01 · Antigravity + 人工联合验证）
+
+- **目标版本与构建校验**：
+  - `FluxOS` `main @ 0866f1117d9600ca1852419d3245b43295974f7a`（**Run #623** `53003837495`，`completed / success`；核心变更：`overlay/usr/sbin/baseos-rk817-audio` 拆分 `/data/audio.conf` 为 `VOLUME_SPK` / `VOLUME_HP`）。
+  - `FluxUI` `main @ 5a35c4eb6ae6b3639656159299b6c13e2bb772dd`（**Run #835** `53003869899`，`completed / success`；已确认 Run #623 内部拉取的 FluxUI 提交正是 `5a35c4eb6ae6b3639656159299b6c13e2bb772dd`）。
+  - OTA 升级方式：下载 Run #623 `baseos-pocket-ais-update-623` 执行 `slot A → slot B` 升级并确认 `committed`（内核与 U-Boot 未变更）。
+- **总结论**：**基线全过（eMMC 写计数 `0 0 0 0`、冷启动 `0.96s / 2.49s`）；T1 PASS / T2 PASS（附审美建议）/ T3 FAIL（定位 2 个真实代码 Bug）/ T4 PASS**。已定位全部根因并交接给 Gemini-Web 下一轮修复。
+
+### 12.1 制品与部署对齐校验
+
+| 制品 / 路径 | 大小 (B) | SHA-256 | 对齐状态 |
+| :--- | ---: | :--- | :--- |
+| FluxOS Run #623 `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` | `132,382,720` | `cc45f7a304a979011e777742a583ea7387689ff6bb714617efd505eb18c4ce6d` | 本机与机台一致；`A → B` OTA 完成 |
+| FluxUI Run #835 `fluxui-pocket-ais.zip` | `32,898,924` | `18b54d3c70cbd9d82980f72b3c57272400ae0d3d66d74975ab1b1beb4ba9ae1e` | `conclusion: success` |
+| Run #835 解包 `fluxui/bin/fluxui` | `11,837,296` | `d8e0aac667751e0555e1deed3af510f715bbe1c1dd7a908906f166d7b7ef913c` | 与 Run #623 内置一致 |
+| 机台 `/opt/fluxui/bin/fluxui`（OTA 后） | `11,837,296` | `d8e0aac667751e0555e1deed3af510f715bbe1c1dd7a908906f166d7b7ef913c` | **完全一致**；`/data/fluxui-override/` 为空 |
+| 机台 `/usr/sbin/baseos-rk817-audio -> fluxos-rk817-audio` | `7,432` | `a59553318f219b7c300606cfd5c5a7f86f9c7a47ff22eb3a12cf56841309afb2` | 软链目标已随镜像更新 |
+
+- **`baseos-update status`（OTA 后）**：
+  - `version: 0.1.0-rk3562-alpha (0866f1117d9600ca1852419d3245b43295974f7a)`
+  - `slot: B (active LBA 819200, inactive LBA 294912, 524288 sectors)`
+  - `trial: none (committed)`
+  - `payload: none on the card`
+
+### 12.2 硬性底线检查
+
+1. **内部 eMMC 只读（PASS）**：OTA 前、推送 `.aisupd` 后、OTA 首启、硬重启冷启、音频隔离测试及全部人工复测后终检，`/sys/block/mmcblk0/stat` 与 `mmcblk0p1..p5/stat` 写计数全程严格为 **`0 0 0 0`**：
+
+   | 检查点 | `/sys/block/mmcblk0/stat`（前 11 列） | 写计数（第 5–8 列） |
+   | :--- | :--- | :---: |
+   | OTA 前基线（slot A / `c3f61d9c`） | `4205 127 57748 805 0 0 0 0 0 1167 805` | **`0 0 0 0`** |
+   | `adb push` `.aisupd` 后 / `apply` 前 | `4205 127 57748 805 0 0 0 0 0 1167 805` | **`0 0 0 0`** |
+   | OTA 后首启（slot B / `0866f111`） | `4202 130 57748 795 0 0 0 0 0 1157 795` | **`0 0 0 0`** |
+   | 硬重启正式冷启（slot B） | `4221 111 57748 819 0 0 0 0 0 1177 819` | **`0 0 0 0`** |
+   | T1–T4 全部实机测试收尾终检 | `4273 193 62886 838 0 0 0 0 0 1224 838` | **`0 0 0 0`** |
+
+   - 收尾时各分区 `mmcblk0p1..p5/stat` 第 5–8 列亦全部为 `0 0 0 0`。
+
+2. **冷启动性能零回归（PASS）**：
+   - OTA 后首启（含 `slot confirm`）：`boot-frontend-exec=3.52s`、`boot-first-frame=4.87s`（`boot-clock-handoff=3.52 1.215 3.526 4.741`，属首启预期）。
+   - **硬重启正式冷启**（对比基线 `0.93–1.00s` / `2.46–2.52s`）：
+     - `boot-frontend-exec = 0.96s`
+     - `boot-first-frame = 2.49s`
+     - `boot-clock-handoff = 0.96 0.947 0.965 1.911`（`0.95 s before Linux, 0.97 s Linux to menu, 1.91 s total`）
+     - `FluxUI boot_timing: uptime_start=1190ms uptime_ui=2490ms total=1312ms`（`DynamicBgShader` `3ms cache=hit`）
+
+### 12.3 本轮 4 项重点回归结果（T1–T4）
+
+| 编号 | 项 | 结论 | 关键证据与结论 |
+| :---: | :--- | :---: | :--- |
+| **T1** | 开机动态壁纸限幅增量时钟（无跳变） | **PASS** | 保持 `dynamic_bg_shader = "waves"`，人工确认冷启淡入结束到动态壁纸流动衔接正常、无跳变；`DynamicBgShader` 正常 `cache=hit`。 |
+| **T2** | 「关于 FluxOS」单列大字可滚动弹窗 | **PASS（附审美建议）** | 人工确认 Logo 下方已无蓝色版本胶囊、单列大字完整显示不截断（二进制核验含 `github.com/dengzhan007/FluxOS`）、上下方向键流畅滚动 + 滚动条同步、关闭再打开重置回顶部均正常。<br>**UI 审美建议**：当前**每一行 KV 单独一个圆角框太碎太丑**，建议改为**每个分类一个大框**（内部仅保留分隔线或留白排版）。 |
+| **T3** | 系统层 + 主界面双通道独立音量 | **FAIL（2 个真实 Bug）** | 见下方 **12.4** 详析：<br>1. `overlay/usr/sbin/baseos-rk817-audio` 的 `save_cfg()` 在 `VOLUME_HP` 为空时静默丢弃 `/data/audio.conf` 写入；<br>2. 主界面 `poll_audio_output_switch()` 被门控在 `sys_poller.apply_pending()` 内，导致主界面耳机→扬声器切换延迟约 **10s**，且拔出瞬间扬声器响一下后静音直到 OSD 弹出才恢复。 |
+| **T4** | 游戏内 3.5mm 耳机热插拔（500ms 轮询） | **PASS** | 人工实测 `gb / gambatte_libretro.so`（`Zelda no Densetsu - Yume o Miru Shima`）运行态插拔 3.5mm 耳机**切换很快**，两通道分别保存音量正常；实测终态 `user.toml` 为 `volume_speaker = 55` / `volume_headphone = 25`，`/data/audio.conf` 为 `VOLUME=68 / VOLUME_SPK=68 / VOLUME_HP=43`（与感知曲线 `ui_vol_to_rk817_raw(55)=68`、`ui_vol_to_rk817_raw(25)=43` 完全吻合），`fluxos-rk817-audio status` 返回 `PATH=SPK HP_JACK=0 VOL=68% SPK_VOL=68% HP_VOL=43%`。 |
+
+### 12.4 缺陷与异常根因记录（交接给 Gemini-Web 下一轮修复）
+
+1. **【严重 · Bug 1】`FluxOS` `overlay/usr/sbin/baseos-rk817-audio`：`save_cfg()` 在 `VOLUME_HP` 为空时静默丢弃写入**
+   - **问题代码**：
+     ```sh
+     if {
+         printf 'VOLUME=%s\n' "${VOLUME:-$VOLUME_SPK}"
+         printf 'VOLUME_SPK=%s\n' "$VOLUME_SPK"
+         [ -n "$VOLUME_HP" ] && printf 'VOLUME_HP=%s\n' "$VOLUME_HP"
+     } > "$tmp" 2>/dev/null; then
+         mv -f "$tmp" "$CFG" ...
+     else
+         rm -f "$tmp" ...
+     fi
+     ```
+   - **根因**：首次插耳机前 `VOLUME_HP=""`，最后一句 `[ -n "$VOLUME_HP" ] && ...` 返回退出码 `1`，整个 `{ ... }` 块退出 `1`，导致 `if` 走入 `else rm -f "$tmp"`，完全不写入 `/data/audio.conf`。
+   - **实机隔离复现输出**：
+     - Case 1（初始 `VOLUME=60`，无 `VOLUME_HP`，执行 `vol 70`）：返回 `70%`、DAC 改为 `70%`，但文件仍为 `VOLUME=60`，`status` 为 `PATH=SPK HP_JACK=0 VOL=70% SPK_VOL=60% HP_VOL=56%`（`sh -x` 证实直接 `rm -f /data/audio.conf.tmp.923`）。
+     - Case 2（初始 `VOLUME_SPK=70 VOLUME_HP=25`，执行 `vol 80`）：文件正常更新为 `VOLUME=80 / VOLUME_SPK=80 / VOLUME_HP=25`，`status` 为 `PATH=SPK HP_JACK=0 VOL=80% SPK_VOL=80% HP_VOL=25%`。
+   - **修复建议**：改为 `if [ -n "$VOLUME_HP" ]; then printf 'VOLUME_HP=%s\n' "$VOLUME_HP"; fi`（或块末追加 `; :`）。
+
+2. **【高优先级 · Bug 2】`FluxUI` 主界面 `poll_audio_output_switch()` 切换延迟 ~10s 且拔耳机瞬响后静音**
+   - **定位**：
+     - `crates/flux-app/src/ui/mod.rs`：主界面仅在 `if sys_poller.apply_pending(&mut sys)` 分支内调用 `state.poll_audio_output_switch()`；
+     - `crates/flux-app/src/ui/sysinfo.rs`：`SystemStatusPoller::apply_pending()` 仅在 `time_str`（分钟）、`battery_pct`、`charging` 或 Wi-Fi 状态**发生变化时**才返回 `true`（尽管后台线程每 2s 采样一次）。
+   - **现象**：与游戏内（`ingame.rs` 独立 `500ms` `last_audio_poll` 轮询、切换很快）形成鲜明对比，主界面拔下耳机后需等到下一次时间/电量/Wi-Fi 变更（实测约 **10s**）才触发 `poll_audio_output_switch()` 与 OSD。期间叠加 `baseos-rk817-audio watch` 与硬件切路竞争，导致「拔下瞬间扬声器响一下 → 静音 → OSD 弹出后才恢复」。
+   - **修复建议**：
+     - 在 `crates/flux-app/src/ui/mod.rs` 主循环中将 `state.poll_audio_output_switch()` 移出 `sys_poller.apply_pending(&mut sys)`，改为独立的 **500ms** 定时轮询（与 `ingame.rs` 保持一致），并在检测到切换时立刻 `dirty_frames = dirty_frames.max(2)` + 弹 Toast/OSD；
+     - 同步核查 `baseos-rk817-audio watch` 与 `FluxUI` 双边切路时序（避免 `do_watch()` 在 `FluxUI` 之前以未同步的音量切换 `Playback Path`）。
+
+3. **【UX 精修】「关于 FluxOS」弹窗卡片化优化（`crates/flux-app/src/ui/render.rs`）**
+   - 取消当前每一行 KV 单独绘制圆角矩形框的碎片化样式，改为**每个分类一个大圆角卡片框**（标题 + 分隔线 + 行间留白/细线），保留单列大字与右侧滚动条。
+
+4. **【偶发异常记录】OTA 首启后紧接 `adb reboot` 出现一次绿灯亮黑屏 + USB 描述符失败**
+   - 表现：Windows 设备管理器报告 `未知 USB 设备(设备描述符请求失败)`（`USB\VID_0000&PID_0002`），Wi-Fi 均无响应，仅绿灯亮、屏幕全黑。
+   - 恢复：长按电源键硬重启后立即恢复正常进入 `slot B`；`/sys/fs/pstore` 为空（无内核 panic 记录）。建议后续关注连续快速 `adb reboot` 下的 PMIC/USB gadget 复位时序。
+
+### 12.5 关键命令输出快照与收尾状态
+
+- **二进制字符串核验**：`SPK_LABEL_PRESENT`（`扬声器音量`）、`HP_LABEL_PRESENT`（`耳机音量`）、`GH_LINK_PRESENT`（`github.com/dengzhan007/FluxOS`）、`关于 FluxOS` 均确认存在。
+- **后台线程核验**：`fluxui-raster-1..3`、`fluxui-sysinfo`、`fluxui-audio-ct`（`fluxui-audio-ctl`）、`fluxui-ftp`、`fluxui-fan-ctrl`、`fluxui-web` 均在线；`baseos-rk817-audio watch` PID `308` 在线。
+- **服务自动就绪**：`GET /api/system/services` 返回 `smb.running: true`、`ftp.running: true`、`lan_ip: "192.168.10.107"`。
+- **终态音频读数**：
+  - `/data/audio.conf`：`VOLUME=68` / `VOLUME_SPK=68` / `VOLUME_HP=43`
+  - `baseos-rk817-audio status`：`PATH=SPK HP_JACK=0 VOL=68% SPK_VOL=68% HP_VOL=43%`
+  - `amixer -c 0 sget DAC`：`Front Left: Playback 173 [68%] [-31.31dB]` / `Front Right: Playback 173 [68%] [-31.31dB]`
+  - `user.toml`：`volume_speaker = 55` / `volume_headphone = 25`（未清理用户现场值）
+- **收尾核对**：`/tmp/` 仅保留 `fluxui-smb` 与 `fluxui.log`；`/mnt/sdcard/*.aisupd` 不存在；`/data/fluxui-override/` 为空；eMMC 全程 **`0 0 0 0`**。
+- **状态交接**：`Current Owner → Gemini-Web`（修复上述 Bug 1、Bug 2 及关于页分类大框精修）。
