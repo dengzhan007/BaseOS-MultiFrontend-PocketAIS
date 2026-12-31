@@ -198,6 +198,28 @@ power_quiesce() {
 				[ "$mp" = / ] || "$umount_bin" "$mp" 2>/dev/null || :
 			fi
 		done
+		# P0-3: Clear FAT32 dirty bit on TF card boot/data partitions once RO/unmounted.
+		if [ -n "${BASEOS_FAT32_CLEAN_DEVS:-}" ]; then
+			_fat_devs="$BASEOS_FAT32_CLEAN_DEVS"
+		elif [ -z "${BASEOS_PROC_MOUNTS:-}" ]; then
+			_fat_devs="/dev/mmcblk1p1 /dev/mmcblk1p4"
+		else
+			_fat_devs=""
+		fi
+		for _fdev in $_fat_devs; do
+			case "$_fdev" in
+				/dev/mmcblk0|/dev/mmcblk0*) continue ;;
+			esac
+			[ -b "$_fdev" ] || [ -f "$_fdev" ] || continue
+			if awk -v d="$_fdev" '$1 == d { split($4, o, ","); for (i in o) if (o[i] == "rw") found = 1 } END { exit(found ? 0 : 1) }' "${BASEOS_PROC_MOUNTS:-/proc/mounts}" 2>/dev/null; then
+				continue
+			fi
+			for _sector in 0 6; do
+				_sig="$(dd if="$_fdev" bs=1 skip="$((_sector * 512 + 82))" count=5 2>/dev/null || :)"
+				[ "$_sig" = "FAT32" ] || continue
+				printf '\000' | dd of="$_fdev" bs=1 seek="$((_sector * 512 + 65))" count=1 conv=notrunc 2>/dev/null || :
+			done
+		done
 		"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
