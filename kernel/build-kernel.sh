@@ -74,6 +74,11 @@ if [ ! -d "$AIC_SRC/drivers/net/wireless/aic8800" ]; then
 fi
 rm -rf "$SRC/drivers/net/wireless/aic8800"
 cp -a "$AIC_SRC/drivers/net/wireless/aic8800" "$SRC/drivers/net/wireless/aic8800"
+# Enable modular aic8800_btlpm build if present in the overlaid SDIO AIC8800 tree.
+if [ -d "$SRC/drivers/net/wireless/aic8800/aic8800_btlpm" ] && [ -f "$SRC/drivers/net/wireless/aic8800/Makefile" ]; then
+  sed -i 's/^#[[:space:]]*obj-\$(CONFIG_AIC8800_BTLPM_SUPPORT)/obj-$(CONFIG_AIC8800_BTLPM_SUPPORT)/' \
+    "$SRC/drivers/net/wireless/aic8800/Makefile"
+fi
 
 # 2b-1. Silence verbose AICWFDBG(LOGDEBUG) lines from aic8800_bsp during BT patch load
 # (keep LOGERROR = 1 so real firmware/SDIO errors still surface in dmesg).
