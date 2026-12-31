@@ -5,8 +5,8 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 1f93bbbb`（Run #565 slot **`A`** `committed` 已验收 5/6 PASS；PR #208 `pstore`/panic sysctl 已合入）+ `dengzhan007/FluxUI` `main @ 9af449e6`（Run #808 已验收；PR #192 休眠计时器重置日志已合入）
-- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 7 节 Run #565 + Run #808 实机验收与 AISOS 只读取证交接单）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
+- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 1b6e1ea0`（Run #573 slot **`B`** `committed` 已验收 4/4 PASS；含 PR #208 `pstore`/panic sysctl、PR #210 AISOS 兼容修复与 `aic8800_fdrv` 静音优化）+ `dengzhan007/FluxUI` `main @ 8a02620a`（Run #812 已验收；PR #193 临时诊断日志已清理）
+- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（含第 8 节 Run #573 + Run #812 验收与 T3 根因回执）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md)、[`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md) 与 [`docs/OVERNIGHT_REPORT_2026-12-30.md`](OVERNIGHT_REPORT_2026-12-30.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
@@ -15,7 +15,7 @@
 ## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
 
 - [ ] **原厂 AISOS + AisRock 双系统 TF 卡共用脚本真机复核（人工）**：`FluxOS` PR #206（后台异步脱离 + 原子锁防阻塞启动）与本轮 AISOS 兼容修复（`/storage/roms` `tmpfs` `4M → 64M` + 创建 `/tmp/.roms_exist` 满足 `RGBox::is_sd_card_exist()`）已完成隔离验证；待人工在真机重新执行 `baseos-emmc-roms-hook install` 后切回 AisRock 与 AISOS 实测无卡机且正常识别游戏。
-- [ ] **崩溃现场留存与休眠计时器重置诊断上机验证**：`FluxOS` PR #208（`62f14677`，开机挂载 `pstore` 转存 `ramoops` + `panic_on_oops`/`panic_on_rcu_stall`/`panic=5`）与 `FluxUI` PR #192（`9af449e6`，`>=5s` 空闲重置日志）已合入 `main`，待下一轮 OTA/二进制部署后验证。
+- [ ] **`aic8800_fdrv` Wi-Fi 驱动 `dmesg` 刷屏静音验证**：`baseos-wifi-load` 已设置 `aicwf_dbg_level=1`（仅保留 `LOGERROR`，替代默认 `1039` / `0x40f`），待下一轮 OTA 后核对 `dmesg` 零 `AICWFDBG(LOGDEBUG)` 刷屏且 Wi-Fi 正常连接。
 - [ ] **S3 深度休眠待机功耗实测（人工）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **3.5mm 耳机物理插拔 + 蓝牙实机听感（人工）**：`P1-5` 接口/节点与分输出音量配置已通过自动化检查，待人工实测物理插拔切换、首次 `<= 40%` 限幅体感与双通道音量记忆。
 - [ ] **Ruffle Flash `HOME` 键实机退出核验（人工）**（Run #534 观察 3，Run #546 `evdev` 长按 `BACK` 亦未退出 `ruffle`）：待实机按物理键确认是否可退，不可退则补退出映射。
@@ -27,7 +27,6 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 已知缺陷与核心体验
-- [ ] **【P1 · 已知缺陷】`P2-2` 游戏内 `DOWN`/`LEFT`/`RIGHT` 方向键热键不触发（Run #565/Run #808 T3 FAIL）**：实机矩阵确认 `UP`/`R1`/`L3` 均正常触发截图，而 `DOWN`/`LEFT`/`RIGHT`（含 `short_press: down`、`ABS_HAT0Y=1`、`ABS_Y=30000`）全部不触发且 `HOME+DOWN` 仍误触 `SuspendHome`。已提 `HotkeyStateMachine` 诊断日志 PR 定位运行时 `joy` 状态后根治。
 - [ ] **系统界面偶发卡顿长期观察与根治（按需）**：`FluxUI` PR #179 已上机且 Run #546 零 `FluxUI stall:`，PR #191 已将开机延迟初始化移至后台线程；若后续日常使用仍抓到 `FluxUI stall:` 日志，再针对性异步化。
 - [ ] **Ruffle Flash 物理按键退出修复**（视上述实机补验结果决定是否需要改代码）。
 - [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
@@ -40,6 +39,12 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### FluxOS Run #573 + FluxUI Run #812 合并验收与 T3 根因定位批次（2026-12-31，4/4 PASS，eMMC `0 0 0 0`）
+- [x] **T1 · 崩溃现场留存（`pstore` / `panic` sysctl）与 `aic8800_fdrv` 调试参数核验**（`FluxOS` PR #208 `62f14677`，Run #573 slot `B` `committed`）：`/sys/fs/pstore` 自动挂载，`/etc/init.d/dev` 转存逻辑就位，`kernel.panic_on_oops=1`、`kernel.panic_on_rcu_stall=1`、`kernel.panic=5` 全部生效；查明 `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` 默认 `1039`（`0x40f`）可运行时静音。
+- [x] **T2 · AISOS `RGBox` TF 卡兼容挂钩隔离验证**（`FluxOS` PR #210 `2ea1e101`，Run #573）：`baseos-emmc-roms-hook` 语法与 `/storage/roms` `size=64M` + `/tmp/.roms_exist` 隔离全生命周期（`install` → `status` → `uninstall`）通过，eMMC 全程 `0 0 0 0`（真机双系统实测留待人工）。
+- [x] **T3 · `P2-2` 方向键热键不触发根因定位与结案（非 FluxUI Bug）**（`FluxUI` PR #193 `8a02620a` + `FluxOS` PR #212 `1b6e1ea0`）：原始 `event4` 抓包证实内核 `rk3562-joystick`（16 ms GPIO 轮询）在 `0–8.6 ms` 内将软件向 `/dev/input/event4` 注入的 `BTN_DPAD_DOWN`/`LEFT`/`RIGHT` 重置回 `0`；持续维持 `BTN_DPAD_DOWN=1` 时 FluxUI `5/5` 稳定触发 `cmds=[Screenshot]` 并写出有效 PNG（`384×224`、`88,381 B`）。后续自动化测试改用 `/dev/uinput`，临时诊断日志已清理。
+- [x] **T4 · `sleep_timeout_secs = 180` 静置入睡与 `FluxUI idle: timer reset` 诊断验证**（`FluxUI` PR #192 `9af449e6`，Run #812）：实测 `186 s` 准时进入 soft sleep（背光 `0`、ADB 在线），空闲窗口 `0` 次计时器重置，308–318s 延迟未复现。
 
 ### FluxOS Run #565 + FluxUI Run #808 合并实机验收与 AISOS 取证批次（2026-12-31，5/6 PASS，eMMC `0 0 0 0`）
 - [x] **T1 · OTA `B → A`、`baseos-ledd.sock` `0660`、`build-tools.sh` SHA-256 与 `baseos-emmc-roms-hook` 异步隔离验证**（`FluxOS` PR #205 `28d760c5` + PR #206 `b2699504`，Run #565 slot `A` `committed`）：`baseos-led.sock` 实测 `srw-rw----`（`660`）；`baseos-emmc-roms-hook` 隔离目录 `install` → 幂等二次 `install` → `status` → `uninstall` 全生命周期通过，eMMC 全程 `0 0 0 0`。

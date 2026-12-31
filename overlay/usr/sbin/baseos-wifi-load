@@ -87,7 +87,10 @@ insmod_aic_sdio_pair() {
 	rmmod aic_load_fw_usb 2>/dev/null || busybox rmmod aic_load_fw_usb 2>/dev/null || :
 	insmod "$bsp" "aic_fw_path=$AIC_FW" 2>/dev/null || return 1
 	sleep 0.8
-	insmod "$fdrv" 2>/dev/null || return 1
+	# Keep only LOGERROR (0x1) so AICWFDBG(LOGDEBUG) stops flooding dmesg (default 1039 / 0x40f).
+	insmod "$fdrv" aicwf_dbg_level=1 2>/dev/null || insmod "$fdrv" 2>/dev/null || return 1
+	[ -w /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level ] && \
+		printf '1\n' > /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level 2>/dev/null || :
 	wlan_up
 }
 
@@ -176,12 +179,18 @@ try_aic8800_sdio() {
 try_aic8800_usb() {
 	load_ko aic_load_fw_usb || return 1
 	sleep 0.5
-	load_ko aic8800_fdrv_usb || return 1
+	load_ko aic8800_fdrv_usb aicwf_dbg_level=1 || load_ko aic8800_fdrv_usb || return 1
+	[ -w /sys/module/aic8800_fdrv_usb/parameters/aicwf_dbg_level ] && \
+		printf '1\n' > /sys/module/aic8800_fdrv_usb/parameters/aicwf_dbg_level 2>/dev/null || :
 	wlan_up
 }
 
 finish_ok() {
 	drv="$1"
+	for _p in /sys/module/aic8800_fdrv/parameters/aicwf_dbg_level \
+	          /sys/module/aic8800_fdrv_usb/parameters/aicwf_dbg_level; do
+		[ -w "$_p" ] && printf '1\n' > "$_p" 2>/dev/null || :
+	done
 	[ -n "$drv" ] && [ -w /data ] && echo "$drv" > "$CACHE" 2>/dev/null || :
 	echo "$drv" > /run/wifi-driver 2>/dev/null || :
 	if [ "$DRIVER_ONLY" -eq 0 ] && [ -x /usr/sbin/baseos-wifi-connect ]; then
