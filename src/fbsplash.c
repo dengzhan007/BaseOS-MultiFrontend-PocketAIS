@@ -31,7 +31,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
-#define FONT_PATH "/usr/share/baseos/boot.ttf"
+#define FONT_PATH "/usr/share/fluxos/boot.ttf"
 
 typedef struct {
 	uint8_t rows[7];
@@ -899,8 +899,8 @@ int main(int argc, char **argv) {
 #include <sys/vfs.h>
 
 static int panel_rotation(void) {
-	static const char key[] = "BASEOS_PANEL_ROTATION_CCW=";
-	FILE *fp = fopen("/etc/baseos-release", "r");
+	static const char key[] = "FLUXOS_PANEL_ROTATION_CCW=";
+	FILE *fp = fopen("/etc/fluxos-release", "r");
 	if (!fp)
 		return 0;
 	char line[160];
