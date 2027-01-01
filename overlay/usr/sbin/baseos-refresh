@@ -2,7 +2,7 @@
 # FluxOS RK3562 realtime panel refresh-rate CLI (/sys/kernel/baseos_panel/).
 set -eu
 
-SYS=/sys/kernel/baseos_panel
+SYS=/sys/kernel/fluxos_panel
 
 usage() {
 	cat <<'EOF'

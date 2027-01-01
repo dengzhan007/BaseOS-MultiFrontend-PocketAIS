@@ -60,8 +60,8 @@ def package_image(
     digest = hashlib.sha256()
     compressed = io.BytesIO()
     stamps = {
-        f"BASEOS_VERSION={version}".encode(): False,
-        f"BASEOS_BUILD={build}".encode(): False,
+        f"FLUXOS_VERSION={version}".encode(): False,
+        f"FLUXOS_BUILD={build}".encode(): False,
     }
     window = max(len(stamp) for stamp in stamps)
     tail = b""
@@ -91,7 +91,7 @@ def package_image(
     uimage_blob: bytes | None = None
     bootfit_blob: bytes | None = None
     fields: list[tuple[str, object]] = [
-        ("format", "baseos-update/1"),
+        ("format", "fluxos-update/1"),
         ("target", target),
         ("version", version),
         ("build", build),

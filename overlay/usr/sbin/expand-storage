@@ -15,16 +15,16 @@ DISK=/dev/mmcblk1
 case "$DISK" in
 	/dev/mmcblk0|/dev/mmcblk0[!0-9]*) echo "REFUSING to touch internal eMMC $DISK" >&2; exit 2 ;;
 esac
-CARD="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+CARD="$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 case "$CARD" in
 	/dev/mmcblk0|/dev/mmcblk0[!0-9]*) echo "REFUSING to touch internal eMMC $CARD" >&2; exit 2 ;;
 esac
-. /usr/share/baseos/boot-log.sh
+. /usr/share/fluxos/boot-log.sh
 select_early_boot_log
-README=/usr/share/baseos/card-readme.txt
+README=/usr/share/fluxos/card-readme.txt
 
 # rcS transfers this early spool to the frontend card after mounting it.
-splash() { [ -x /usr/bin/baseos-splash ] && /usr/bin/baseos-splash --important "$@" 2>/dev/null; }
+splash() { [ -x /usr/bin/fluxos-splash ] && /usr/bin/fluxos-splash --important "$@" 2>/dev/null; }
 
 [ -b "$CARD" ] || { log "no $CARD"; exit 0; }
 [ -x /usr/sbin/gptgrow ] || { log "no gptgrow"; exit 0; }
@@ -63,7 +63,7 @@ dst=/tmp/.cardnew
 mkdir -p "$dst"
 if mount -t "$FS_TYPE" -o rw "$CARD" "$dst" 2>/dev/null; then
 	[ -f "$README" ] && cp "$README" "$dst/README.txt"
-	[ -f /usr/share/baseos/baseos.conf ] && cp /usr/share/baseos/baseos.conf "$dst/baseos.conf"
+	[ -f /usr/share/fluxos/baseos.conf ] && cp /usr/share/fluxos/baseos.conf "$dst/baseos.conf"
 	mkdir -p "$dst/Roms" "$dst/Roms/PORTS" "$dst/BIOS" "$dst/Saves" \
 		"$dst/Cheats" "$dst/Bezels" "$dst/Themes" "$dst/Wallpapers" "$dst/Frontends" 2>/dev/null || :
 	sync

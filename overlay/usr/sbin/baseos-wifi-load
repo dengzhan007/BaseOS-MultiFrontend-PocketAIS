@@ -206,11 +206,11 @@ finish_ok() {
 	done
 	[ -n "$drv" ] && [ -w /data ] && echo "$drv" > "$CACHE" 2>/dev/null || :
 	echo "$drv" > /run/wifi-driver 2>/dev/null || :
-	if [ "$DRIVER_ONLY" -eq 0 ] && [ -x /usr/sbin/baseos-wifi-connect ]; then
+	if [ "$DRIVER_ONLY" -eq 0 ] && [ -x /usr/sbin/fluxos-wifi-connect ]; then
 		if [ "$FORCE" -eq 1 ]; then
-			/usr/sbin/baseos-wifi-connect wlan0 --force >/dev/null 2>&1 &
+			/usr/sbin/fluxos-wifi-connect wlan0 --force >/dev/null 2>&1 &
 		elif [ ! -f "$DISABLED_FLAG" ]; then
-			/usr/sbin/baseos-wifi-connect >/dev/null 2>&1 &
+			/usr/sbin/fluxos-wifi-connect >/dev/null 2>&1 &
 		fi
 	fi
 	exit 0

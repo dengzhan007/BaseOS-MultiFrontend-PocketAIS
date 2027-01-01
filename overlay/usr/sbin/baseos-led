@@ -135,7 +135,7 @@ mode_valid() {
 
 do_daemon() {
 	[ -x "$LEDD" ] || return 1
-	if [ -S "$SOCK" ] && pidof baseos-ledd >/dev/null 2>&1; then
+	if [ -S "$SOCK" ] && pidof fluxos-ledd >/dev/null 2>&1; then
 		return 0
 	fi
 	"$LEDD" --daemon >/dev/null 2>&1 &
@@ -238,7 +238,7 @@ do_status() {
 	load_cfg
 	pwr="$(cat "$LED_POWER" 2>/dev/null || echo ?)"
 	daemon=no
-	[ -S "$SOCK" ] && pidof baseos-ledd >/dev/null 2>&1 && daemon=yes
+	[ -S "$SOCK" ] && pidof fluxos-ledd >/dev/null 2>&1 && daemon=yes
 	echo "MODE=$MODE BRI=$BRI BOOT_CYCLE_MS=$BOOT_CYCLE_MS VCC_LED=$pwr DAEMON=$daemon SOCK=$SOCK"
 }
 

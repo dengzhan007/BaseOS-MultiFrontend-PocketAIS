@@ -42,7 +42,6 @@
 #define UART_DEV_DEFAULT "/dev/ttyS1"
 #define VCC_LED_PATH     "/sys/kernel/debug/regulator/vcc-led/enable"
 #define SOCK_PATH           "/run/fluxos-led.sock"
-#define LEGACY_SOCK_PATH    "/run/baseos-led.sock"
 #define CFG_PATH            "/data/led.conf"
 #define SHUTDOWN_GUARD_PATH "/run/baseos-shutting-down"
 #define BOOT_FX_DONE_PATH   "/run/baseos-ledd-boot-done"
@@ -1115,9 +1114,6 @@ static int run_daemon(void) {
 		return 1;
 	}
 	chmod(SOCK_PATH, 0660);
-	unlink(LEGACY_SOCK_PATH);
-	if (symlink("fluxos-led.sock", LEGACY_SOCK_PATH) != 0)
-		(void)0;
 
 	led_ctx_t ctx;
 	memset(&ctx, 0, sizeof(ctx));
@@ -1205,7 +1201,6 @@ static int run_daemon(void) {
 
 	if (ctx.uart_fd >= 0) close(ctx.uart_fd);
 	close(sfd);
-	unlink(LEGACY_SOCK_PATH);
 	unlink(SOCK_PATH);
 	return 0;
 }

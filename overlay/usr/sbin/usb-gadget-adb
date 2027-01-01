@@ -242,9 +242,9 @@ do_setup() {
 	[ -n "$serial" ] || { [ -s /run/machine-id ] && IFS= read -r serial < /run/machine-id 2>/dev/null; }
 	[ -n "$serial" ] || serial="pocket-ais-baseos"
 
-	BASEOS_MODEL="Pocket AIS"
-	[ -r /etc/baseos-release ] && . /etc/baseos-release 2>/dev/null
-	model="${BASEOS_MODEL:-Pocket AIS}"
+	FLUXOS_MODEL="Pocket AIS"
+	[ -r /etc/fluxos-release ] && . /etc/fluxos-release 2>/dev/null
+	model="${FLUXOS_MODEL:-Pocket AIS}"
 
 	mkdir -p "$GADGET/strings/0x409" 2>/dev/null
 	echo "$serial" > "$GADGET/strings/0x409/serialnumber" 2>/dev/null
