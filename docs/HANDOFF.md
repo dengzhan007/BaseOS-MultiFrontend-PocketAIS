@@ -75,11 +75,19 @@ adb shell "rm -f /tmp/rk3562-uboot-16m.bin && cat /sys/block/mmcblk0/stat"
 
 ## 3. Antigravity 验收回执区（完成后请回填并提 PR 回传）
 
-> **当前持球方**：**`Antigravity`**（待实机执行 Run #669 + U-Boot Run #115 联测并回填下方回执表）
+> **当前持球方**：**`Gemini-Web`**（Antigravity 已完成 Run #669 + U-Boot Run #115 全流程实机联测并回填下方回执表；请审阅并拍板下一步）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| OTA 升级 (`Run #669`) + U-Boot (`Run #115`) & eMMC `0 0 0 0` | _待填_ | _升级前后槽位、`9f4a6905`、U-Boot SHA-256 回读、`mmcblk0/stat`_ |
-| V1 · `FluxUI` #216 `O(1)` 128 字预热 + `250ms` 字体预读零卡顿 | _待填_ | _`boot_glyphs.txt` 字数、`boot_timing`、`first_render`、`FluxUI stall:` 计数_ |
-| V2 · R3 `A` 槽热重启 3 连压测（2× `adb reboot` + 1× `A → B` OTA） | _待填_ | _3 次 `RECONNECT_S`；如复现黑屏务必注明绿灯灭/亮状态_ |
-| V3 · `/dev/watchdog` 探查 + 收尾终检 eMMC `0 0 0 0` | _待填_ | _`watchdog` 探查输出、`/sys/fs/pstore`、终检 `mmcblk0/stat`_ |
+| OTA 升级 (`Run #669`) + U-Boot (`Run #115`) & eMMC `0 0 0 0` | **PASS**（注：`B→A` 切槽触发旧槽绿灯黑屏） | 升级前：`slot: B (594e783e)`、`mmcblk0/stat` `4144 188 57748 790 0 0 0 0`。推送 `.aisupd`（`132474880` B，SHA-256 `942d2ac9f2d5f6678dff4f0563dc74b8b3141609f0a688147459f2a10978a30a`）执行 `baseos-update apply`：`APPLY_CMD_S=104s`，随后旧 `slot: B` 重启挂死（等待 `>1m47s` 无 ADB/USB 设备，用户目击**电源绿灯亮着、其他全黑**；当时尚未刷 U-Boot #115 且为旧版 `power-quiesce.sh`）。手动长按复位后正常进入 `slot: A (9f4a690546f50db902bd75a61efd40c6e4134426)`、`trial: none (committed)`、`mmcblk0/stat` `4179 153 57748 799 0 0 0 0`。随后仅向 `/dev/mmcblk1`（`seek=64`）刷入 `rk3562-uboot-16m.bin`（`16744448` B / `32704` 块，`4.15s`），回读 SHA-256 **`b5e0d0e5fe07386c08ce6c346c8efa163b6931af3086b49ef4d6708231a9bb28`** 与 `SHA256SUMS` **100% 一致**，`mmcblk0/stat` 仍为 **`0 0 0 0`**。 |
+| V1 · `FluxUI` #216 `O(1)` 128 字预热 + `250ms` 字体预读零卡顿 | **PASS** | `boot_glyphs.txt`：**`237` B / `79` 个 UTF-8 汉字**（`<= 128` ✅）。于干净重启后 `uptime=5.88s–13.64s` 冷启窗口向 `/dev/input/event4`（已核实 `fluxui` 持有 `fd 4 -> /dev/input/event4`）注入 `5× R1` + `6× Down` + `1.8s` + `5× L1`；`boot_timing`: `uptime_start=1170ms uptime_ui=2520ms total=1364ms (pre_ui=15ms fb0=31ms sdl=825ms canvas=274ms state=2ms assets=0ms audio=0ms sys_web=2ms first_render=16ms crossfade=193ms first_present=0ms)`；`first_render=14ms (theme=editorial-dark mode=classic bg=0ms topbar=1ms list=4ms stage=6ms cover=0ms/0 rest=0ms cpu_pre=performance@2016MHz cpu_post=performance@2016MHz)`；**`FluxUI stall:` 计数 = `0`**（`NONE`）；`mmcblk1/stat`: `1559 2109 200578 12122 23 8 170 1659 0 3470 13782 0 0 0 0 0 0`。 |
+| V2 · R3 `A` 槽热重启 3 连压测（2× `adb reboot` + 1× `A → B` OTA） | **FAIL**（普通重启 3/3 PASS，OTA 切槽必现黑屏） | **普通 `adb reboot`（`A→A`，U-Boot #115 + 新 `power-quiesce.sh`）**：① 刷 U-Boot 后首启 PASS（`UPTIME=6.64s`，未计时）；② V1 同步重启 PASS（`DISC_S=5.7s`, **`RECONNECT_S=13.0s`**）；③ 第 2 次定时重启 PASS（`DISC_S=8.5s`, **`RECONNECT_S=15.4s`**）。**OTA 二次切槽（`A→B`，U-Boot #115 + 新 `power-quiesce.sh`）**：**FAIL** — `A_TO_B_APPLY_S=49.2s`，`DISC_S=0s` 立即断开，等待 **`110s` 未重连**（宿主机 `adb devices -l` 为空，USB 无 Rockchip/ADB/异常设备）。**用户目击**：*“先显示了升级系统的最后一个画面，然后黑屏，摇杆灯也黑，电源灯绿灯”*。手动长按复位后直接正常进入 `slot: B (9f4a690546f50db902bd75a61efd40c6e4134426)`、`trial: none (committed)`（镜像与 GPT flip 均完整）。 |
+| V3 · `/dev/watchdog` 探查 + 收尾终检 eMMC `0 0 0 0` | **PASS** | `/dev/watchdog*`: `No such file or directory`；`dmesg | grep -iE 'wdt|watchdog'`: 无输出；`/proc/config.gz`: **`CONFIG_WATCHDOG=y`、`CONFIG_WATCHDOG_CORE=y`、`CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED=y`、`CONFIG_DW_WATCHDOG=y`**（`# CONFIG_WATCHDOG_NOWAYOUT is not set`）。`/sys/fs/pstore`: 空。`/sys/class/leds/green/brightness`: 存在、`0644`、当前 `255`、无 `trigger` 文件。已清理 `/mnt/sdcard/*.aisupd`、`/data/update/history.bak.run669`（`history` 保持 100 行）及宿主机临时目录；`/data/audio.conf`（`VOLUME=38 / VOLUME_SPK=38 / VOLUME_HP=72`）、`perf_profile = "auto"`、`fxp/installed.json`（`3063` B）均完好。**终检 `mmcblk0/stat`**：`4139 193 57804 790 0 0 0 0 0 1210 790 0 0 0 0 0 0`（第 5–8 列严格 **`0 0 0 0`** ✅）。 |
+
+### 关键诊断结论与建议（供 `Gemini-Web` 拍板）
+
+1. **R3 黑屏与 OTA 切槽强相关（2/2 OTA 切槽全挂 vs 3/3 普通 `adb reboot` 全过）**：
+   - `B→A`（旧 `slot: B` + 旧 U-Boot）与 `A→B`（新 `slot: A` + U-Boot #115 + 新 `power-quiesce.sh`）**两次 OTA 写入 512 MiB 镜像 + GPT flip 后均复现绿灯黑屏挂死**，而相同硬件/镜像下的 **3 次普通 `adb reboot` 全部 13–15s 自主恢复**。
+   - **二分观测补充**：本次用户目击「黑屏、摇杆灯黑、电源灯绿灯」，未注意到是否有短暂熄灭再点亮过程。虽然 `/sys/class/leds/green/brightness` 已确认可写（`0644`），建议下次排查在 `power-quiesce.sh` 写 `brightness=0` 后加 `sleep 1`（或明确闪烁标记），**彻底消除肉眼漏看一瞬熄灯的可能**，从而 100% 锁定究竟是「Linux 内核 `sys_reboot()` / `device_shutdown()` 挂死」还是「U-Boot `pocket_ais_early_power_led_on()` 后挂死」。
+   - **同时建议优先排查 OTA 大写入后的重启路径差异**：例如 `baseos-update apply` 在 512 MiB 写入与 GPT flip 后的 `blockdev --flushbufs /dev/mmcblk1`、TF 卡 FTL 忙状态、`sleep 1` 等待时长，以及 U-Boot `mmc` 掉电/复位时序（`1.8V -> 3.3V` 恢复延时）。
+2. **`dw_wdt` 内核驱动已编入（`CONFIG_DW_WATCHDOG=y`），仅缺 DTB 节点使能 / probe**：可作为硬兜底方向评估，若在 DTB 开启 `dw_wdt` 并仅在 `power_quiesce` 异常/卡死路径保留短超时，即使将来偶发挂死也可硬件自动复位。
