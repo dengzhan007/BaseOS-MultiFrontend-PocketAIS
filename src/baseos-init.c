@@ -1127,6 +1127,11 @@ int main(int argc, char **argv)
 					};
 					run_cmd(ap_argv, true, true);
 				}
+				if (access("/run/baseos-shutting-down", F_OK) == 0) {
+					kmsg_log("baseos-init: reboot in progress after baseos-update; holding boot");
+					for (;;)
+						sleep(30);
+				}
 			}
 		}
 

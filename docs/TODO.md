@@ -16,6 +16,8 @@
 
 - [ ] **离电冷启首帧 CJK 缺字卡顿修复（`FluxUI` PR #211 `0b6e187`，已合入）**：Run #640 实机 DMC `798 MHz` 锁频（`FluxUI` PR #210 + `FluxOS` PR #238）已验证生效，但离电冷启首按捕获到 `NotoSansCJKsc-Regular.otf`（15.7 MB mmap）缺字 + `12s` 延迟预热导致的 `829ms` 主线程阻塞；PR #211 已补齐启动期菜单高频 CJK 字形预热、将 `fluxui-font-warm` 提前至 `4s` 并增加 `stall:` 细粒度打点，待下一轮 `FluxOS` `main` 构建刷机离电冷启复验。
 - [ ] **P1 · `mesen_libretro.so` 在 `flux-libretro` 下段错误（`RC=139`）兼容修复（`FluxUI` PR #212）**：定位根因为 `core.rs` 在 `retro_init()` 前调用 `retro_set_video_refresh`/`retro_set_audio_*`/`retro_set_input_*` 导致 Mesen 空指针解引用 `_console`/`_keyManager`，且缺少 `RETRO_ENVIRONMENT_SET_CONTROLLER_INFO (35)`；PR #212 已按 libretro 规范调整初始化顺序并补充该环境回调，待下一轮刷机与 V1/V2 联合验收（验收通过前 NES 暂维持 `fceumm` 默认核心）。
+- [ ] **P1 · `easyrpg_libretro.so` `.fxp` 段错误（`RC=139`）修复（`FluxUI` PR #213 + `FluxOS-Extensions` PR #3）**：定位三重根因：① `flux-libretro` 未解析 `RETRO_ENVIRONMENT_SET_VARIABLES` 默认值导致 EasyRPG `ui.cpp:206` `strcmp(NULL, "Enabled")` 立即段错误，且缺 `SET_FRAME_TIME_CALLBACK`/`SET_AUDIO_CALLBACK`（已由 `FluxUI` PR #213 补齐）；② `FluxOS-Extensions` 原链接 Ubuntu `apt` 静态 `libpixman-1.a`（含 `initial-exec` TLS），改为源码编译 `-fPIC -ftls-model=global-dynamic` 静态 `pixman 0.42.2`；③ EasyRPG `~LibretroAudio()` 退出未清零 `enable_audio`/`instance` 导致 RetroArch 退出段错误（已由 `FluxOS-Extensions` PR #3 加固）；待本轮联合实机复验。
+- [ ] **P1 · OTA `baseos-update apply` 末尾自动重启偶发绿灯黑屏修复（`FluxOS` PR #242）**：定位根因为 `baseos-reboot` 清理挂载占用者时杀死 `baseos-update`，导致 `baseos-init` 提前返回并抢跑拉起 `spawn_hw_prep()`/`frontend-session` 与 `power_quiesce` 并发，以及 512 MiB 写入与 FAT32 脏位清理后 0ms 直接切 `vmmc`；已在 `baseos-init.c` 检测 `/run/baseos-shutting-down` 阻塞启动、在 `baseos-update` 增补 `blockdev --flushbufs` + `sync` + `1s` SD FTL 稳定期、在 `power-quiesce.sh` 增补 `250ms` 落盘缓冲，待本轮刷机联合复验。
 - [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
@@ -23,9 +25,7 @@
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P0 / P1 · 实机冒烟与人工验收新发现跟进（2027-01-01）
-- [ ] **P1 · `easyrpg_libretro.so` `.fxp` 段错误（`RC=139`）根因排查与修复（`FluxOS-Extensions` 后续 PR）**：实机 `ELF64 AArch64` 与基础库 `NEEDED` 校验均通过，但在 `flux-libretro` 加载阶段与 RetroArch `1.22.2`（打印 `320x240, 60.00 FPS, 48000Hz` 后运行/退出）均触发 `SIGSEGV`，需定位静态 `libpixman-1`/`liblcf` 或 C++ 初始化/TLS 根因并修复重编。
-- [ ] **P1 · OTA `baseos-update apply` 末尾自动重启偶发绿灯黑屏排查（`FluxOS`）**：写入与校验 Slot A 正常（43s），自动重启阶段偶发绿灯常亮黑屏，人工断电重开后可正常启动并 `committed`（后续 `baseos-reboot` 正常），需排查 OTA 自动重启与 PMIC/SD 放电时序。
+### P0 / P1 · 当前已清零（全部修复 PR 已转入上方「🟡 已做但未验收」）
 
 ### P2 · 核心扩展生态按需维护
 - [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
