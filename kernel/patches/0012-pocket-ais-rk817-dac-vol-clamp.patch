@@ -1,0 +1,49 @@
+diff --git a/sound/soc/codecs/rk817_codec.c b/sound/soc/codecs/rk817_codec.c
+--- a/sound/soc/codecs/rk817_codec.c
++++ b/sound/soc/codecs/rk817_codec.c
+@@ -1048,30 +1048,21 @@
+ static int rk817_dac_vol_put(struct snd_kcontrol *kcontrol,
+ 			     struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+-	unsigned int left_val, right_val;
+-	unsigned int max_val = RK817_DAC_VOL_MAX;
+-
+-	left_val = max_val - ucontrol->value.integer.value[0];
+-	right_val = max_val - ucontrol->value.integer.value[1];
+-
+-	if (left_val < RK817_DAC_VOL_MIN || left_val > RK817_DAC_VOL_MAX ||
+-	    right_val < RK817_DAC_VOL_MIN || right_val > RK817_DAC_VOL_MAX) {
+-
+-		dev_warn(component->dev,
+-			 "%s: Volume out of range [%d, %d], left=%ld, right=%ld\n",
+-			 __func__,
+-			 max_val - RK817_DAC_VOL_MAX,
+-			 max_val - RK817_DAC_VOL_MIN,
+-			 ucontrol->value.integer.value[0],
+-			 ucontrol->value.integer.value[1]);
+-
+-		return -EINVAL;
+-	}
+-
+-	/* Re-invert the values before setting them */
+-	ucontrol->value.integer.value[0] = max_val - left_val;
+-	ucontrol->value.integer.value[1] = max_val - right_val;
++	long max_user = (long)(RK817_DAC_VOL_MAX - RK817_DAC_VOL_MIN);
++	long left_val = ucontrol->value.integer.value[0];
++	long right_val = ucontrol->value.integer.value[1];
++
++	if (left_val < 0)
++		left_val = 0;
++	else if (left_val > max_user)
++		left_val = max_user;
++	if (right_val < 0)
++		right_val = 0;
++	else if (right_val > max_user)
++		right_val = max_user;
++
++	ucontrol->value.integer.value[0] = left_val;
++	ucontrol->value.integer.value[1] = right_val;
+ 
+ 	return snd_soc_put_volsw(kcontrol, ucontrol);
+ }
