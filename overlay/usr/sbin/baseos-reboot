@@ -5,7 +5,7 @@
 # directly so USB-attached reboots never hang in init/rcK.
 MARKER="${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}"
 BUSYBOX="${BASEOS_BUSYBOX:-/bin/busybox}"
-QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/baseos/power-quiesce.sh}"
+QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/fluxos/power-quiesce.sh}"
 
 # shellcheck source=overlay/usr/share/baseos/power-quiesce.sh
 . "$QUIESCE"
