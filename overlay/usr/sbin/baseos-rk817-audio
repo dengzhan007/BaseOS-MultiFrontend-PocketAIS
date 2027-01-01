@@ -94,7 +94,7 @@ save_cfg() {
 # RK817 kernel driver (rk817_dac_vol_put) rejects raw values > 252 ("Volume out of range [0, 252]").
 # Map UI 0..100% cleanly onto [0, 252] and always write both L,R channels explicitly.
 dac_raw_from_pct() {
-	pct="${1%\\%}"
+	pct="${1%\%}"
 	case "$pct" in
 		''|*[!0-9]*) pct=0 ;;
 	esac
