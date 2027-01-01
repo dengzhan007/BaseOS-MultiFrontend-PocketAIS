@@ -613,7 +613,7 @@ mHz sysfs ABI:
 +	g_panel.stock_mhz = (unsigned int)DIV_ROUND_CLOSEST_ULL((u64)dclk_hz * 1000ULL, pixels);
 +	INIT_DELAYED_WORK(&g_panel.revert_work, panel_revert_work_fn);
 +
-+	g_panel.kobj = kobject_create_and_add("baseos_panel", kernel_kobj);
++	g_panel.kobj = kobject_create_and_add("fluxos_panel", kernel_kobj);
 +	if (!g_panel.kobj || sysfs_create_group(g_panel.kobj, &baseos_panel_attr_group)) {
 +		pr_err("baseos_panel: failed to create /sys/kernel/baseos_panel sysfs\n");
 +		if (g_panel.kobj) {
