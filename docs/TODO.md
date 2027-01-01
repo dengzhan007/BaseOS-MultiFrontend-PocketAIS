@@ -14,7 +14,7 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **R3 · OTA `baseos-update apply` 切槽自动重启绿灯黑屏根治与红灯二分定位（`FluxOS` PR #254）**：Run #669 + U-Boot #115 实机联测（PR #253）确认普通 `adb reboot`（含 `A → A`）3/3 全过（`13–15s`），而 OTA `baseos-update apply` 切槽 2/2 复现绿灯黑屏；PR #254 已完成：① `power-quiesce.sh` 在 `reboot -f` 前点亮 `/sys/class/leds/red/brightness`（U-Boot `pocket_ais_early_power_led_on()` 会切为红灭绿亮，从而 100% 肉眼区分 Linux `device_shutdown` 挂死 vs U-Boot/早期内核挂死）；② `baseos-update` 移除只读重挂前多余的 `blockdev --flushbufs /dev/mmcblk1`（统一交由 `power-quiesce.sh` 在 RO 重挂后刷盘），并将 512 MiB 大写 + `uImage.lz4` + GPT flip 后的 TF 卡 FTL 静置等待由 `1s` 延至 `3s`。另已探明内核已内置 `CONFIG_DW_WATCHDOG=y`，必要时可在 DTB 开启 `wdt` 兜底。
+- [ ] **R3 · OTA `baseos-update apply` 切槽自动重启绿灯黑屏根治与 `battery_threshold=101` 红灯二分（`FluxOS` PR #254 + PR #257）**：Run #675 实测（PR #256）`B → A`（`8.4s`）与 T1 `A → B`（`10.1s`）PASS、T2 `B → A` 复现挂死，并查明 `led-3562` 忽略 `brightness` 写入；PR #257 已完成：① `power-quiesce.sh` 在 `reboot -f` 前写 `/sys/devices/platform/power-leds/battery_threshold=101` + `sleep 0.6` 由驱动主动切为红灯亮/绿灯灭，实现真正有效的 Linux vs U-Boot 二分；② `baseos-update` 在 `uImage.lz4` SHA-256 一致时跳过 `/dev/mmcblk1p1` RW 挂载与覆写，减少 OTA 重启前 TF 分区写扰动。待随 `melondsds_libretro.so` 有效 Logo CRC16 `.nds` 60 帧补测一并验收。
 - [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
