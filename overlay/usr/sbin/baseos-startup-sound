@@ -2,7 +2,7 @@
 # Play optional startup_sound.wav from TF1 BASEOS-AIS without blocking startup.
 MOUNTS=${BASEOS_SOUND_MOUNTS:-/proc/mounts}
 RUN=${BASEOS_SOUND_RUN:-/run}
-DATA_DEV="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+DATA_DEV="$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 TF1=
 OWN_MOUNT=0
 while read -r device target rest; do
@@ -28,7 +28,7 @@ SOUND="$TF1/startup_sound.wav"
 mkdir "$RUN/startup-sound.once" 2>/dev/null || exit 0
 printf 'Playing %s at ' "$SOUND"; cat /proc/uptime
 # Route RK817 audio path (HP/SPK) and restore saved DAC volume.
-[ -x /usr/sbin/baseos-rk817-audio ] && /usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
+[ -x /usr/sbin/fluxos-rk817-audio ] && /usr/sbin/fluxos-rk817-audio apply 2>/dev/null || :
 timeout 30 aplay -q -D default "$SOUND"
 result=$?
 printf 'Playback exit=%s at ' "$result"; cat /proc/uptime
