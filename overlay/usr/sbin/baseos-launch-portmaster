@@ -25,7 +25,7 @@ PORT_SCRIPT="${1:-}"
 shift
 
 TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
-BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/fluxos-emmc-bridge}"
 
 # Resolve relative port names under TF card PORTS folders.
 if [ ! -f "$PORT_SCRIPT" ]; then
@@ -64,7 +64,7 @@ export directory="${directory:-$TF_ROOT/Roms/PORTS}"
 if [ -z "${SDL_GAMECONTROLLERCONFIG_FILE:-}" ]; then
   for _gdb in \
     "$TF_ROOT/Roms/PORTS/PortMaster/gamecontrollerdb.txt" \
-    "/usr/share/baseos/gamecontrollerdb.txt" \
+    "/usr/share/fluxos/gamecontrollerdb.txt" \
     "/etc/gamecontrollerdb.txt"; do
     if [ -r "$_gdb" ]; then
       export SDL_GAMECONTROLLERCONFIG_FILE="$_gdb"
