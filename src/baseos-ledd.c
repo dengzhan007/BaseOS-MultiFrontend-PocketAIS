@@ -1116,7 +1116,8 @@ static int run_daemon(void) {
 	}
 	chmod(SOCK_PATH, 0660);
 	unlink(LEGACY_SOCK_PATH);
-	(void)symlink("fluxos-led.sock", LEGACY_SOCK_PATH);
+	if (symlink("fluxos-led.sock", LEGACY_SOCK_PATH) != 0)
+		(void)0;
 
 	led_ctx_t ctx;
 	memset(&ctx, 0, sizeof(ctx));
