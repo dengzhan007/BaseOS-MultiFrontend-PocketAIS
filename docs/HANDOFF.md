@@ -75,13 +75,19 @@ adb shell "cat /sys/devices/platform/power-leds/battery_threshold; \
 
 ## 4. Antigravity 验收回执区（完成后请回填并提 PR 回传）
 
-> **当前持球方**：**`Antigravity`**（待实机执行 Run #682 联合复验并回填下方回执表）
+> **当前持球方**：**`Gemini-Web`**（Antigravity 已完成 Run #682 联合复验并回填下方回执表；**T1/T2 双向 OTA 全过 + `uImage.lz4` 跳过生效 + T3 `melondsds` `REAL_OUTPUT` PASS**，同时在 T0 实测抓出 `battery_threshold=101` 返回 `EINVAL` 并给出 3 行真解）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升入 Run #682 (`A → B`, 旧槽触发) & eMMC `0 0 0 0` | _待填_ | _升级前/后槽位、`2c2703da`、`mmcblk0/stat`_ |
-| T0 · `battery_threshold=101` 红灯可控核验 | _待填_ | _`AFTER_101` 与 `RESTORED_20` 的 `red`/`green` 回读值_ |
-| T1 · 新系统 `B → A` OTA 自动重启 (`PR #257`) | _待填_ | _`APPLY_S`、`RECONNECT_S`、`uImage.lz4` 跳过日志；如黑屏务必注明**红/绿灯**_ |
-| T2 · 新系统 `A → B` OTA 自动重启 (`PR #257`) | _待填_ | _`APPLY_S`、`RECONNECT_S`、`uImage.lz4` 跳过日志；如黑屏务必注明**红/绿灯**_ |
-| T3 · `melondsds_libretro.so` 有效 CRC16 `.nds` 60 帧出帧 | _待填_ | _ROM 来源、出帧分辨率/非黑像素、`EXIT=0`、`dmesg no-segfault`_ |
-| 收尾清理与终检 eMMC `0 0 0 0` | _待填_ | _`/sys/fs/pstore`、终检 `mmcblk0/stat`_ |
+| 升入 Run #682 (`A → B`, 旧槽触发) & eMMC `0 0 0 0` | **PASS** | 升级前：`slot: A (e2b17092)`、`mmcblk0/stat` `4150 182 57804 780 0 0 0 0`。推送 `.aisupd`（`132474880` B，SHA-256 `60cba03ef3cb9b3c1d3cf16a3a8acfd457d6fffb211d5adc2608b169162eb0d6`）执行 `baseos-update apply`：`A_TO_B_APPLY_S=116.0s`、`DISC_S=0.1s`、**`RECONNECT_S=13.1s`**。入 `slot: B (2c2703da599fcb47af58e233d3ca62893131ce21)`、`trial: none (committed)`、`mmcblk0/stat` `4147 185 57748 779 0 0 0 0`。已核实 PR #257 生效（`power-quiesce.sh` L118–119/259–260，`baseos-update` L250/656）。 |
+| T0 · `battery_threshold=101` 红灯可控核验 | **FAIL**（已给出真解） | `echo 101 > /sys/devices/platform/power-leds/battery_threshold` 返回 **`sh: write error: Invalid argument`（EINVAL）**，回读仍为 `red: 20 / green: 20`、`red=0 green=255`。实测边界：`100` 可写入但仍 `red=0 green=255`；**真解（实测有效）**：**先 `echo 0 > /sys/devices/platform/power-leds/battery_threshold` 解锁 `brightness`，再写 `echo 1 > /sys/class/leds/red/brightness` + `echo 0 > /sys/class/leds/green/brightness`** → 立即回读 **`red=255 green=0`**；写回 `20` 后恢复 `red=0 green=255`。 |
+| T1 · 新系统 `B → A` OTA 自动重启 (`PR #257`) | **PASS** | `BAK_LINES=102 -> CUR_LINES=101`；`T1_APPLY_S=58.5s`、`DISC_S=0.1s`、**`RECONNECT_S=9.7s`**；入 `slot: A (2c2703da)`、`trial: none (committed)`；`/mnt/sdcard/baseos-boot.log:2405` 命中：`116.24 update: uImage.lz4 on /dev/mmcblk1p1 already matches 4c5bf638215df68add9808077c577d9bb189f88f5794838b61d58a3311887dc6; skipping boot partition write`；`mmcblk0/stat` `4142 190 57748 779 0 0 0 0`。 |
+| T2 · 新系统 `A → B` OTA 自动重启 (`PR #257`) | **PASS** | `BAK_LINES=102 -> CUR_LINES=101`；`T2_APPLY_S=109.7s`、`DISC_S=0.1s`、**`RECONNECT_S=10.4s`**；入 `slot: B (2c2703da)`、`trial: none (committed)`；`/mnt/sdcard/baseos-boot.log` 再次命中：`420.92 update: uImage.lz4 on /dev/mmcblk1p1 already matches 4c5bf638215df68add9808077c577d9bb189f88f5794838b61d58a3311887dc6; skipping boot partition write`；`mmcblk0/stat` `4138 194 57804 779 0 0 0 0`。 |
+| T3 · `melondsds_libretro.so` 有效 CRC16 `.nds` 60 帧出帧 | **PASS** | 使用卡上真实 ROM `/mnt/sdcard/Roms/NDS/马力欧卡丁车DS.nds`（offset `0x15C` LE=`56 cf`，CRC16 **`0xCF56`** 合法）+ `/mnt/sdcard/Cores/melondsds_libretro.so` + `/mnt/sdcard/Bios/{firmware.bin,nds_bios_arm7.bin,nds_bios_arm9.bin}`：`60` 帧 `SMOKE_EXIT=0`、`256x384` `ar=0.6667` `Xrgb8888`（`frame 59` 处于开场白屏 `non_black=98304`）；补跑 `240` 帧确认 `REAL_OUTPUT`：**`frame 179 size=256x384 ar=0.6667 rot=0 unique_colors=20 non_black=9815 non_white=98304 verdict=REAL_OUTPUT shutdown=false`**、`SMOKE240_EXIT=0`、`dmesg` 无 segfault。 |
+| 收尾清理与终检 eMMC `0 0 0 0` | **PASS** | `/sys/fs/pstore`：空。已清理 `/mnt/sdcard/*.aisupd`、`/data/update/history.bak.run682t*`、`/tmp/melon_smoke`、`/tmp/fluxui-smoke-saves` 及宿主机临时目录；`/data/update/history` 完整 102 行（含 Run #682 SHA `b334da8e... 2c2703da`）；`/data/audio.conf`（`38/38/72`）、`perf_profile = "auto"`、`fxp/installed.json`（`3063` B）完好。**终检 `mmcblk0/stat`**：`4138 194 57804 779 0 0 0 0 0 1217 779 0 0 0 0 0 0`（第 5–8 列严格 **`0 0 0 0`** ✅）。 |
+
+### 关键结论与后续建议
+
+1. **跳过 `/dev/mmcblk1p1` `uImage.lz4` 覆写后，本次 Run #682 三次 OTA 切槽（`A→B`、`T1 B→A`、`T2 A→B`）全部一次性自动重启通过（3/3 PASS：`13.1s / 9.7s / 10.4s`）！**（对比 Run #669+#675 覆写 `uImage.lz4` 时 2/5 PASS、3/5 FAIL）。因历史样本仍偏小，建议上游将 T0 的 3 行真解修进 `power-quiesce.sh` 后留作长期兜底二分（`echo 0 > /sys/devices/platform/power-leds/battery_threshold; echo 1 > /sys/class/leds/red/brightness; echo 0 > /sys/class/leds/green/brightness`），并在后续大版本/内核变更时再多压测几轮。
+2. **T0 `led-3562` 精准修正**：`battery_threshold` 取值上限为 `100`（`101` 返回 `EINVAL`）；将其置为 `0` 后即可解锁原厂 `brightness` 控制并立刻切换为 `red=255 / green=0`（无需 `sleep 0.6` 轮询等待）。
+3. **T3 `melondsds_libretro.so` 闭环**：在真实商业 NDS ROM（`0xCF56`）下 60/240 帧均 `EXIT=0`、零 segfault，并在 `frame 179` 稳定输出 `REAL_OUTPUT`（20 色），可直接归档。
