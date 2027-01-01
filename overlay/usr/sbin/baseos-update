@@ -685,11 +685,10 @@ apply() {
 	update_log "$version written and checked; restarting into it"
 	cleanup
 	sync
-	if command -v blockdev >/dev/null 2>&1; then
-		blockdev --flushbufs "$DISK" 2>/dev/null || :
-	fi
-	# Allow TF card FTL to finish committing the 512 MiB write + GPT flip before vmmc power-cut.
-	sleep 1
+	# Defer blockdev --flushbufs /dev/mmcblk1 to power-quiesce.sh (after RO remount)
+	# and give TF card FTL 3s to finish committing the 512 MiB write + uImage + GPT flip
+	# before mmc_sd_shutdown() cuts vcc_sd.
+	sleep 3
 	/usr/sbin/baseos-reboot
 	# Hold rcS/baseos-init while detached baseos-reboot completes quiesce & kernel restart.
 	sleep 30
@@ -714,10 +713,7 @@ boot_check() {
 		if /usr/sbin/gptslot "$DISK" flip >> "$LOG" 2>&1; then
 			rm -f "$STATE"
 			sync
-			if command -v blockdev >/dev/null 2>&1; then
-				blockdev --flushbufs "$DISK" 2>/dev/null || :
-			fi
-			sleep 1
+			sleep 3
 			/usr/sbin/baseos-reboot
 			sleep 30
 			return 0

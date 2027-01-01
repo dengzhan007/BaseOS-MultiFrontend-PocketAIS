@@ -115,6 +115,7 @@ power_quiesce() {
 					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" poweroff -f
 			else
+				[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" reboot -f
 			fi
 		) </dev/null >/dev/null 2>&1 &
@@ -242,11 +243,16 @@ power_quiesce() {
 		fi
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
-	# Turn off green power LED right before reboot -f / poweroff -f so any
-	# subsequent green-LED-on black screen proves Linux reset succeeded and
-	# U-Boot reached pocket_ais_early_power_led_on(), whereas LED-off proves
-	# Linux wedged inside device_shutdown()/sys_reboot().
-	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && [ -w /sys/class/leds/green/brightness ]; then
-		printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
+	# Hardware-level reboot fault-isolation marker:
+	# Turn off green LED on both reboot and poweroff, and on reboot ONLY turn ON
+	# the red LED right before reboot -f. U-Boot pocket_ais_early_power_led_on()
+	# explicitly sets red=0 and green=1, so:
+	#   - Red LED ON  + black screen => wedged in Linux device_shutdown()/sys_reboot()
+	#   - Green LED ON + black screen => Linux reset succeeded; wedged in U-Boot/early kernel
+	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
+		[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
+		if [ ! -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ] && [ -w /sys/class/leds/red/brightness ]; then
+			printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
+		fi
 	fi
 }

@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #662（`594e783e` slot `B` `committed`）& PR #250 + `dengzhan007/FluxUI` PR #215/#216 + `dengzhan007/FluxOS-Extensions` Run #17/18（`5db27cae`）
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #669（`9f4a6905` slot `B` `committed`）+ U-Boot Run #115 & PR #253 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #17/18（`5db27cae`）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,8 +14,7 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **V1 `O(1)` 128 字冷启预热上限 + `250ms` 字体顺序预读（`FluxUI` PR #216）**：在 Run #662 零卡顿基础上进一步将 `collect_boot_prewarm_text()` 硬上限收紧为 `128` 字（优先当前与 `±2` 相邻平台、`take(16)`），并把 `fluxui-font-warm` 延迟从 `1500ms` 提前到 `250ms`（淡入结束后立刻 `16 MB/s` 顺序预读，`t ≈ 1.2s` 全字体入页缓存），确保未来 ROM 库扩张至数千款时冷启仍严格 `O(1)` 不回退。
-- [ ] **R3 · `A` 槽热重启偶发绿灯黑屏二分定位与 U-Boot `; reset` 兜底（`FluxOS` PR #251）**：Run #662 7 次重启矩阵显示 `B` 槽出发 3/3 瞬秒成功、`A` 槽出发 3/4 绿灯黑屏（含普通 `adb reboot`）；PR #251 已完成：① `power-quiesce.sh` 在 `reboot -f`/`poweroff -f` 前熄灭 `/sys/class/leds/green/brightness`（硬件级二分：熄灭后不再亮 = Linux `device_shutdown` 挂死；熄灭后再亮 = U-Boot/早期内核挂死）；② `uboot/patches/0013` 在 `bootcmd` 末尾追加 `; reset`，消除 TF 读取异常时跌落 U-Boot 提示符无限黑屏绿灯；待随下一轮整机包 + U-Boot 复验，并顺带核查 `/dev/watchdog` 是否可用。
+- [ ] **R3 · OTA `baseos-update apply` 切槽自动重启绿灯黑屏根治与红灯二分定位（`FluxOS` PR #254）**：Run #669 + U-Boot #115 实机联测（PR #253）确认普通 `adb reboot`（含 `A → A`）3/3 全过（`13–15s`），而 OTA `baseos-update apply` 切槽 2/2 复现绿灯黑屏；PR #254 已完成：① `power-quiesce.sh` 在 `reboot -f` 前点亮 `/sys/class/leds/red/brightness`（U-Boot `pocket_ais_early_power_led_on()` 会切为红灭绿亮，从而 100% 肉眼区分 Linux `device_shutdown` 挂死 vs U-Boot/早期内核挂死）；② `baseos-update` 移除只读重挂前多余的 `blockdev --flushbufs /dev/mmcblk1`（统一交由 `power-quiesce.sh` 在 RO 重挂后刷盘），并将 512 MiB 大写 + `uImage.lz4` + GPT flip 后的 TF 卡 FTL 静置等待由 `1s` 延至 `3s`。另已探明内核已内置 `CONFIG_DW_WATCHDOG=y`，必要时可在 DTB 开启 `wdt` 兜底。
 - [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
@@ -37,6 +36,10 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #669（`9f4a6905`）+ U-Boot #115 + FluxUI PR #216（`94c47743`）联测批次（2027-01-01，V1/V3 PASS，eMMC `0 0 0 0`）
+- [x] **V1 · `FluxUI` PR #216 `O(1)` 128 字冷启预热 + `250ms` 字体顺序预读零卡顿验收 PASS**（`FluxUI` PR #216 `94c47743` + `FluxOS` PR #253 回执）：`boot_glyphs.txt` 收紧至 **`237 B / 79` 个 UTF-8 汉字**（`<= 128`）；干净冷启窗口（`uptime=5.88s–13.64s`）高频注入 `5× R1 + 6× Down + 1.8s + 5× L1`，`boot_timing` `uptime_start=1170ms` / `uptime_ui=2520ms` / `first_render=14ms`，全程 **`FluxUI stall: = 0`**，确保后续 ROM 库持续扩张时冷启严格 `O(1)` 不回退。
+- [x] **V3 · U-Boot Run #115 `; reset` 刷入、`dw_wdt` 探查与 eMMC 零写入验收 PASS**（`FluxOS` PR #251 `9f4a6905` + PR #253 回执）：仅向 `/dev/mmcblk1`（`seek=64`）刷入 `rk3562-uboot-16m.bin` 回读 SHA-256 100% 一致；普通 `adb reboot`（含 `A → A`）3/3 全过（`13.0s` / `15.4s`）；探明内核已编译 `CONFIG_WATCHDOG=y` + `CONFIG_DW_WATCHDOG=y`（仅 DTB 未使能节点）；全程及终检 `mmcblk0/stat` 严格 `0 0 0 0`。
 
 ### Run #662（`594e783e`）+ FluxUI PR #215（`d4786962`）终验批次（2027-01-01，R1/R2 PASS，eMMC `0 0 0 0`）
 - [x] **R1 · V1 冷启全平台标题预热 + `1.5s` 字体顺序预读零卡顿验收 PASS**（`FluxUI` PR #214 `4511bb9d` + PR #215 `d4786962` + `FluxOS` PR #250 回执）：`boot_glyphs.txt` 从 `45 B (15 字)` 扩至 `300 B (100 字)`；干净冷启高频 `5× R1 + 6× Down + 5× L1`（`uptime=6.92s–14.52s`）全程 **零 `FluxUI stall:`**、`first_render=14ms`、`DMC=798MHz`，`mmcblk1` 读耗时由 `17,602 ms` 降至 `10,442 ms`；用户拔线冷启实测确认「不卡了，很完美」。（后续 `O(1)` 128 字上限 + `250ms` 预读由 `FluxUI` PR #216 跟进。）
