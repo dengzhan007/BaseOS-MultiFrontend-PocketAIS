@@ -653,12 +653,15 @@ static void migrate_legacy_dir(const char *old_path, const char *new_path,
 	if (old_is_dir && !new_exists) {
 		if (remount_data_rw)
 			(void)mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
-		if (rename(old_path, new_path) == 0 && symlink_target)
-			(void)symlink(symlink_target, old_path);
+		if (rename(old_path, new_path) == 0 && symlink_target) {
+			if (symlink(symlink_target, old_path) != 0)
+				(void)0;
+		}
 	} else if (symlink_target && new_exists && !old_is_dir && !old_is_link) {
 		if (remount_data_rw)
 			(void)mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
-		(void)symlink(symlink_target, old_path);
+		if (symlink(symlink_target, old_path) != 0)
+			(void)0;
 	}
 }
 
@@ -845,8 +848,9 @@ static void spawn_deferred_services(void)
 			if (run_cmd_capture(status_argv, st_out, sizeof(st_out)) == 0 &&
 			    strcmp(st_out, "not-installed") == 0) {
 				write_new_file("/run/fluxos-emmc-roms-prompt-pending", "", 0644);
-				(void)symlink("fluxos-emmc-roms-prompt-pending",
-					      "/run/baseos-emmc-roms-prompt-pending");
+				if (symlink("fluxos-emmc-roms-prompt-pending",
+					    "/run/baseos-emmc-roms-prompt-pending") != 0)
+					(void)0;
 			}
 		}
 		_exit(0);
