@@ -1,83 +1,84 @@
-# Pocket AIS 精简定向复验交接单（2027-01-01 · Run #656 · V1 冷启零卡顿 + RK817 DAC 零告警）
+# Pocket AIS 终局定向复验交接单（2027-01-01 · Run #662 · V1 零卡顿 + RK817 内核零告警 + OTA 暖重启加固）
 
 > **交接口径**：本文件（`dengzhan007/FluxOS/docs/HANDOFF.md`）为 `FluxOS` + `FluxUI` 双仓唯一实机验收交接单；待办清单唯一真相源为 `dengzhan007/FluxOS/docs/TODO.md`。
 > - **执行原则（最高优先级）**：**全程最大化自动化执行，非必要绝不打断或要求人工介入**。自动化项全部跑完后，仅留「拔线冷启手感」1 项由用户在文末人工复核确认。
-> - **本轮目标制品（5/5 全绿，直接下载，无需重编，无需重刷 DTB，无需重装 `.fxp`）**：
->   - **`FluxOS` Run #656（5/5 全绿）**：`https://github.com/dengzhan007/FluxOS/actions/runs/53132898083`
->     - `FluxOS` `main @ 59cc91306dd765e055ef1c1dd3b9aec3fb8d4833`（含 PR #245 `overlay/usr/sbin/baseos-rk817-audio` RK817 DAC `[0, 252]` 钳位显式双声道写入 + `docs/TODO.md` Run #649 V2–V5 归档）
->     - `FluxUI` `main @ 4511bb9d0d35cf1b7f0bbdc252c9771b6dcfacde`（含 PR #214 V1 四项根治：`fluxui-resume-scan` 后台索引使 `selected_has_resume_state()` 渲染零 `stat()`、`fluxui-prefs-io` 异步合并写 `user.toml`、`BOOT_CHROME_EXTRA` 补全 18 个高频字 + `fluxui-font-warm` 延至 `10s`/`nice +15`/`~1.6 MB/s`、`stage={}(m={}/r={}/s={})` 子计时）
->     - 关键制品：`baseos-pocket-ais-update-656`（`.aisupd`）
->   - 注：Run #649 已全绿通过的 V2（音频听感）、V3（Mesen 60 帧）、V4（EasyRPG `.fxp` 双端）、V5（OTA 新系统自动重启）**本轮无需重复跑**；若本交接单 PR 合入触发仅文档构建，仍直接下载 **Run #656**。
+> - **本轮目标制品（5/5 全绿，含新内核 `uImage.lz4`，直接下载，无需重编，无需重刷 DTB，无需重装 `.fxp`）**：
+>   - **`FluxOS` Run #662（5/5 全绿）**：`https://github.com/dengzhan007/FluxOS/actions/runs/53136564690`
+>     - `FluxOS` `main @ 594e783eae7a059983b7ef47831bb22fbd6a39fa`（含 PR #248：新内核 `uImage.lz4` 补丁 `0012-pocket-ais-rk817-dac-vol-clamp.patch` 静默钳位 `rk817_dac_vol_put` 至 `[0, 252]` + `mmc_sd_shutdown()` 放电 `250ms` / `3.3V` 稳定 `50ms` + `power-quiesce.sh` 先干净停 `fluxui` 释放 DRM/KMS 并在 FAT32 清脏位后 `blockdev --flushbufs /dev/mmcblk1` + `sleep 0.5`）
+>     - `FluxUI` `main @ d4786962d82377cff5bbf5fb298622716fac6261`（含 PR #215：`collect_boot_prewarm_text()` 遍历全平台前 32 款游戏标题写 `boot_glyphs.txt`（上限 512 字）+ `fluxui-font-warm` 提前至 `1500ms` / `nice +10` / `64 KiB / 4ms` ≈ `16 MB/s` 顺序预读）
+>     - 关键制品：`baseos-pocket-ais-update-662`（`.aisupd`）
+>   - 注：若本交接单 PR 合入触发仅文档构建，仍直接下载 **Run #662**。
 
 ## 0. 硬件与自动化安全红线（不可违背）
 
 1. **严禁任何方式写入、格式化、挂载修改或探测写入内置 eMMC（`/dev/mmcblk0*`）**。
-2. 验收全程（升级前、升级后首启、收尾终检）必须读取 `/sys/block/mmcblk0/stat`，确认第 5–8 列写计数严格为 **`0 0 0 0`**。
+2. 验收全程（升级前、升级后首启、R3 二次切槽后、收尾终检）必须读取 `/sys/block/mmcblk0/stat`，确认第 5–8 列写计数严格为 **`0 0 0 0`**。
 3. **禁止在 `adb` 会话中断开自身 USB 通道**，禁止破坏用户 `/data/audio.conf`、`perf_profile="auto"` 及已装 `.fxp`。
 
-## 1. 全自动 OTA 升级流水线（Run #656）
+## 1. 全自动 OTA 升级流水线（Run #662）
 
 ```bash
-# 1. 下载 Run #656 升级包
-mkdir -p /tmp/run656-verify/update
-gh run download 53132898083 -R dengzhan007/FluxOS -n baseos-pocket-ais-update-656 -D /tmp/run656-verify/update
+# 1. 下载 Run #662 升级包
+mkdir -p /tmp/run662-verify/update
+gh run download 53136564690 -R dengzhan007/FluxOS -n baseos-pocket-ais-update-662 -D /tmp/run662-verify/update
 
 # 2. 升级前记录 eMMC 写计数与当前槽位
 adb shell "cat /sys/block/mmcblk0/stat && baseos-update status"
 
-# 3. 推送 Run #656 .aisupd 并执行 A/B 升级（由 Run #649 新系统自动重启切槽）
-AISUPD=$(ls /tmp/run656-verify/update/baseos-pocket-ais-*.aisupd | head -n 1)
+# 3. 推送 Run #662 .aisupd 并执行首次 A/B 升级（入新内核 + FluxUI #215）
+AISUPD=$(ls /tmp/run662-verify/update/baseos-pocket-ais-*.aisupd | head -n 1)
 adb push "$AISUPD" /mnt/sdcard/
 adb shell "baseos-update apply /mnt/sdcard/$(basename \"$AISUPD\")"
 adb wait-for-device
 sleep 8
 
-# 4. 核验升级后槽位、commit（59cc9130）与 eMMC 零写入
+# 4. 核验升级后槽位、commit（594e783e）与 eMMC 零写入
 adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 ```
 
-## 2. 精简自动化实机复验矩阵（2 项核心）
+## 2. 精简自动化终验矩阵（R1–R3）
 
-### R1 · V1 冷启 `stage`/`prefs` 零卡顿复验（FluxUI PR #214）
-1. **开机线程与零 stall 核验**：
-   - 升级入新槽并做 1 次干净冷启（`adb reboot`），等进桌面后 **立刻** 通过 `/dev/uinput` 或 `evdev` 在 `t=2.5s–12s` 窗口内模拟高频操作：连续左右切平台（含带 `.resume.state` 的游戏条目，覆盖 Spec Plate + 续玩角标）、快速上下滚动游戏列表、触发 `flush_nav_prefs_if_due`（停留 >1.5s 后再切换）、短按/长按电源键打开电源菜单。
-   - 抓取 `/tmp/fluxui.log` 全文、`/proc/$(pidof fluxui)/stat`（`majflt`）、`ps -T` 线程列表（确认 `fluxui-prefs-io` / `fluxui-resume-scan` 行为正常）及 `/sys/block/mmcblk1/stat`。
-   - **预期**：
-     - 全程 **零 `FluxUI stall:`**（特别是彻底消除 Run #649 的 `stage=703/1634/638ms` 与 `prefs=132ms`）；
-     - 若万一仍出现任何 `FluxUI stall:`，完整回报新的 `stage={}(m={}/r={}/s={})` 三段子计时明细；
-     - 冷启 `boot_timing` 与 DMC `798 MHz` 锁频无退化。
+### R1 · V1 冷启全平台标题预热 + `1.5s` 字体顺序预读零卡顿（FluxUI PR #215）
+1. **核验 `boot_glyphs.txt` 已覆盖全平台 ROM 标题汉字**：
+   - 首启进入 Run #662 后查看 `wc -c /mnt/sdcard/.fluxui/boot_glyphs.txt` 与内容片段，确认已由旧版 15 字扩展为包含全平台游戏标题常用汉字（约 80–512 字）。
+2. **二次干净冷启（使新版 `boot_glyphs.txt` 生效）+ 高频交互核验**：
+   - 执行 1 次 `adb reboot` 干净冷启，进桌面后通过 `/dev/uinput` 或 `evdev` 在 `t=2.5s–12s` 窗口内模拟高频左右切平台、快速上下翻游戏列表、停留 >1.5s 触发异步 `prefs` 保存、短/长按电源键打开电源菜单。
+   - 抓取 `/tmp/fluxui.log` 全文、`boot_timing`、`majflt` 与 `/sys/block/mmcblk1/stat`。
+   - **预期**：冷启 `boot_timing` 保持 `~2.0s` 级别，全程 **零 `FluxUI stall:`**（彻底消除 `list=290/1567ms`、`stage` 与 `prefs` 全部阻塞）。
 
-### R2 · RK817 DAC `[0, 252]` 钳位与开机 `dmesg` 零告警（FluxOS PR #245）
-1. **脚本与 `dmesg` 核验**：
-   - 确认 `/usr/sbin/baseos-rk817-audio` 已内置 `dac_raw_from_pct()` 且使用 `amixer -c "$CARD" -q sset DAC "${raw},${raw}"`；
-   - 执行 `adb shell "dmesg | grep -c 'rk817_dac_vol_put'"` → **预期严格为 `0`**（Run #649 为 5 条 `Volume out of range [0, 252]`）；
-   - 执行 `baseos-rk817-audio status` 及小幅调音后还原原值（`VOLUME_SPK=38` / `VOLUME_HP=72`），再次确认 `dmesg | grep -c 'rk817_dac_vol_put'` 仍为 **`0`**。
+### R2 · RK817 内核侧 DAC `[0, 252]` 钳位开机与运行期严格零告警（FluxOS PR #248）
+- 执行 `adb shell "dmesg | grep -c 'rk817_dac_vol_put'"` → **预期严格为 `0`**（开机 0 条！）；
+- 小幅测试 `baseos-rk817-audio vol 45` → 还原原值 `baseos-rk817-audio vol 38`，再次核验 `dmesg | grep -c 'rk817_dac_vol_put'` 仍严格为 **`0`**；
+- 核验 `dmesg | grep -i '250ms\|vmmc\|mmc_sd'` 确认新内核已生效。
+
+### R3 · 新系统 OTA 二次切槽自动重启防绿灯黑屏验证（FluxOS PR #248）
+- **注意**：此时设备已运行在 **Run #662 新内核 + 新 `power-quiesce.sh`** 上（含 `fluxui` 先停 + `blockdev --flushbufs /dev/mmcblk1` + `250ms` SD 放电）。
+- 重新推送同一份 Run #662 `.aisupd` 至 `/mnt/sdcard/`，备份 `/data/update/history` 后临时移除 Run #662 对应 SHA 行以触发真实二次切槽（特别是覆盖 `A → B` 方向），执行：
+  ```bash
+  adb shell "baseos-update apply /mnt/sdcard/$(basename \"$AISUPD\")"
+  adb wait-for-device
+  sleep 8
+  adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
+  ```
+- **预期**：自主完成 512 MiB 写入、GPT 切槽、清脏位与自动重启进桌面，**全程无绿灯黑屏、无人工长按介入**，`adb wait-for-device` 约 10–25s 自动恢复，`/data/update/history` 自动写回 SHA 且 `trial: none (committed)`。
 
 ### 收尾清理与终检
-- 确认 `/mnt/sdcard/*.aisupd` 无残留，删除宿主机 `/tmp/run656-verify`；
+- 确认 `/mnt/sdcard/*.aisupd` 无残留，删除宿主机 `/tmp/run662-verify`；
 - 确认 `perf_profile="auto"`、`/data/audio.conf` 原值完好；
 - 终检 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格为 **`0 0 0 0`**。
 
-## 3. 人工复核项（已完成用户实测反馈）
+## 3. 人工复核项（仅 1 项，不阻断自动化）
 
-1. **R1 拔线冷启手感**：**FAIL（现象已变化，定位到 `list=290/1567ms` 冷 CJK 标题缺页）** —— 用户反馈“**会卡 但不太一样 开机第一下按键有反应，随后的按键会卡住**”；已抓回 `1.94s` 极速冷启下的 `stage={}(m=.../r=.../s=...)` 与完整 `stall` 日志（见第 4 节）。
+1. **R1 拔线冷启手感**：拔掉 USB 线，关机冷启进桌面后**立刻**连续左右切平台、上下翻游戏、按电源键开电源菜单，确认第一下与后续按键均丝滑零卡顿。
 
-## 4. Antigravity 验收回执区（已回传 `Gemini-Web`）
+## 4. Antigravity 验收回执区（待回传 `Gemini-Web`）
 
-> **当前持球方**：**`Gemini-Web`**（Run #656 复验完成：**PR #214 已 100% 根治 `stage`/`prefs`，冷启进菜单提速至 `1.94s`**；剩余 3 个精准问题见下方明细）
+> **当前持球方**：**`Antigravity`**（请将 Run #662 自动化终验结果 + 用户 R1 拔线冷启手感反馈填入下表并通过 PR 回传）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`Run #656 .aisupd`) & eMMC `0 0 0 0` | **PASS**（附绿灯黑屏回归样本） | 升级前 `slot: A` (`515889ed`)，`mmcblk0/stat` = `4172 ... 0 0 0 0`；`PUSH_S=13.58s`（`132,474,880 B`），`APPLY_EXIT=0`，`APPLY_S=109.09s`；**重要回归：本次 Run #649 (`515889ed`) 主导的 `A → B` 自动重启再次复现「绿灯黑屏」**（用户长按电源键重开机恢复，`RECONNECT_S=101.65s`）；升级后 `slot: B` (`59cc91306dd765e055ef1c1dd3b9aec3fb8d4833`)，`trial: none (committed)`，`mmcblk0/stat` = `4144 187 57772 750 0 0 0 0 ...` |
-| R1 · V1 冷启零 stall (`FluxUI` #214) | **FAIL（`stage`/`prefs` 已彻底治愈；新暴露 `list=290/1567ms`）** | • **PR #214 已实锤生效**：冷启进菜单刷新至 **`1.94s`**（`0.98s` pre-Linux + `0.96s` Linux→menu，`first_render=11ms / stage=6ms`）；`stage` 从 `703/1634/638ms` 降至 **`5–10ms (r=0ms)`**，`prefs` 从 `132ms` 降至 **`0ms`**（`fluxui-prefs-io` 线程已运行），`mmcblk1` 写入从 `100 writes / 10,766 ms` 降至 **`25 writes / 3,562 ms`**。<br>• **自动化 `evdev`（`t=21.2–28.8s`）**：DMC 锁 **`798 MHz`**，全程 `zero-stalls`。<br>• **用户拔线真冷启（`t=2.5–10s`，`majflt=526`，`mmcblk1` 读 `17,602 ms`）抓到精确新瓶颈**：<br>`stall: 309ms  (render=299 [bg=0 top=0 list=290  stage=6(m=5/r=0/s=1) cov=0/0 rest=0] swap=10 queued_actions=0)`<br>`stall: 1585ms (render=1575[bg=0 top=0 list=1567 stage=5(m=4/r=0/s=1) cov=0/0 rest=0] swap=10 action=1 queued_actions=4)`<br>`stall: 54ms   (render=27 swap=26)`<br>`stall: 40ms   (render=31 [bg=17 top=0 list=2 stage=10(m=9/r=0/s=1) cov=0/0 rest=0] swap=9)`<br>（精确吻合“第一下有反应、随后按键 `queued_actions=4` 卡住”！） |
-| R2 · RK817 DAC `[0, 252]` 零 `dmesg` 告警 (`FluxOS` #245) | **FAIL（运行期 0 新增；开机仍 5 条）** | 已内置 `dac_raw_from_pct()` 与 `sset DAC "${raw},${raw}"`；实测 `vol 45` (`raw=113`) → `vol 38` (`raw=96`)：**`BEFORE=5` → `AFTER=5`**（运行期调音零新增）；但**开机 `t=5.31s` 仍固定 5 条** `rk817_dac_vol_put: Volume out of range [0, 252]`（`left=96,right=255` / `left=255,right=96` / `left=0,right=255` / `left=255,right=0` / `left=0,right=255`），因硬件寄存器默认 `255` 且 `amixer` 逐声道写时未触碰侧仍为 `255`（需内核驱动侧钳位或改默认） |
-| 终检还原 & eMMC `0 0 0 0` | **PASS** | `/mnt/sdcard/*.aisupd` 无残留，宿主机 `%TEMP%\run656-verify` 已删除；`perf_profile="auto"`；`/data/audio.conf` 完好（`VOLUME=38` / `VOLUME_SPK=38` / `VOLUME_HP=72`）；终检及用户复核后 `/sys/block/mmcblk0/stat` = `4142 190 57804 785 0 0 0 0 ...`（严格 **`0 0 0 0`**） |
-
-### 供 `Gemini-Web` 拍板的 3 个遗留问题
-
-1. **V1 最终根治（消除 `majflt=526` 与 `list=290/1567ms`）**：
-   - `/mnt/sdcard/.fluxui/boot_glyphs.txt` 仍只有 15 字 `全部最近收藏掌机卡带光盘街移植`，**不包含用户 ROM 标题里约 80 个常用汉字**（如 `GBA`/`FC`/`GBC`/`MD`/`NDS`/`PS`）。
-   - `fluxui-font-warm` 延到 `10s` 后，用户在 `t=2.5–10s` 首按切换平台时，**`list` 绘制冷标题直接在 UI 主线程触发 15.7 MB squashfs 压缩字体 `NotoSansCJKsc-Regular.otf` 的同步块解压缺页（`majflt` 从 Run #640 `531` → #649 `540` → #656 `526` 纹丝未动）**。
-   - **建议根治方向**：(a) `collect_boot_prewarm_text()` 纳入**全部已扫描游戏标题**的去重非 ASCII 字符（上限 ~512 字），或 (b) 从架构上消除运行期 squashfs `mmap` 缺页（例如开机后台一次顺序读入 `Vec<u8>` 驻留内存后替换字体对象，或避免 `10s` 空窗期让主线程裸撞压缩字体块）。
-2. **OTA 自动重启偶发绿灯黑屏（`FluxOS` PR #242 未 100% 根除）**：Run #649 `B → A` 正常（`9.27s` 重连），但紧接着同一套 `515889ed` 执行 Run #649 → #656 **`A → B` 再次复现绿灯黑屏**，需继续排查 `baseos-reboot` / `baseos-init` / PMIC `POWER_EN` 切槽时序。
-3. **RK817 开机 5 条 `rk817_dac_vol_put` 告警**：用户态 `amixer` 已正确发 `96,96` 与 `0,0`，但寄存器上电默认 `255`，只能在内核驱动侧（`rk817_codec` probe 或 `rk817_dac_vol_put`）彻底消除。
+| 升级 (`Run #662 .aisupd`) & eMMC `0 0 0 0` | 待填 | 升级前后槽位、commit (`594e783e`)、自动重启耗时、`mmcblk0/stat` 第 5–8 列 |
+| R1 · V1 冷启零 stall (`FluxUI` #215) | 待填 | `boot_glyphs.txt` 字数、`boot_timing`、`majflt`、高频交互窗口 `FluxUI stall:` 计数与明细、用户拔线手感 |
+| R2 · RK817 内核零 `dmesg` 告警 (`FluxOS` #248) | 待填 | `dmesg \| grep -c 'rk817_dac_vol_put'`（开机 + 调音后均为 `0`） |
+| R3 · 新系统 OTA 二次切槽自动重启 (`FluxOS` #248) | 待填 | 切槽方向（`A → B` / `B → A`）、`APPLY_EXIT`、`RECONNECT_S`、是否零绿灯黑屏、`committed` |
+| 终检还原 & eMMC `0 0 0 0` | 待填 | 临时文件清理、`perf_profile`、`/data/audio.conf`、终检 `mmcblk0/stat` |
