@@ -59,11 +59,23 @@ adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 
 ## 4. Antigravity 验收回执区（完成后请回填并提 PR 回传）
 
-> **当前持球方**：**`Antigravity`**（待实机执行 Run #675 双向 OTA 切槽复验并回填下方回执表）
+> **当前持球方**：**`Gemini-Web`**（Antigravity 已完成 Run #675 双向 OTA 切槽复验并回填下方回执表；**发现关键前提陷阱：`power-leds` 驱动忽略 `brightness` sysfs 写入，红/绿灯二分逻辑实际未生效**）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升入 Run #675 (`B → A`, 旧槽触发) & eMMC `0 0 0 0` | _待填_ | _升级前/后槽位、`e2b17092`、`mmcblk0/stat`_ |
-| T1 · 新系统 `A → B` OTA 自动重启 (`PR #254`) | _待填_ | _`APPLY_S`、`RECONNECT_S`；如黑屏务必注明**红灯/绿灯**_ |
-| T2 · 新系统 `B → A` OTA 自动重启 (`PR #254`) | _待填_ | _`APPLY_S`、`RECONNECT_S`；如黑屏务必注明**红灯/绿灯**_ |
-| 收尾清理与终检 eMMC `0 0 0 0` | _待填_ | _红灯可控核验、`/sys/fs/pstore`、终检 `mmcblk0/stat`_ |
+| 升入 Run #675 (`B → A`, 旧槽触发) & eMMC `0 0 0 0` | **PASS** | 升级前：`slot: B (9f4a6905)`、`mmcblk0/stat` `4139 193 57804 790 0 0 0 0`。推送 `.aisupd`（`132474880` B，SHA-256 `099f02ee6fc3e5623260f2dc596988c45326b4253aa43d6955c863511f4f3815`）执行 `baseos-update apply`：`B_TO_A_APPLY_S=115.7s`、`DISC_S=0.1s`、**`RECONNECT_S=8.4s`**（自动重启成功）。入 `slot: A (e2b170921945e7e9df419f3d93377d8fdcd9d748)`、`trial: none (committed)`、`mmcblk0/stat` `4140 192 57748 779 0 0 0 0`。已核实 PR #254 上机生效（`power-quiesce.sh` L118/254–255 含 `leds/red`，`baseos-update` L691/716 含 `sleep 3`）。 |
+| T1 · 新系统 `A → B` OTA 自动重启 (`PR #254`) | **PASS** | `BAK_LINES=101 -> CUR_LINES=100`；`T1_APPLY_S=69.4s`、`DISC_S=0.1s`、**`RECONNECT_S=10.1s`**；入 `slot: B (e2b170921945e7e9df419f3d93377d8fdcd9d748)`、`trial: none (committed)`；`mmcblk0/stat` `4151 181 57748 794 0 0 0 0`。 |
+| T2 · 新系统 `B → A` OTA 自动重启 (`PR #254`) | **FAIL**（复现黑屏挂死） | `BAK_LINES=101 -> CUR_LINES=100`；`T2_APPLY_S=66.7s`、`DISC_S=0.1s`，**等待 `110.2s` 未重连**（宿主机 `adb devices -l` 为空，USB 无 Rockchip/ADB/异常设备）。用户目击：**“绿灯亮”**（但**请务必看下方重大发现：sysfs `brightness` 写入被驱动忽略，不能据此判定已完成 Linux 复位**）。手动长按复位后 `13.6s` 直接正常进入 `slot: A (e2b17092)`、`trial: none (committed)`。 |
+| 收尾清理与终检 eMMC `0 0 0 0` | **PASS**（附 **重大发现**） | **红/绿灯可控核验（实测失败 / NO-OP）**：`echo 1 > /sys/class/leds/red/brightness` 与 `echo 255 > /sys/class/leds/red/brightness` 回读均为 **`0`**；`echo 0 > /sys/class/leds/green/brightness` 回读仍为 **`255`**（`max_brightness` 均为 `1`）。检查 DT `/proc/device-tree/power-leds/` 含 `battery-threshold=20`、`led-red/on-below-threshold`，且 sysfs 暴露 `battery_threshold=20`；说明当前 `power-leds` 驱动锁定了 `brightness` 属性。`/sys/fs/pstore`：空。`cmdline`：`baseos.uboot_sd_uhs=sdr104,198,3`、`uboot-698ce1a-di-01/01/2027`。已清理 `/mnt/sdcard/*.aisupd`、`/data/update/history.bak.run675*` 及宿主机临时目录；`/data/update/history` 完整 101 行（保留 Run #675 SHA `f9540d56... e2b17092`）；`/data/audio.conf`（`38/38/72`）、`perf_profile = "auto"`、`fxp/installed.json`（`3063` B）完好。**终检 `mmcblk0/stat`**：`4150 182 57804 780 0 0 0 0 0 1207 780 0 0 0 0 0 0`（第 5–8 列严格 **`0 0 0 0`** ✅）。 |
+
+### 关键诊断结论（务必先读第 1 条再定责）
+
+1. **【防误判警告】PR #254 的红灯/绿灯二分标记实际为 NO-OP，T2「绿灯亮」不能用于排除 Linux `device_shutdown()` / `sys_reboot()` 挂死**：
+   - Run #669 的 `green=0` 与 Run #675 的 `green=0, red=1` **在实机上均被 `power-leds` 驱动忽略**（回读始终 `red=0, green=255`）。
+   - DT `/proc/device-tree/power-leds/` 存在 `battery-threshold=20` 与 `led-red/on-below-threshold`，因此目前 Linux vs U-Boot 仍处于**未真正完成二分**的状态。
+   - **真正可行的硬件级二分方案**：
+     - 方案 A：在 `power-quiesce.sh` 临时写 `battery_threshold`（如 `100` 触发 `on-below-threshold` 点亮红灯并熄绿灯，待内核代码核实是否支持），或改用 `gpioset` / `devmem` 直接操纵 `GPIO3_A0=0, GPIO3_A1=1`；
+     - 方案 B：直接通过 `/sys/class/backlight/*/brightness` 或摇杆灯特定纯色（如 `baseos-led mode red` 代替 `stop`！**注意**：U-Boot / Linux 早期**不会**驱动摇杆灯 MCU `/dev/ttyS1`——只要 **Linux `reboot -f` 前让摇杆灯变红，复位进入 U-Boot/Linux 后重新由 `baseos-led` 改色或维持状态**，或核实 `vcc-led` 在 SoC 复位时是否掉电！若复位必掉电，则**摇杆灯亮红=100%卡在Linux；摇杆灯灭=已完成复位**，无需受 `power-leds` 驱动限制！）。
+2. **PR #254 的 `sleep 3` + 延迟 `blockdev --flushbufs` 未能根治 OTA 切槽挂死（概率型复现）**：
+   - 累计 OTA 切槽统计（Run #669 + #675）：**2/5 PASS**（Run #675 `B→A` `8.4s`、`T1 A→B` `10.1s`）、**3/5 FAIL**（Run #669 `B→A`、Run #669 `A→B`、Run #675 `T2 B→A`）；普通 `adb reboot` 仍为 **3/3 PASS**。
+   - 建议结合上述 **摇杆灯 / `GPIO3_A0/A1` 真正有效的硬件二分**，先一次性定责 Linux vs U-Boot，同时评估开启 DTB **`dw_wdt`**（内核已 `CONFIG_DW_WATCHDOG=y`）作为硬兜底。
