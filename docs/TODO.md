@@ -5,24 +5,28 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 0866f111`（Run #623 slot `B` `committed`，`main` 已有 Run #626 含 PR #230/#232）+ `dengzhan007/FluxUI` `main`（PR #202/#203/#204 已合入）+ `dengzhan007/FluxOS-Extensions`（独立 `.fxp` 扩展仓已建立）
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ e56b913b`（Run #630 slot `A` `committed`）+ `dengzhan007/FluxUI` `main @ 7294ce79`（Run #843）+ `dengzhan007/FluxOS-Extensions` `main @ e9878ff9`（PR #1 已合入）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ---
 
-## 🟡 已做但未验收（已合入 `main`，待刷入最新 FluxOS + FluxUI 后联合上机验收）
+## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **双通道音频独立音量记忆与热插拔修复（`FluxOS` PR #230/#232 Run #626 + `FluxUI` PR #201/#202 已合入）**：刷入后上机实测物理插拔 3.5mm 耳机，验证空 `VOLUME_HP` 不再触发静音、外放/耳机独立记忆不跳变、主界面 500ms 独立热插拔轮询与游戏内双通道 OSD 提示正常。
-- [ ] **「关于 FluxOS」弹窗单页大字滚动与分类卡片排版（`FluxUI` PR #201/#202 已合入）**：刷入后上机核验单页垂直滚动、分类卡片视觉层次与 `▲/▼` 翻页体验（已删除无意义蓝底胶囊）。
-- [ ] **开机动态壁纸无缝衔接 & 消除刚开机按键无响应（`FluxUI` PR #201/#203 已合入）**：刷入后实机冷启验证淡入完成后动态壁纸立即平滑流动且无跳变、按键（方向键与 `A` 键）立即可响应、不吞输入，同时复核冷启耗时（`boot-first-frame` / `FluxUI total`）无回退与 eMMC `0 0 0 0`。
+- [ ] **拔出 3.5mm 耳机瞬间外放爆音修复（`FluxOS` `fix/rk817-atomic-amixer-and-todo-sync`）**：`baseos-rk817-audio` `apply_path()` 改为单进程 `amixer -c 0 -q -s` 批处理，严格按「先关双功放 → 切 `Playback Path` → 设目标 `DAC %` → 最后开目标功放」顺序执行，消除切通路时硬件 DAC 瞬时复位至 `99%`（`+57 dB`）引发的爆音；合入刷机后物理插拔耳机复验。
+- [ ] **刚开机瞬间按键偶发轻卡顿修复（`FluxUI` `fix/async-menu-perf-and-boot-audio-resync`）**：将主循环 `MenuDynamic ↔ MenuAnim` 性能档位 `sysfs` 写入移入常驻单工作线程（合并最新请求、主线程 0ms 阻塞），并将 `boot_audio_rx` 切平台/主题后的重同步改为后台线程加载，消除 `<250ms` 掉帧卡顿；合入刷机后冷启首按复验。
+- [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
-- [ ] **Web 端统一「扩展中心」与 `FluxOS-Extensions` 首批 4 核心 `.fxp` 实机抽检（`FluxUI` PR #204 + `FluxOS-Extensions` PR #1）**：刷入后验证 Web 端统一上传/卸载管理，以及 `easyrpg`（含 `platforms.d/easyrpg.toml` 自动注册）、`gpsp`（64 位替代 eMMC 32 位）、`arq_gba`、`melondsds`（JIT 软渲染）在实机正常加载且零缺失 `.so`。
 
 ---
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
+
+### P0 / P1 · 实机冒烟与人工验收新发现跟进（2027-01-01）
+- [ ] **P1 · `easyrpg_libretro.so` `.fxp` 段错误（`RC=139`）根因排查与修复（`FluxOS-Extensions` 后续 PR）**：实机 `ELF64 AArch64` 与基础库 `NEEDED` 校验均通过，但在 `flux-libretro` 加载阶段与 RetroArch `1.22.2`（打印 `320x240, 60.00 FPS, 48000Hz` 后运行/退出）均触发 `SIGSEGV`，需定位静态 `libpixman-1`/`liblcf` 或 C++ 初始化/TLS 根因并修复重编。
+- [ ] **P1 · `mesen_libretro.so` 在 `flux-libretro` 下段错误（`RC=139`）兼容修复（`FluxUI`）**：eMMC 版 `mesen_libretro.so` 在 RetroArch `1.22.2` 正常出 60 帧，在 `flux-libretro` 遇 `unhandled env cmd=35 (0x23)`（`RETRO_ENVIRONMENT_SET_CONTROLLER_INFO`）后段错误；修复前 NES 继续保持 `fceumm` 为默认核心。
+- [ ] **P1 · OTA `baseos-update apply` 末尾自动重启偶发绿灯黑屏排查（`FluxOS`）**：写入与校验 Slot A 正常（43s），自动重启阶段偶发绿灯常亮黑屏，人工断电重开后可正常启动并 `committed`（后续 `baseos-reboot` 正常），需排查 OTA 自动重启与 PMIC/SD 放电时序。
 
 ### P1 · 核心扩展生态 Batch 2（基于 2027-01-01 实机 128 核心盘点）
 - [ ] **收编 TF 卡现有 4 个散落核心为正式 `.fxp` 扩展包**：将 `/mnt/sdcard/Cores` 现有的 `mupen64plus_next`（GLES3/GLES2 版，覆盖 eMMC 不适合 Mali-G52 的 `2.8-Vulkan`）、`fbneo`（新版）、`ppsspp_libretro`（eMMC 缺 libretro 版）、`yabasanshiro`（新版）纳入 `FluxOS-Extensions` 统一维护与回滚（注意：`parallel_n64` TF 卡 `1.0` 比 eMMC `2.0-rc2` 旧，暂不覆盖；SFC 因原厂 `snes9x` 1.63 进程内黑屏继续保持 `snes9x2010`）。
@@ -36,6 +40,12 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #630 + Run #843 + 扩展中心 & 14 核心实机冒烟验收批次（2027-01-01，eMMC `0 0 0 0`）
+- [x] **Run #630（`e56b913b` Slot A `committed`）+ Run #843（`7294ce79`）双层对齐与冷启零回退 PASS**：`/opt/fluxui/bin/fluxui` SHA-256（`2eae4d8c...`）一致、`/data/fluxui-override/` 为空；三次冷启稳态 `0.95s` Linux-to-menu / `2.15s` 总耗时（`FluxUI total = 1317–1322ms`、`DynamicBgShader = 3ms cache=hit`），零 `stall`/`panic`/`error`，全程 8+ 检查点 eMMC `0 0 0 0`。
+- [x] **双通道音频独立音量记忆、空 `VOLUME_HP` 防静音与「关于 FluxOS」/动态壁纸衔接验收 PASS**（`FluxOS` PR #230/#232/#233 + `FluxUI` PR #202/#203）：`VOLUME_HP` 为空上限 `56%` 不再静音、SPK/HP 独立记忆与 `do_watch` `sleep 2` 正常；人工实机确认「关于 FluxOS」排版与动态壁纸衔接良好（同时发现的拔耳机爆音与刚开机首按轻卡顿已拆出独立修复 PR）。
+- [x] **Web `:8080` 统一「扩展中心」与 `FluxOS-Extensions` PR #1（Run #11 `success`）4 个 `.fxp` 全链路部署验收 PASS**（`FluxUI` PR #204 + `FluxOS-Extensions` PR #1 `e9878ff9` 已合入）：`10/10` Web API `HTTP 200`、7 个 `<script>` 零语法错；4 个 `.fxp` 仅装 TF 卡、全部 `ELF64 AArch64` + 基础库 `NEEDED` 校验通过，卸载重装及 `easyrpg` overlay 平台自动注册/清理正常。
+- [x] **14 核心自制/开源 ROM 实机冒烟验收完成（eMMC 9/10 PASS + `.fxp` `gpsp`/`arq_gba` PASS）**：`.fxp` `gpsp`（~1500 FPS）与 `arq_gba`（~435 FPS）100% 实机出帧通过；eMMC `mgba`、`dosbox_pure`、`fake08`、`scummvm`、`sameboy`、`swanstation`、`beetle_pce_fast`、`beetle_wswan`、`picodrive` 全部 PASS；`melondsds` FreeBIOS 正常待标准 Logo 开源 `.nds` 复测；`easyrpg` 与 `mesen`（`flux-libretro`）已登记为独立 P1 修复项。
 
 ### S3 深度休眠与本机 128 核心盘点（2027-01-01，实机 PASS，eMMC `0 0 0 0`）
 - [x] **S3 深度休眠待机与离电功耗实测 PASS**（`FluxOS` `0866f111`，`mem_sleep = s2idle [deep]`）：拔电跨度 `4h 17m 50s` 两次进出 S3 `success=2 / fail=0`（唤醒源 `IRQ 69, rk817`），内核唤醒 `0.530s–0.776s`、VOP2→DSI 恢复 `~0.480s`、TF 卡 `198 MHz` SDR104 重调谐与 Wi-Fi `aic8800D80` `~2.4s–2.6s` 自动重连正常；离电耗电首次 `100% → 98%`、第二次 `98% → 98%`（零掉电），音频/输入/ADB 均健康，eMMC 写入严格 `0 0 0 0`。
