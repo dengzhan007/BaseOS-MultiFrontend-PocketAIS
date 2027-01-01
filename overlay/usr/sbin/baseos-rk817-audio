@@ -33,10 +33,13 @@ find_hp_state_node() {
 	return 1
 }
 
+HP_NODE=""
 read_hp_state() {
-	node="$(find_hp_state_node 2>/dev/null || true)"
-	if [ -n "$node" ] && [ -r "$node" ]; then
-		cat "$node" 2>/dev/null || echo 0
+	if [ -z "$HP_NODE" ] || [ ! -r "$HP_NODE" ]; then
+		HP_NODE="$(find_hp_state_node 2>/dev/null || true)"
+	fi
+	if [ -n "$HP_NODE" ] && [ -r "$HP_NODE" ]; then
+		cat "$HP_NODE" 2>/dev/null || echo 0
 	else
 		echo 0
 	fi
@@ -103,11 +106,23 @@ get_current_path() {
 	fi
 }
 
-# Switch RK817 playback path with a lock-serialized, 3-stage anti-pop sequence:
-# On RK817 codec, changing 'Playback Path' resets hardware DAC gain to near-max
-# (HP=78%, SPK=99%) and produces a DC transient across coupling caps / external
-# PA (gpio-115 spk-con). Serializing callers via a lock dir prevents FluxUI and
-# `watch` from interleaving during rapid plug/unplug cycles.
+get_switch_state() {
+	s="$(amixer -c "$CARD" sget "$1" 2>/dev/null | sed -n 's/.*\[\(on\|off\)\].*/\1/p' | head -n 1)"
+	echo "${s:-unknown}"
+}
+
+# Switch RK817 playback path with a lock-serialized anti-pop sequence.
+# Real-hardware trace on Pocket AIS (RK3562 rockchip-rk817):
+#   - Kernel jack detect (rk817-sound) already flips Speaker/Headphone DAPM
+#     immediately on plug/unplug.
+#   - Changing 'Playback Path' between HP and SPK does not change analog routing
+#     registers (0x12..0x3a) when DAPM already flipped the switch; it only stomps
+#     DAC gain (0x31/0x32) to 78% (HP) / 99% (SPK) and forces a 210ms mute gap.
+#   - Fast path: clamp DAC to the target channel volume immediately (<5ms) and
+#     skip PA teardown whenever cur_path != OFF and switches already match.
+#   - Fallback (from OFF or mismatched switches): switch path while muted, wait
+#     150ms for DC settle, enable PA WHILE DAC=0% (-95dB) + 30ms bias settle,
+#     then soft-ramp DAC up in 4 steps (15ms each).
 LOCKDIR=/run/fluxos-rk817-audio.lock
 
 sleep_us() {
@@ -136,6 +151,22 @@ acquire_audio_lock() {
 
 release_audio_lock() {
 	rm -rf "$LOCKDIR" 2>/dev/null || :
+}
+
+ramp_dac_up() {
+	target="$1"
+	if [ "$target" -le 0 ] 2>/dev/null; then
+		amixer -c "$CARD" -q sset DAC 0% 2>/dev/null || :
+		return 0
+	fi
+	v1=$((target / 4))
+	v2=$((target / 2))
+	v3=$((target * 3 / 4))
+	for v in "$v1" "$v2" "$v3" "$target"; do
+		[ "$v" -gt 0 ] || continue
+		amixer -c "$CARD" -q sset DAC "${v}%" 2>/dev/null || :
+		[ "$v" -lt "$target" ] && sleep_us 15000
+	done
 }
 
 apply_path() {
@@ -169,6 +200,15 @@ apply_path() {
 			else
 				VOLUME="$VOLUME_HP"
 			fi
+			# Apply target DAC volume immediately before inspecting switches.
+			amixer -c "$CARD" -q sset DAC "${VOLUME_HP}%" 2>/dev/null || :
+			cur_path="$(get_current_path)"
+			cur_spk="$(get_switch_state Speaker)"
+			cur_hp="$(get_switch_state Headphone)"
+			if [ "$cur_path" != "OFF" ] && [ "$cur_hp" = "on" ] && [ "$cur_spk" = "off" ]; then
+				[ "$locked" = "1" ] && release_audio_lock
+				return 0
+			fi
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
@@ -180,9 +220,9 @@ apply_path() {
 				"sset DAC 0%" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 150000
-			amixer -c "$CARD" -q sset DAC "${VOLUME_HP}%" 2>/dev/null || :
-			sleep_us 20000
 			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
+			sleep_us 30000
+			ramp_dac_up "$VOLUME_HP"
 			;;
 		SPK|spk)
 			if [ -n "$parsed_vol" ]; then
@@ -191,6 +231,15 @@ apply_path() {
 				save_cfg
 			else
 				VOLUME="$VOLUME_SPK"
+			fi
+			# Clamp DAC to speaker volume immediately so unplug never blasts at HP level.
+			amixer -c "$CARD" -q sset DAC "${VOLUME_SPK}%" 2>/dev/null || :
+			cur_path="$(get_current_path)"
+			cur_spk="$(get_switch_state Speaker)"
+			cur_hp="$(get_switch_state Headphone)"
+			if [ "$cur_path" != "OFF" ] && [ "$cur_spk" = "on" ] && [ "$cur_hp" = "off" ]; then
+				[ "$locked" = "1" ] && release_audio_lock
+				return 0
 			fi
 			printf '%s\n' \
 				"sset Headphone off" \
@@ -203,9 +252,9 @@ apply_path() {
 				"sset DAC 0%" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 150000
-			amixer -c "$CARD" -q sset DAC "${VOLUME_SPK}%" 2>/dev/null || :
-			sleep_us 20000
 			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
+			sleep_us 30000
+			ramp_dac_up "$VOLUME_SPK"
 			;;
 		OFF|off)
 			printf '%s\n' \
@@ -315,11 +364,15 @@ do_watch() {
 	do_apply
 	while :; do
 		if command -v usleep >/dev/null 2>&1; then
-			usleep 250000 2>/dev/null || sleep 1
+			usleep 25000 2>/dev/null || sleep 1
 		else
 			sleep 1
 		fi
-		cur="$(read_hp_state)"
+		if [ -n "$HP_NODE" ] && [ -r "$HP_NODE" ]; then
+			read -r cur < "$HP_NODE" || cur="$last"
+		else
+			cur="$(read_hp_state)"
+		fi
 		if [ "$cur" != "$last" ]; then
 			last="$cur"
 			if [ "$cur" = "1" ]; then
@@ -327,10 +380,7 @@ do_watch() {
 			else
 				want=SPK
 			fi
-			# Skip if FluxUI already switched the playback path atomically.
-			if [ "$(get_current_path)" != "$want" ]; then
-				apply_path "$want"
-			fi
+			apply_path "$want"
 		fi
 	done
 }
