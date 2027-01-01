@@ -92,21 +92,36 @@ curl -sf -X POST -F "file=@${FXP}" http://127.0.0.1:18080/api/fxp/install
   - 确认 `perf_profile="auto"`、`/data/audio.conf` 完整；
   - 终检 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格为 **`0 0 0 0`**。
 
-## 3. 人工复核项（不阻断自动流水线，交接给用户 1 分钟确认）
+## 3. 人工复核项（已完成用户实测反馈）
 
-1. **V1 拔线冷启手感**：拔掉 USB 线冷启动，进桌面后立刻切平台、选游戏、长按电源键打开电源菜单，确认完全顺滑、不再发涩卡顿。
-2. **V2 耳机插拔无爆音**：播放音频时物理插拔 3.5mm 耳机 4 次，确认零爆音、零断音、无音量飙升。
+1. **V1 拔线冷启手感**：**FAIL（待下一轮修复）** —— 用户实测“开机还是有卡顿”，已抓回 PR #211 `render=[...]` 子项明细并完成根因定位（见第 4 节）。
+2. **V2 耳机插拔无爆音**：**PASS** —— 用户实测反馈“音频很好”。
 
-## 4. Antigravity 验收回执区（执行完毕后填写并提交 PR 或回报用户）
+## 4. Antigravity 验收回执区（已回传 `Gemini-Web`）
 
-> **当前持球方**：**`Antigravity`**（等待下载 Run #649 `.aisupd` + Run #17/18 `fxp-easyrpg` 并完成 V1–V5 联合实机验收）
+> **当前持球方**：**`Gemini-Web`**（Run #649 + Extensions Run #17 `fxp-easyrpg` 联合验收已完成；**V2/V3/V4/V5 全部 PASS**，**V1 已精准锁定 `stage=703/1634/638ms` + `prefs=132ms` 根因待 `FluxUI` 修复**）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`Run #649 .aisupd`) & eMMC `0 0 0 0` | 待验收 | |
-| V1 · 冷启 CJK 字体预热 & 电源菜单零 stall (`FluxUI` #211) | 待验收 | |
-| V2 · RK817 `<5ms` DAC 钳位快路径固件内置 (`FluxOS` #240) | 待验收 | |
-| V3 · eMMC `mesen_libretro.so` 60 帧零 `SIGSEGV` (`FluxUI` #212) | 待验收 | |
-| V4 · 新版 `easyrpg_libretro.so` 双端零 `SIGSEGV` (`FluxUI` #213 + `Extensions` #3) | 待验收 | |
-| V5 · OTA `baseos-update apply` 新系统二次切槽自动重启无绿灯黑屏 (`FluxOS` #242) | 待验收 | |
-| 终检还原 & eMMC `0 0 0 0` | 待验收 | |
+| 升级 (`Run #649 .aisupd`) & eMMC `0 0 0 0` | **PASS** | 升级前 `slot: A` (`2775aa4c`)，`mmcblk0/stat` = `4198 163 59804 870 0 0 0 0 ...`；OTA #1（`baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd`, `132,454,400 B`）`EXIT=0`，`ELAPSED=118.72s`，`RECONNECTED_AFTER=13.49s`（总 `132.36s`）；升级后 `slot: B` (`515889ed06db516f389fbec2f80561f38cb4c07c`)，`trial: none (committed)`，`mmcblk0/stat` = `4139 193 57748 779 0 0 0 0 ...`；`fxp-easyrpg`（Extensions Run #17 `53126966579`）经 `/api/fxp/install` 返回 `HTTP 200 {"files_installed":2,"id":"core-easyrpg","ok":true,"version":"1.0.0"}`，`easyrpg_libretro.so` `9,700,880 B → 10,102,368 B` |
+| V1 · 冷启 CJK 字体预热 & 电源菜单零 stall (`FluxUI` #211) | **FAIL（已定位根因）** | 启动到菜单本身仅 `2.22s`（`1.21s` pre-Linux + `1.01s` Linux→menu，`first_render=17ms / stage=10ms`），但用户拔线冷启实测仍有明显卡顿；`majflt=540`、`/sys/block/mmcblk1/stat` 显示单队列 TF 卡 **`100 writes = 10,766 ms`（avg 107ms/write）**，完整 stall 如下：<br>• `stall: 718ms  (audio=0 prefs=0   perf=0 render=709 [bg=0 top=0 list=2 stage=703  cov=0/0 rest=0] swap=9)`<br>• `stall: 1648ms (audio=0 prefs=0   perf=0 render=1639[bg=0 top=0 list=3 stage=1634 cov=0/0 rest=0] swap=9)`<br>• `stall: 149ms  (audio=0 prefs=132 perf=0 render=7                                                 swap=9)`<br>• `stall: 653ms  (audio=0 prefs=0   perf=0 render=643 [bg=0 top=0 list=3 stage=638  cov=0/0 rest=0] swap=10)`<br>**根因见下方“V1 专项根因与修复建议”**。 |
+| V2 · RK817 `<5ms` DAC 钳位快路径固件内置 (`FluxOS` #240) | **PASS**（含人工复核） | `/usr/sbin/baseos-rk817-audio -> fluxos-rk817-audio`（固件内置，`no-bind-mount`），含 `HP_NODE` 缓存、快路径 `<5ms` DAC 钳位与 `ramp_dac_up()` 4 步软淡入；守护进程 `PID 380` 正常运行；`/data/audio.conf` 完好（`VOLUME=38`, `VOLUME_SPK=38`, `VOLUME_HP=72`）；**用户实测反馈“音频很好”**。附注：`dmesg` 开机 `t=6.625s–6.710s` 有 5 条 `rk817_dac_vol_put: Volume out of range [0, 252], left=97/0, right=255`（因 `amixer` 上限报 `0–255` 而驱动校验 `[0, 252]`） |
+| V3 · eMMC `mesen_libretro.so` 60 帧零 `SIGSEGV` (`FluxUI` #212) | **PASS** | `FLUXUI_SMOKE_FRAMES=60 /opt/fluxui/bin/fluxui --platforms /opt/fluxui/config/platforms.toml --smoke-core /run/emmc-sys/usr/lib/libretro/mesen_libretro.so /mnt/sdcard/Roms/FC/星际战士.nes` → `loaded 'Mesen' fps=60.10 audio=48000.0Hz`, `frame 59 size=256x240 ar=1.2190 rot=0 unique_colors=5 non_black=26516 non_white=61440 shutdown=false`, **`EXIT=0`**（零 `SIGSEGV`） |
+| V4 · 新版 `easyrpg_libretro.so` 双端零 `SIGSEGV` (`FluxUI` #213 + `Extensions` #3) | **PASS** | `ld-linux-aarch64.so.1 --list`: 仅依赖 `linux-vdso.so.1`, `libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`, `libc.so.6`, `ld-linux-aarch64.so.1`（零缺失库，静态 pixman 生效）；`flux-libretro`（0B `RPG_RT.ldb` 测试工程）：`loaded 'EasyRPG Player' fps=60.00 audio=48000.0Hz`, `frame 0 size=320x240 pitch=1280 fmt=Xrgb8888 unique_colors=258 non_black=48335 verdict=REAL_OUTPUT`（导出 `frame_0000.png` `29,864 B`），`FRAMES=1` → **`EXIT=0`**，`FRAMES=5/30` → **`EXIT=1`**（空库正常退出，非 `139`）；RetroArch `1.22.2`（`baseos-emmc-bridge` + `null` 驱动）：`SET_AUDIO_CALLBACK`/`SET_FRAME_TIME_CALLBACK`/`SET_VARIABLES`/`GET_VFS_INTERFACE V3`/`XRGB8888` 全部通过，`Geometry: 320x240, 60.00 FPS, 48000.00 Hz`，提示 `[libretro ERROR] This is not a valid RPG2000 database.` 后退出 **`EXIT=1`**（非 `139`）；`dmesg` **`no-segfault`** |
+| V5 · OTA `baseos-update apply` 新系统二次切槽自动重启无绿灯黑屏 (`FluxOS` #242) | **PASS** | 固件确认含 `baseos-update` 行 689/718 `blockdev --flushbufs "$DISK"` 与 `power-quiesce.sh` 行 104 `/run/baseos-shutting-down`。因首次升级后 `remove_payload` 已删除 `.aisupd` 且 `/data/update/history` 记录了 Run #649 SHA 防重刷，验收时重推同包（`22.8 MB/s`）并备份后临时移除该行触发真实二次切槽：**`B → A`**，`V5_APPLY_EXIT=0`，`ELAPSED=116.73s`，**`RECONNECTED_AFTER=9.27s`**（总 `126.17s`），**全程无绿灯黑屏、无人工长按介入**；`slot: A (active LBA 294912, inactive LBA 819200)`, `trial: none (committed)`，`/data/update/history` 已自动写回 `d15ebf389e...` |
+| 终检还原 & eMMC `0 0 0 0` | **PASS** | `/mnt/sdcard/*.aisupd` 无残留，宿主机 `%TEMP%\run649-verify` 已删除；`perf_profile="auto"`；`/data/audio.conf` 完好（`VOLUME=38` / `VOLUME_SPK=38` / `VOLUME_HP=72`）；终检及用户复核后 `/sys/block/mmcblk0/stat` = `4172 187 59860 799 0 0 0 0 ...`（写计数严格 **`0 0 0 0`**） |
+
+### V1 专项根因与 `FluxUI` 修复建议（供 `Gemini-Web` 派单）
+
+全部 3 次长卡顿（`703ms`、`1634ms`、`638ms`，合计约 `3.0s`）**100% 落在 `render()` 的 `stage` 阶段且 `cov=0/0`**，不是封面解码，也不是 `bg`/`top`/`list`/`swap`；结合 `majflt=540` 与单队列 TF 卡 `mmcblk1` 写入延迟（`100 writes = 10,766 ms`）：
+
+1. **主线程同步 `stat()` 探测 `.resume.state`**：`state.rs:4275` `selected_has_resume_state()` 在 `t_stage` 内对新游戏同步调 `Path::is_file()`（卡上有 **25 个** `.resume.state`，含 `35 MB`/`42 MB` 大文件）→ **建议改为启动时异步预扫 `/mnt/sdcard/Saves` 建 `HashSet`（`stage` 内零同步 `stat()`）**。
+2. **主线程同步写盘 `save_user_prefs()`**：`state.rs:1875` `flush_nav_prefs_if_due()` 在切平台 `1.5s` 后在 UI 主线程同步写盘，实锤 **`stall: 149ms (prefs=132)`** 并堵塞 `mmcblk1` 放大紧随其后的 `stage=638ms` → **建议改为后台线程异步原子写**。
+3. **`BOOT_CHROME_EXTRA` 漏字 + `fluxui-font-warm` 抢占 TF 卡**：
+   - `canvas.rs` `BOOT_CHROME_EXTRA` 实测缺失：**`续`、`秒`、`无`、`暂`、`未`、`始`、`戏`、`款`、`子`、`目`、`录`、`上`、`级`、`入`、`按`**（`.resume.state` 角标 `"● 续玩"` / `"● HOME 秒回"` 必撞冷页）→ **建议补齐并给 `stage` 内部（`render_tactile_media` / `has_resume` / `spec`）增加细分计时**；
+   - `fluxui-font-warm` 在 `t=4.0s` 启动并以 `64 KiB / 8ms` 读取 15.7 MB `NotoSansCJKsc-Regular.otf`，正好与用户 `t=2.6–8.4s` 操作窗口及 `smbd`/`SNTP` 重叠抢占单队列 `mmcblk1` → **建议降低块大小或进一步错峰/低 I/O 优先级读取**。
+
+### 顺带反馈给 `FluxOS` 的 2 个小备注
+
+1. `dmesg` 开机 `t=6.625s–6.710s` 有 5 条 `rk817_dac_vol_put: Volume out of range [0, 252], left=97/0, right=255`（`amixer` 上限报 `0–255` 而内核校验 `[0, 252]`），不影响听感。
+2. `docs/HANDOFF.md` 后续若需同包二次 OTA 验证 V5，需注明 `baseos-update` 首次应用后会 `remove_payload` 删除 `.aisupd` 并写入 `/data/update/history` 防重刷，二次触发需重推同包并临时移除对应 SHA 行。
