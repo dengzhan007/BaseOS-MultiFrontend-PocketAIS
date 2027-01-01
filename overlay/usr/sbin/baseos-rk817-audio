@@ -103,9 +103,11 @@ get_current_path() {
 	fi
 }
 
-# Switch RK817 playback path and immediately re-apply target channel DAC volume.
-# On RK817 codec, changing 'Playback Path' resets hardware DAC gain to max (0 dB),
-# so DAC volume MUST always be restored right after switching to HP or SPK.
+# Switch RK817 playback path and immediately re-apply target channel DAC volume
+# in a single `amixer -s` batch to eliminate audible pops:
+# On RK817 codec, changing 'Playback Path' resets hardware DAC gain to near-max
+# (HP=78%, SPK=99%), so both amps MUST be muted first, DAC volume applied right
+# after switching 'Playback Path', and the target amp unmuted last.
 apply_path() {
 	command -v amixer >/dev/null 2>&1 || return 0
 	target="$1"
@@ -135,10 +137,13 @@ apply_path() {
 			else
 				VOLUME="$VOLUME_HP"
 			fi
-			amixer -c "$CARD" -q sset 'Playback Path' HP 2>/dev/null || :
-			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
-			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
-			apply_volume "$VOLUME_HP"
+			printf '%s\n' \
+				"sset Speaker off" \
+				"sset Headphone off" \
+				"sset 'Playback Path' HP" \
+				"sset DAC ${VOLUME_HP}%" \
+				"sset Headphone on" \
+				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			;;
 		SPK|spk)
 			if [ -n "$parsed_vol" ]; then
@@ -148,15 +153,20 @@ apply_path() {
 			else
 				VOLUME="$VOLUME_SPK"
 			fi
-			amixer -c "$CARD" -q sset 'Playback Path' SPK 2>/dev/null || :
-			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
-			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
-			apply_volume "$VOLUME_SPK"
+			printf '%s\n' \
+				"sset Headphone off" \
+				"sset Speaker off" \
+				"sset 'Playback Path' SPK" \
+				"sset DAC ${VOLUME_SPK}%" \
+				"sset Speaker on" \
+				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			;;
 		OFF|off)
-			amixer -c "$CARD" -q sset Headphone off 2>/dev/null || :
-			amixer -c "$CARD" -q sset Speaker off 2>/dev/null || :
-			amixer -c "$CARD" -q sset 'Playback Path' OFF 2>/dev/null || :
+			printf '%s\n' \
+				"sset Headphone off" \
+				"sset Speaker off" \
+				"sset 'Playback Path' OFF" \
+				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			;;
 	esac
 }
