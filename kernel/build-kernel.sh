@@ -150,8 +150,8 @@ if not ret_matches:
 last_ret = ret_matches[-1]
 indent = last_ret.group(1) or "\t"
 inject = (
-    f"{indent}/* FluxOS Pocket AIS: full 180ms vcc_sd discharge + 3.3V restore on warm reboot */\n"
-    f"{indent}msleep(180);\n"
+    f"{indent}/* FluxOS Pocket AIS: full 250ms vcc_sd discharge + 3.3V restore on warm reboot */\n"
+    f"{indent}msleep(250);\n"
     f"{indent}if (system_state == SYSTEM_RESTART) {{\n"
     f"{indent}\tif (!IS_ERR_OR_NULL({host_var}->supply.vqmmc)) {{\n"
     f"{indent}\t\tif (regulator_set_voltage({host_var}->supply.vqmmc, 3300000, 3300000) < 0)\n"
@@ -167,7 +167,7 @@ inject = (
     f"{indent}\t\t\t\t;\n"
     f"{indent}\t\t}}\n"
     f"{indent}\t}}\n"
-    f"{indent}\tmsleep(20);\n"
+    f"{indent}\tmsleep(50);\n"
     f"{indent}}}\n"
 )
 
