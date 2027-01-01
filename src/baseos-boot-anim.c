@@ -420,8 +420,8 @@ static int normalise_rotation(int rot) {
 }
 
 static int panel_rotation(void) {
-	static const char key[] = "BASEOS_PANEL_ROTATION_CCW=";
-	FILE *fp = fopen("/etc/baseos-release", "r");
+	static const char key[] = "FLUXOS_PANEL_ROTATION_CCW=";
+	FILE *fp = fopen("/etc/fluxos-release", "r");
 	if (!fp)
 		return 0;
 	char line[160];
