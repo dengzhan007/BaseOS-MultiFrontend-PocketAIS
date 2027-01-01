@@ -10,7 +10,7 @@ LOCALTIME_LINK="${BASEOS_LOCALTIME_LINK:-/run/localtime}"
 TIMEZONE_STATE_FILE="$DATA_DIR/timezone"
 NTP_STATE_FILE="${BASEOS_NTP_STATE_FILE:-$DATA_DIR/ntp-enabled}"
 NTP_SYNC_FILE="${BASEOS_NTP_SYNC_FILE:-/run/baseos-ntp-synchronized}"
-NTP_HELPER="${BASEOS_NTP_HELPER:-/usr/sbin/baseos-ntp}"
+NTP_HELPER="${BASEOS_NTP_HELPER:-/usr/sbin/fluxos-ntp}"
 NTP_LOG="${BASEOS_NTP_LOG:-/var/log/baseos-ntp.log}"
 DEFAULT_TIMEZONE="Etc/UTC"
 
