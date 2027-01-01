@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ e56b913b`（Run #630 slot `A` `committed`）+ `dengzhan007/FluxUI` `main @ 7294ce79`（Run #843）+ `dengzhan007/FluxOS-Extensions` `main @ e9878ff9`（PR #1 已合入）
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #640（`2775aa4c` slot `A` `committed`）& PR #240 + `dengzhan007/FluxUI` PR #211（`0b6e187`）/ PR #212 + `dengzhan007/FluxOS-Extensions` Batch 2
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,8 +14,8 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **拔出 3.5mm 耳机瞬间外放爆音修复（`FluxOS` `fix/rk817-atomic-amixer-and-todo-sync`）**：`baseos-rk817-audio` `apply_path()` 改为单进程 `amixer -c 0 -q -s` 批处理，严格按「先关双功放 → 切 `Playback Path` → 设目标 `DAC %` → 最后开目标功放」顺序执行，消除切通路时硬件 DAC 瞬时复位至 `99%`（`+57 dB`）引发的爆音；合入刷机后物理插拔耳机复验。
-- [ ] **刚开机瞬间按键偶发轻卡顿修复（`FluxUI` `fix/async-menu-perf-and-boot-audio-resync`）**：将主循环 `MenuDynamic ↔ MenuAnim` 性能档位 `sysfs` 写入移入常驻单工作线程（合并最新请求、主线程 0ms 阻塞），并将 `boot_audio_rx` 切平台/主题后的重同步改为后台线程加载，消除 `<250ms` 掉帧卡顿；合入刷机后冷启首按复验。
+- [ ] **离电冷启首帧 CJK 缺字卡顿修复（`FluxUI` PR #211 `0b6e187`，已合入）**：Run #640 实机 DMC `798 MHz` 锁频（`FluxUI` PR #210 + `FluxOS` PR #238）已验证生效，但离电冷启首按捕获到 `NotoSansCJKsc-Regular.otf`（15.7 MB mmap）缺字 + `12s` 延迟预热导致的 `829ms` 主线程阻塞；PR #211 已补齐启动期菜单高频 CJK 字形预热、将 `fluxui-font-warm` 提前至 `4s` 并增加 `stall:` 细粒度打点，待下一轮 `FluxOS` `main` 构建刷机离电冷启复验。
+- [ ] **P1 · `mesen_libretro.so` 在 `flux-libretro` 下段错误（`RC=139`）兼容修复（`FluxUI` PR #212）**：定位根因为 `core.rs` 在 `retro_init()` 前调用 `retro_set_video_refresh`/`retro_set_audio_*`/`retro_set_input_*` 导致 Mesen 空指针解引用 `_console`/`_keyManager`，且缺少 `RETRO_ENVIRONMENT_SET_CONTROLLER_INFO (35)`；PR #212 已按 libretro 规范调整初始化顺序并补充该环境回调，待下一轮刷机与 V1/V2 联合验收（验收通过前 NES 暂维持 `fceumm` 默认核心）。
 - [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
@@ -25,14 +25,13 @@
 
 ### P0 / P1 · 实机冒烟与人工验收新发现跟进（2027-01-01）
 - [ ] **P1 · `easyrpg_libretro.so` `.fxp` 段错误（`RC=139`）根因排查与修复（`FluxOS-Extensions` 后续 PR）**：实机 `ELF64 AArch64` 与基础库 `NEEDED` 校验均通过，但在 `flux-libretro` 加载阶段与 RetroArch `1.22.2`（打印 `320x240, 60.00 FPS, 48000Hz` 后运行/退出）均触发 `SIGSEGV`，需定位静态 `libpixman-1`/`liblcf` 或 C++ 初始化/TLS 根因并修复重编。
-- [ ] **P1 · `mesen_libretro.so` 在 `flux-libretro` 下段错误（`RC=139`）兼容修复（`FluxUI`）**：eMMC 版 `mesen_libretro.so` 在 RetroArch `1.22.2` 正常出 60 帧，在 `flux-libretro` 遇 `unhandled env cmd=35 (0x23)`（`RETRO_ENVIRONMENT_SET_CONTROLLER_INFO`）后段错误；修复前 NES 继续保持 `fceumm` 为默认核心。
 - [ ] **P1 · OTA `baseos-update apply` 末尾自动重启偶发绿灯黑屏排查（`FluxOS`）**：写入与校验 Slot A 正常（43s），自动重启阶段偶发绿灯常亮黑屏，人工断电重开后可正常启动并 `committed`（后续 `baseos-reboot` 正常），需排查 OTA 自动重启与 PMIC/SD 放电时序。
 
-### P1 · 核心扩展生态 Batch 2（基于 2027-01-01 实机 128 核心盘点）
-- [ ] **收编 TF 卡现有 4 个散落核心为正式 `.fxp` 扩展包**：将 `/mnt/sdcard/Cores` 现有的 `mupen64plus_next`（GLES3/GLES2 版，覆盖 eMMC 不适合 Mali-G52 的 `2.8-Vulkan`）、`fbneo`（新版）、`ppsspp_libretro`（eMMC 缺 libretro 版）、`yabasanshiro`（新版）纳入 `FluxOS-Extensions` 统一维护与回滚（注意：`parallel_n64` TF 卡 `1.0` 比 eMMC `2.0-rc2` 旧，暂不覆盖；SFC 因原厂 `snes9x` 1.63 进程内黑屏继续保持 `snes9x2010`）。
+### P2 · 核心扩展生态按需维护
 - [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
 
 ### P3 · 中远期加分项
+- [ ] **（硬件/BL31 阻塞）RK3562 `2.16 / 2.21 GHz` 超频解锁**：`FluxUI` PR #210 已隐藏超频入口并保持 `2.016 GHz`（满频）上限（底层代码保留），待未来出现支持 `>2.016 GHz` 的 RK3562 BL31 固件或内核直写 CRU 时钟驱动后再开放。
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
 - [ ] **切换 `boot_fit` 独立分区与可选 SPL Falcon Mode（系统调试定型后）**：`PARTLABEL=` 去硬编码已在 Run #454 实机验证；待底层定型后再切为 `uboot` / `boot(FIT)` / `rootfs` 独立分区并适配 Web OTA，评估联动 AISOS 方案 C 与 SPL Falcon Mode。
 - [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：当前冷启 `1239–1245ms` / `3.25–3.28s`（Run #454 断电重开 `2.01–2.06s`）；若后续还需压榨，可排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
@@ -40,6 +39,11 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #640（`2775aa4c`）+ PR #237–#240 + FluxUI PR #209–#210 联合实机验收批次（2027-01-01，eMMC `0 0 0 0`）
+- [x] **拔出/插入 3.5mm 耳机外放爆音与切换断音彻底修复（8/8 实机 PASS）**（`FluxOS` PR #237 + PR #240）：移除冗余 `'Playback Path'` 写入导致的硬件 DAC 瞬时拉升与 `210ms` 断音，改为 `<5ms` DAC 瞬时钳位快路径 + 静音 4 步软斜坡兜底 + `25ms` 轮询；实机 4 轮（8/8 次）插拔零爆音、零断音、零音量跳变。
+- [x] **DMC `798 MHz` 锁频防菜单/开机抖动、「满频」更名与超频 UI 隐藏（Run #640 V1/V4 PASS）**（`FluxUI` PR #209/#210 + `FluxOS` PR #238）：`baseos-init` 早期 + `MenuAnim` 固定 `798 MHz`、`MenuDynamic` `≥528 MHz`、`boot-dvfs` 串行化，150s 总频切降至 `21` 次且零 `Request 780000000` 报错，空闲 35s 正常回落；最高性能档更名「满频」，掌机与 Web 端隐藏超频开关（`OVERCLOCK_UI_ENABLED = false`），实机上限 `2016000 kHz`、SoC `51.2°C`、eMMC `0 0 0 0`。（离电冷启首按缺字卡顿已由 `FluxUI` PR #211 跟进待复验。）
+- [x] **核心扩展生态 Batch 2（4 个 TF 核心 `.fxp` 化）与 Web 平台默认核心 / `.fxp` `guide` 优先级验收 PASS（Run #640 V3）**（`FluxOS-Extensions` Batch 2 + `FluxUI` PR #209）：`/mnt/sdcard/Cores` 散落的 `mupen64plus_next`、`fbneo`、`ppsspp_libretro`、`yabasanshiro` 正式收编为 `.fxp`；`/api/cores` 返回 100% 一致，`.fxp` `guide` 优先级与 Web 平台默认核心切换均实机生效。
 
 ### Run #630 + Run #843 + 扩展中心 & 14 核心实机冒烟验收批次（2027-01-01，eMMC `0 0 0 0`）
 - [x] **Run #630（`e56b913b` Slot A `committed`）+ Run #843（`7294ce79`）双层对齐与冷启零回退 PASS**：`/opt/fluxui/bin/fluxui` SHA-256（`2eae4d8c...`）一致、`/data/fluxui-override/` 为空；三次冷启稳态 `0.95s` Linux-to-menu / `2.15s` 总耗时（`FluxUI total = 1317–1322ms`、`DynamicBgShader = 3ms cache=hit`），零 `stall`/`panic`/`error`，全程 8+ 检查点 eMMC `0 0 0 0`。
