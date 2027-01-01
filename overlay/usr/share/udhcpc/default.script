@@ -2,7 +2,7 @@
 # udhcpc event script (busybox). resolv.conf lives in /run (rootfs is RO);
 # /etc/resolv.conf is a baked symlink to /run/resolv.conf.
 RESOLV="${BASEOS_DHCP_RESOLV_CONF:-/run/resolv.conf}"
-MDNS="${BASEOS_MDNS_HELPER:-/usr/sbin/baseos-mdns}"
+MDNS="${BASEOS_MDNS_HELPER:-/usr/sbin/fluxos-mdns}"
 
 case "$1" in
 	deconfig)
