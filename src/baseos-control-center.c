@@ -33,9 +33,9 @@
 #define CATALOG "/run/baseos-frontend-catalog"
 #define SELECTION "/run/baseos-frontend-selection"
 #define MANAGER "/usr/sbin/baseos-frontend-manager"
-#define CONFIG_SAVE "/usr/sbin/baseos-config-save"
-#define FONT "/usr/share/baseos/boot.ttf"
-#define CJK_FONT "/usr/share/baseos/boot-cjk.ttc"
+#define CONFIG_SAVE "/usr/sbin/fluxos-config-save"
+#define FONT "/usr/share/fluxos/boot.ttf"
+#define CJK_FONT "/usr/share/fluxos/boot-cjk.ttc"
 #define TEST_AXIS_LX_NEG BASEOS_TEST_AXIS_LX_NEG
 #define TEST_AXIS_LX_POS BASEOS_TEST_AXIS_LX_POS
 #define TEST_AXIS_LY_NEG BASEOS_TEST_AXIS_LY_NEG
@@ -455,7 +455,7 @@ static int boot_selector_held(const char *override_keys)
     if (override_keys && *override_keys) {
         snprintf(key_spec, sizeof(key_spec), "%s", override_keys);
     } else {
-        FILE *cfp = fopen("/run/baseos.conf", "r");
+        FILE *cfp = fopen("/run/fluxos.conf", "r");
         if (cfp) {
             char line[256];
             while (fgets(line, sizeof(line), cfp)) {
@@ -536,14 +536,14 @@ static uint32_t colour(uint8_t r, uint8_t g, uint8_t b)
 }
 
 static int panel_rot_ccw = 0;
-static char header_brand[72] = "BASEOS / POCKET AIS";
+static char header_brand[72] = "FLUXOS / POCKET AIS";
 static char diag_subtitle[72] = "BaseOS / Pocket AIS";
 static char diag_device_en[96] = "AISLPC Pocket AIS / Rockchip RK3562";
 static char diag_device_zh[96] = "AISLPC Pocket AIS / 瑞芯微 RK3562";
 
 static void load_device_identity(void)
 {
-    FILE *fp = fopen("/etc/baseos-release", "r");
+    FILE *fp = fopen("/etc/fluxos-release", "r");
     if (!fp) return;
     char line[256];
     char model[48] = "";
@@ -552,10 +552,10 @@ static void load_device_identity(void)
         size_t len = strlen(line);
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
             line[--len] = '\0';
-        if (strncmp(line, "BASEOS_PANEL_ROTATION_CCW=", 26) == 0) {
+        if (strncmp(line, "FLUXOS_PANEL_ROTATION_CCW=", 26) == 0) {
             int r = atoi(line + 26);
             if (r == 0 || r == 90 || r == 180 || r == 270) panel_rot_ccw = r;
-        } else if (strncmp(line, "BASEOS_MODEL=", 13) == 0) {
+        } else if (strncmp(line, "FLUXOS_MODEL=", 13) == 0) {
             const char *v = line + 13;
             if (*v == '"') v++;
             size_t n = strlen(v);
@@ -563,7 +563,7 @@ static void load_device_identity(void)
             if (n >= sizeof(model)) n = sizeof(model) - 1;
             memcpy(model, v, n);
             model[n] = '\0';
-        } else if (strncmp(line, "BASEOS_SOC=", 11) == 0) {
+        } else if (strncmp(line, "FLUXOS_SOC=", 11) == 0) {
             snprintf(soc, sizeof(soc), "%s", line + 11);
         }
     }
@@ -574,7 +574,7 @@ static void load_device_identity(void)
         for (i = 0; model[i] && i + 1 < sizeof(upper); ++i)
             upper[i] = (model[i] >= 'a' && model[i] <= 'z') ? (char)(model[i] - 32) : model[i];
         upper[i] = '\0';
-        snprintf(header_brand, sizeof(header_brand), "BASEOS / %s", upper);
+        snprintf(header_brand, sizeof(header_brand), "FLUXOS / %s", upper);
         snprintf(diag_subtitle, sizeof(diag_subtitle), "BaseOS / %s", model);
         if (strcmp(soc, "h700") == 0) {
             snprintf(diag_device_en, sizeof(diag_device_en), "Anbernic %s / Allwinner H700", model);
@@ -790,7 +790,7 @@ static void read_field(char **fields, int n, int index, char *dst, size_t cap)
 
 static void load_current_default(void)
 {
-    FILE *fp = fopen("/run/baseos.conf", "r");
+    FILE *fp = fopen("/run/fluxos.conf", "r");
     char line[256];
     snprintf(current_default_id, sizeof(current_default_id), "auto");
     snprintf(current_selector_key, sizeof(current_selector_key), "L1,R1");
@@ -1438,8 +1438,8 @@ static void render_confirm(void)
     (void)h;
 }
 
-#define EMMC_ROMS_HOOK "/usr/sbin/baseos-emmc-roms-hook"
-#define EMMC_PROMPT_PENDING "/run/baseos-emmc-roms-prompt-pending"
+#define EMMC_ROMS_HOOK "/usr/sbin/fluxos-emmc-roms-hook"
+#define EMMC_PROMPT_PENDING "/run/fluxos-emmc-roms-prompt-pending"
 
 static int emmc_hook_state = -1;
 
@@ -2378,16 +2378,16 @@ static void handle_diagnostics_key(int key)
 
 static void detect_key_layout(void)
 {
-    FILE *fp = fopen("/etc/baseos-release", "r");
+    FILE *fp = fopen("/etc/fluxos-release", "r");
     char line[160];
     if (!fp) return;
     while (fgets(line, sizeof(line), fp)) {
         line[strcspn(line, "\r\n")] = 0;
-        if (strncmp(line, "BASEOS_PLATFORM=", 16) == 0) {
+        if (strncmp(line, "FLUXOS_PLATFORM=", 16) == 0) {
             h700_keys = strcmp(line + 16, "h700") == 0;
             break;
         }
-        if (strncmp(line, "BASEOS_SOC=", 11) == 0) {
+        if (strncmp(line, "FLUXOS_SOC=", 11) == 0) {
             h700_keys = strcmp(line + 11, "h700") == 0;
             break;
         }
