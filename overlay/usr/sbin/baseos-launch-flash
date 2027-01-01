@@ -24,7 +24,7 @@ elif [ -d /mnt/sdcard ]; then
 else
   TF_ROOT=/mnt/mmc
 fi
-BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/fluxos-emmc-bridge}"
 
 if [ ! -f "$SWF" ]; then
   if [ -f "$TF_ROOT/Roms/flash/$SWF" ]; then
