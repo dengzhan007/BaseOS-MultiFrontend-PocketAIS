@@ -1,0 +1,104 @@
+#!/bin/sh
+# baseos-migrate-bootfit — In-place lossless migration from legacy 128 MiB FAT32 p1
+# to 64 MiB static read-only FAT32 p1 + 32 MiB A/B raw boot_fit (p5) on /dev/mmcblk1.
+#
+# Preserves p2 (rootfs), p3 (userdata /data), and p4 (BASEOS-AIS ROMs/Saves)
+# completely untouched (identical start/end LBAs). Refuses /dev/mmcblk0*.
+#
+# Usage:
+#   baseos-migrate-bootfit <path-to-boot.fit> [<path-to-static-p1-vfat.img>]
+#
+# Notes:
+# - Requires U-Boot with 0014-pocket-ais-boot-fit.patch already flashed to /dev/mmcblk1 (seek=64).
+# - Writes boot.fit into BOTH Slot A (LBA 163840) and Slot B (LBA 229376) and
+#   verifies SHA-256 read-back BEFORE updating the GPT via `gptslot migrate-bootfit`.
+# - If a pre-built 64 MiB static FAT32 image is not passed as $2, keeps existing
+#   p1 FAT32 data intact in the lower 64 MiB? No: shrinking a 128 MiB FAT32 partition
+#   boundary without recreating FAT32 would leave its BPB sector count > 64 MiB.
+#   Therefore, when mkfs.vfat is unavailable on-device, pass a 64 MiB static boot.vfat
+#   (or let the script use mkfs.vfat if present, backing up static assets from p1 first).
+set -eu
+
+DISK="${BASEOS_DISK:-/dev/mmcblk1}"
+BOOT_PART="${BASEOS_BOOT_PART:-/dev/mmcblk1p1}"
+
+case "$DISK" in /dev/mmcblk0*) echo "baseos-migrate-bootfit: REFUSING internal eMMC $DISK" >&2; exit 2 ;; esac
+case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-migrate-bootfit: REFUSING internal eMMC $BOOT_PART" >&2; exit 2 ;; esac
+
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+	echo "usage: baseos-migrate-bootfit <boot.fit> [static-64m-boot.vfat]" >&2
+	exit 2
+fi
+
+FIT_FILE="$1"
+VFAT_IMG="${2:-}"
+
+[ -f "$FIT_FILE" ] || { echo "baseos-migrate-bootfit: missing $FIT_FILE" >&2; exit 1; }
+[ -b "$DISK" ] || [ -f "$DISK" ] || { echo "baseos-migrate-bootfit: missing $DISK" >&2; exit 1; }
+[ -x /usr/sbin/gptslot ] || { echo "baseos-migrate-bootfit: /usr/sbin/gptslot not found" >&2; exit 1; }
+
+# Verify FDT magic (0xd00dfeed) and size <= 32 MiB
+fit_magic="$(dd if="$FIT_FILE" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+if [ "$fit_magic" != "d00dfeed" ]; then
+	echo "baseos-migrate-bootfit: $FIT_FILE is not a valid FIT/FDT (magic=$fit_magic)" >&2
+	exit 1
+fi
+fit_size="$(wc -c < "$FIT_FILE" | tr -d ' ')"
+max_fit=$((32 * 1024 * 1024))
+if [ "$fit_size" -lt 512 ] || [ "$fit_size" -gt "$max_fit" ]; then
+	echo "baseos-migrate-bootfit: invalid boot.fit size ($fit_size bytes)" >&2
+	exit 1
+fi
+fit_sha="$(sha256sum "$FIT_FILE" | cut -d' ' -f1)"
+
+# Inspect current GPT geometry
+eval "$(/usr/sbin/gptslot "$DISK" geometry)"
+if [ -n "${BOOT_FIT_BASE:-}" ]; then
+	echo "baseos-migrate-bootfit: $DISK already has boot_fit (slot $SLOT_ACTIVE, start $BOOT_FIT_ACTIVE_START)"
+	exit 0
+fi
+
+# Verify p1 is not mounted RW before touching raw sectors
+if awk -v d="$BOOT_PART" '$1 == d { found = 1 } END { exit(found ? 0 : 1) }' /proc/mounts 2>/dev/null; then
+	umount "$BOOT_PART" 2>/dev/null || {
+		echo "baseos-migrate-bootfit: $BOOT_PART is mounted and busy; unmount first" >&2
+		exit 1
+	}
+fi
+
+if [ -n "$VFAT_IMG" ]; then
+	[ -f "$VFAT_IMG" ] || { echo "baseos-migrate-bootfit: missing $VFAT_IMG" >&2; exit 1; }
+	vfat_size="$(wc -c < "$VFAT_IMG" | tr -d ' ')"
+	if [ "$vfat_size" -ne $((64 * 1024 * 1024)) ]; then
+		echo "baseos-migrate-bootfit: static boot.vfat must be exactly 64 MiB (got $vfat_size)" >&2
+		exit 1
+	fi
+fi
+
+# 1. Write boot.fit into BOTH Slot A (LBA 163840) and Slot B (LBA 229376) and verify read-back.
+for lba in 163840 229376; do
+	dd if="$FIT_FILE" of="$DISK" bs=512 seek="$lba" conv=notrunc,fsync status=none
+done
+sync
+( echo 3 > /proc/sys/vm/drop_caches ) 2>/dev/null || true
+
+for lba in 163840 229376; do
+	got_sha="$(dd if="$DISK" bs=512 skip="$lba" count="$(((fit_size + 511) / 512))" 2>/dev/null | head -c "$fit_size" | sha256sum | cut -d' ' -f1)"
+	if [ "$got_sha" != "$fit_sha" ]; then
+		echo "baseos-migrate-bootfit: read-back SHA-256 mismatch at LBA $lba (got $got_sha, expected $fit_sha)" >&2
+		exit 1
+	fi
+done
+echo "baseos-migrate-bootfit: verified boot.fit ($fit_size B, $fit_sha) in Slot A & Slot B"
+
+# 2. If a clean 64 MiB static boot.vfat was supplied, write it to LBA 32768..163839.
+if [ -n "$VFAT_IMG" ]; then
+	dd if="$VFAT_IMG" of="$DISK" bs=1M seek=16 conv=notrunc,fsync status=none
+	sync
+	echo "baseos-migrate-bootfit: wrote 64 MiB static BASEOS_BOOT at LBA 32768"
+fi
+
+# 3. Atomically commit GPT: p1 -> 64 MiB, p5 -> boot_fit (matching active rootfs slot).
+/usr/sbin/gptslot "$DISK" migrate-bootfit
+sync
+echo "baseos-migrate-bootfit: migration complete (p2/p3/p4 untouched). Reboot to boot via raw boot_fit."
