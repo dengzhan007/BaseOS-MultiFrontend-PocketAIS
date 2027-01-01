@@ -127,6 +127,15 @@ power_quiesce() {
 		# Stop joystick LED in parallel with mount holders so LED turns off cleanly with screen.
 		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
 		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
+		# Stop FluxUI cleanly first so DRM/KMS/Mali-G52 is never mid-frame on reboot -f.
+		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && pidof fluxui >/dev/null 2>&1; then
+			killall -TERM fluxui 2>/dev/null || :
+			ui_wait=0
+			while [ "$ui_wait" -lt 8 ] && pidof fluxui >/dev/null 2>&1; do
+				sleep 0.1 2>/dev/null || break
+				ui_wait=$((ui_wait + 1))
+			done
+		fi
 		power_stop_holders
 		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
 		# Wait briefly (up to 0.6s) for baseos-ledd to complete crisp power-off
@@ -224,7 +233,11 @@ power_quiesce() {
 		done
 		"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
-			sleep 0.25 2>/dev/null || :
+			# Flush TF card (mmcblk1 only, NEVER mmcblk0) block buffers after FAT32 dirty-bit clear.
+			if command -v blockdev >/dev/null 2>&1 && [ -b /dev/mmcblk1 ]; then
+				blockdev --flushbufs /dev/mmcblk1 2>/dev/null || :
+			fi
+			sleep 0.5 2>/dev/null || :
 		fi
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
