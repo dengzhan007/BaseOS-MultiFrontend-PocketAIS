@@ -5,10 +5,10 @@
 set -eu
 
 SYS=/sys/kernel/fluxos_panel
-CONF=/data/baseos/panel-refresh.conf
+CONF=/data/fluxos/panel-refresh.conf
 
 if [ ! -d "$SYS" ]; then
-	echo "baseos-refresh-calibrate: $SYS not present" >&2
+	echo "fluxos-refresh-calibrate: $SYS not present" >&2
 	exit 1
 fi
 
@@ -86,7 +86,7 @@ echo "  Observed stable range: ${best_min} .. ${best_max} mHz"
 echo "  Safe limits (+/-300 mHz margin): ${safe_min} .. ${safe_max} mHz"
 
 /bin/mount -o remount,rw,noatime /data 2>/dev/null || :
-mkdir -p /data/baseos
+mkdir -p /data/fluxos
 cat > "$CONF" <<EOF
 SAFE_MIN_MHZ=${safe_min}
 SAFE_MAX_MHZ=${safe_max}

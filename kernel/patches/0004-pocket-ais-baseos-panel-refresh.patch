@@ -1,12 +1,12 @@
 From: FluxOS Pocket AIS <noreply@fluxos.local>
-Subject: [PATCH 4/4] drm/rockchip: add /sys/kernel/baseos_panel realtime refresh-rate control via exclusive VPLL
+Subject: [PATCH 4/4] drm/rockchip: add /sys/kernel/fluxos_panel realtime refresh-rate control via exclusive VPLL
 
 Pocket AIS (RK3562) drives its 4.5" 1024x768 4-lane MIPI-DSI panel from
 VOP2 Video Port 0 with dclk_vop (61.000 MHz, stock 59.851 Hz, HT=1274,
 VT=800) sourced exclusively from pll_vpll (610.000 MHz, /10 divider),
 while the MIPI-DSI PHY runs independently from xin24m / gpll.
 
-Add baseos_panel_refresh.c exposing the standardized /sys/kernel/baseos_panel/
+Add baseos_panel_refresh.c exposing the standardized /sys/kernel/fluxos_panel/
 mHz sysfs ABI:
   - refresh_mhz, stock_mhz, safe_min_mhz, safe_max_mhz, allow_unsafe,
     revert_ms (7s default dead-man's-switch auto-revert), reset, info
@@ -64,9 +64,9 @@ mHz sysfs ABI:
 @@ -0,0 +1,572 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ * FluxOS / BaseOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
++ * FluxOS RK3562 realtime panel refresh-rate control via exclusive VPLL.
 + *
-+ * Exposes /sys/kernel/baseos_panel/ with millihertz (mHz) precision, a kernel
++ * Exposes /sys/kernel/fluxos_panel/ with millihertz (mHz) precision, a kernel
 + * dead-man's-switch auto-revert timer (revert_ms, default 7000 ms), and
 + * automatic stock-rate restoration on S3 suspend and reboot.
 + *
@@ -278,7 +278,7 @@ mHz sysfs ABI:
 +	mutex_unlock(&g_panel.lock);
 +
 +	if (should_revert && stock_vpll) {
-+		pr_info("baseos_panel: auto-reverting refresh rate to stock %u mHz\n",
++		pr_info("fluxos_panel: auto-reverting refresh rate to stock %u mHz\n",
 +			stock_mhz);
 +		panel_apply_rate(stock_dclk, stock_vpll, true);
 +	}
@@ -582,7 +582,7 @@ mHz sysfs ABI:
 +	}
 +	pname = __clk_get_name(parent);
 +	if (!pname || !strstr(pname, "vpll")) {
-+		pr_info("baseos_panel: skipping bind (dclk parent '%s' is not vpll)\n",
++		pr_info("fluxos_panel: skipping bind (dclk parent '%s' is not vpll)\n",
 +			pname ? pname : "unknown");
 +		mutex_unlock(&g_panel.lock);
 +		return;
@@ -615,7 +615,7 @@ mHz sysfs ABI:
 +
 +	g_panel.kobj = kobject_create_and_add("fluxos_panel", kernel_kobj);
 +	if (!g_panel.kobj || sysfs_create_group(g_panel.kobj, &baseos_panel_attr_group)) {
-+		pr_err("baseos_panel: failed to create /sys/kernel/baseos_panel sysfs\n");
++		pr_err("fluxos_panel: failed to create /sys/kernel/fluxos_panel sysfs\n");
 +		if (g_panel.kobj) {
 +			kobject_put(g_panel.kobj);
 +			g_panel.kobj = NULL;
@@ -630,7 +630,7 @@ mHz sysfs ABI:
 +	register_reboot_notifier(&g_panel.reboot_nb);
 +
 +	WRITE_ONCE(g_panel.bound, true);
-+	pr_info("baseos_panel: bound %ux%u (%llu px), stock=%u mHz (dclk=%lu Hz, %s=%lu Hz, div=%u)\n",
++	pr_info("fluxos_panel: bound %ux%u (%llu px), stock=%u mHz (dclk=%lu Hz, %s=%lu Hz, div=%u)\n",
 +		htotal, vtotal, pixels, g_panel.stock_mhz, dclk_hz, pname, vpll_hz, div);
 +	mutex_unlock(&g_panel.lock);
 +}

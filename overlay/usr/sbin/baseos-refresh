@@ -1,5 +1,5 @@
 #!/bin/sh
-# FluxOS RK3562 realtime panel refresh-rate CLI (/sys/kernel/baseos_panel/).
+# FluxOS RK3562 realtime panel refresh-rate CLI (/sys/kernel/fluxos_panel/).
 set -eu
 
 SYS=/sys/kernel/fluxos_panel
@@ -7,10 +7,10 @@ SYS=/sys/kernel/fluxos_panel
 usage() {
 	cat <<'EOF'
 Usage:
-  baseos-refresh status|info
-  baseos-refresh set <preset|Hz|mHz> [--confirm] [--unsafe] [--revert-ms N]
-  baseos-refresh confirm
-  baseos-refresh reset
+  fluxos-refresh status|info
+  fluxos-refresh set <preset|Hz|mHz> [--confirm] [--unsafe] [--revert-ms N]
+  fluxos-refresh confirm
+  fluxos-refresh reset
 
 Presets:
   stock           Restore factory stock timing (~59.851 Hz)
@@ -23,7 +23,7 @@ EOF
 
 require_sysfs() {
 	if [ ! -d "$SYS" ]; then
-		echo "baseos-refresh: $SYS not present (kernel support missing)" >&2
+		echo "fluxos-refresh: $SYS not present (kernel support missing)" >&2
 		exit 1
 	fi
 }
@@ -38,14 +38,14 @@ parse_target_mhz() {
 			# Decimal Hz -> mHz (e.g. 59.727 -> 59727, 50.0 -> 50000)
 			whole="${1%%.*}"
 			frac="${1#*.}"
-			case "$whole" in ''|*[!0-9]*) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
-			case "$frac" in ''|*[!0-9]*) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
+			case "$whole" in ''|*[!0-9]*) echo "fluxos-refresh: invalid target: $1" >&2; return 2 ;; esac
+			case "$frac" in ''|*[!0-9]*) echo "fluxos-refresh: invalid target: $1" >&2; return 2 ;; esac
 			frac="${frac}000"
 			frac="${frac%"${frac#???}"}"
 			echo $(( whole * 1000 + 1${frac} - 1000 ))
 			;;
 		*)
-			case "$1" in ''|*[!0-9]*|0) echo "baseos-refresh: invalid target: $1" >&2; return 2 ;; esac
+			case "$1" in ''|*[!0-9]*|0) echo "fluxos-refresh: invalid target: $1" >&2; return 2 ;; esac
 			if [ "$1" -le 200 ]; then
 				echo $(( $1 * 1000 ))
 			else
@@ -91,12 +91,12 @@ case "$cmd" in
 				--unsafe) unsafe=1 ;;
 				--revert-ms)
 					shift
-					[ $# -ge 1 ] || { echo "baseos-refresh: --revert-ms requires a number" >&2; exit 2; }
-					case "$1" in ''|*[!0-9]*) echo "baseos-refresh: invalid --revert-ms: $1" >&2; exit 2 ;; esac
+					[ $# -ge 1 ] || { echo "fluxos-refresh: --revert-ms requires a number" >&2; exit 2; }
+					case "$1" in ''|*[!0-9]*) echo "fluxos-refresh: invalid --revert-ms: $1" >&2; exit 2 ;; esac
 					revert_ms="$1"
 					;;
 				*)
-					echo "baseos-refresh: unknown option: $1" >&2
+					echo "fluxos-refresh: unknown option: $1" >&2
 					exit 2
 					;;
 			esac
