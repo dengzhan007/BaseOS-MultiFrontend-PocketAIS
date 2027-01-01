@@ -55,6 +55,7 @@ ln -sfn /mnt/sdcard "$STAGE/mnt/SDCARD"
 
 # Copy repo overlay first so custom wrappers (init, poweroff, reboot, systemctl) take precedence.
 cp -a "$HERE/overlay/." "$STAGE/"
+[ ! -f "$STAGE/usr/sbin/baseos-migrate-bootfit" ] || chmod 0755 "$STAGE/usr/sbin/baseos-migrate-bootfit"
 
 # Single-OS architecture (PaperPlaneOS-style): strip retired multi-frontend
 # discovery/selector/compat scripts from the staged rootfs.
