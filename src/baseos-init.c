@@ -548,13 +548,6 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 		 name, mdns ? "true" : "false",
 		 headphone_pop_fix ? "true" : "false");
 	write_new_file(path, content, 0644);
-	{
-		char compat_path[512];
-		snprintf(compat_path, sizeof(compat_path), "%s/baseos.conf", run_dir);
-		unlink(compat_path);
-		if (symlink("fluxos.conf", compat_path) != 0)
-			write_new_file(compat_path, content, 0644);
-	}
 
 	char part_buf[64];
 	const char *target = "/dev/null";
@@ -848,9 +841,6 @@ static void spawn_deferred_services(void)
 			if (run_cmd_capture(status_argv, st_out, sizeof(st_out)) == 0 &&
 			    strcmp(st_out, "not-installed") == 0) {
 				write_new_file("/run/fluxos-emmc-roms-prompt-pending", "", 0644);
-				if (symlink("fluxos-emmc-roms-prompt-pending",
-					    "/run/baseos-emmc-roms-prompt-pending") != 0)
-					(void)0;
 			}
 		}
 		_exit(0);
@@ -955,13 +945,6 @@ static int run_self_test(void)
 	apply_baseos_config_fast_to(cfg_path, rel_path, shd_path, run_dir, false);
 
 	char out_path[512], out_buf[512];
-	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
-	if (read_trimmed_file(out_path, out_buf, sizeof(out_buf)) <= 0 ||
-	    strcmp(out_buf,
-		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true") != 0) {
-		fprintf(stderr, "FAIL: baseos.conf output mismatch:\n%s\n", out_buf);
-		return 1;
-	}
 	snprintf(out_path, sizeof(out_path), "%s/shadow", run_dir);
 	struct stat sh_st;
 	if (stat(out_path, &sh_st) != 0 || (sh_st.st_mode & 0777) != 0600) {
@@ -976,8 +959,6 @@ static int run_self_test(void)
 		fprintf(stderr, "FAIL: fluxos.conf output mismatch:\n%s\n", out_buf);
 		return 1;
 	}
-	unlink(out_path);
-	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
 	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/hostname", run_dir);
 	unlink(out_path);
@@ -1168,7 +1149,14 @@ int main(int argc, char **argv)
 			};
 			splash_pid = spawn_cmd_async(logo_argv, false);
 		}
-		migrate_legacy_dir("/data/baseos", "/data/fluxos", "fluxos", true);
+		migrate_legacy_dir("/data/baseos", "/data/fluxos", NULL, true);
+		{
+			struct stat legacy_st;
+			if (lstat("/data/baseos", &legacy_st) == 0 && S_ISLNK(legacy_st.st_mode)) {
+				(void)mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+				unlink("/data/baseos");
+			}
+		}
 
 		bool need_expand = true;
 		char exp_sz[64], cur_sz[64];
