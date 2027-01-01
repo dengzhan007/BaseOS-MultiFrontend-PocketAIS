@@ -4,7 +4,7 @@
 # rate automatically recovers to stock 59.851 Hz without user intervention.
 set -eu
 
-SYS=/sys/kernel/baseos_panel
+SYS=/sys/kernel/fluxos_panel
 CONF=/data/baseos/panel-refresh.conf
 
 if [ ! -d "$SYS" ]; then
