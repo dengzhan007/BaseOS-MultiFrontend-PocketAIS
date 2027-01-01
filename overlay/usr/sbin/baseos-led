@@ -23,9 +23,9 @@
 #   baseos-led status                   Print current mode, brightness, vcc-led, and daemon state
 
 LED_POWER=/sys/kernel/debug/regulator/vcc-led/enable
-SOCK=/run/baseos-led.sock
+SOCK=/run/fluxos-led.sock
 CFG=/data/led.conf
-LEDD=/usr/sbin/baseos-ledd
+LEDD=/usr/sbin/fluxos-ledd
 DEFAULT_MODE=LED_G_B
 DEFAULT_BRI=3
 DEFAULT_BOOT_CYCLE_MS=2500
