@@ -29,7 +29,7 @@ valid_hostname() {
 
 # Read BASEOS_TARGET in pure shell (avoids forking awk on every cold boot).
 default_name=""
-release_file="${BASEOS_RELEASE_FILE:-/etc/baseos-release}"
+release_file="${BASEOS_RELEASE_FILE:-/etc/fluxos-release}"
 if [ -r "$release_file" ]; then
 	while IFS= read -r rel_line || [ -n "$rel_line" ]; do
 		case "$rel_line" in
@@ -91,8 +91,8 @@ mkdir -p "$RUN"
 umask 077
 if [ -n "${BASEOS_SHADOW_DEFAULT:-}" ]; then
 	shadow_default="$BASEOS_SHADOW_DEFAULT"
-elif [ -r /usr/share/baseos/shadow ]; then
-	shadow_default=/usr/share/baseos/shadow
+elif [ -r /usr/share/fluxos/shadow ]; then
+	shadow_default=/usr/share/fluxos/shadow
 else
 	shadow_default=/etc/shadow
 fi
@@ -123,7 +123,7 @@ printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n' \
 # Remember where persistent settings must be written back.
 case "$CONFIG" in
 	/dev/null) printf '%s\n' /dev/null > "$RUN/baseos-config-target" ;;
-	/mnt/system/baseos.conf) printf '%s\n' "$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')" > "$RUN/baseos-config-target" ;;
+	/mnt/system/baseos.conf) printf '%s\n' "$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')" > "$RUN/baseos-config-target" ;;
 	*) printf '%s\n' "$CONFIG" > "$RUN/baseos-config-target" ;;
 esac
 "$HOSTNAME_BIN" "$name"
