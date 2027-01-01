@@ -2,10 +2,10 @@
 # Development conveniences (SSH, SFTP, ADB), started by rcS in the background.
 
 # Apply any deferred ssh_password hash before dropbear accepts logins.
-if [ -x /usr/sbin/baseos-config ] && [ -r /run/baseos-config-target ]; then
+if [ -x /usr/sbin/fluxos-config ] && [ -r /run/baseos-config-target ]; then
 	read -r _cfg_target < /run/baseos-config-target 2>/dev/null || _cfg_target=
 	if [ -f "$_cfg_target" ]; then
-		/usr/sbin/baseos-config --shadow-only "$_cfg_target" 2>/dev/null || :
+		/usr/sbin/fluxos-config --shadow-only "$_cfg_target" 2>/dev/null || :
 	elif [ -b "$_cfg_target" ]; then
 		case "$_cfg_target" in
 			/dev/mmcblk0|/dev/mmcblk0[!0-9]*) ;;
@@ -22,7 +22,7 @@ if [ -x /usr/sbin/baseos-config ] && [ -r /run/baseos-config-target ]; then
 					fi
 				fi
 				if [ -n "$_cfg_mnt" ] && [ -f "$_cfg_mnt/baseos.conf" ]; then
-					/usr/sbin/baseos-config --shadow-only "$_cfg_mnt/baseos.conf" 2>/dev/null || :
+					/usr/sbin/fluxos-config --shadow-only "$_cfg_mnt/baseos.conf" 2>/dev/null || :
 				fi
 				if [ "$_cfg_own" -eq 1 ]; then
 					umount "$_cfg_mnt" 2>/dev/null || :
@@ -32,7 +32,7 @@ if [ -x /usr/sbin/baseos-config ] && [ -r /run/baseos-config-target ]; then
 		esac
 	fi
 	if [ ! -e /run/shadow ]; then
-		/usr/sbin/baseos-config --shadow-only /dev/null 2>/dev/null || :
+		/usr/sbin/fluxos-config --shadow-only /dev/null 2>/dev/null || :
 	fi
 fi
 
