@@ -22,10 +22,10 @@ set -eu
 
 MARK_BEGIN="# >>> BASEOS-AIS-TF-ROMS >>>"
 MARK_END="# <<< BASEOS-AIS-TF-ROMS <<<"
-DATA_DIR="${BASEOS_DATA_DIR:-/data/baseos}"
+DATA_DIR="${FLUXOS_DATA_DIR:-${BASEOS_DATA_DIR:-/data/fluxos}}"
 PROMPT_FLAG="$DATA_DIR/emmc-roms-hook.prompted"
-PENDING_FLAG="${BASEOS_PROMPT_PENDING_FLAG:-/run/baseos-emmc-roms-prompt-pending}"
-BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+PENDING_FLAG="${FLUXOS_PROMPT_PENDING_FLAG:-${BASEOS_PROMPT_PENDING_FLAG:-/run/fluxos-emmc-roms-prompt-pending}}"
+BRIDGE="${FLUXOS_EMMC_BRIDGE:-${BASEOS_EMMC_BRIDGE:-/usr/sbin/fluxos-emmc-bridge}}"
 STORAGE_MNT="${BASEOS_EMMC_STORAGE_MNT:-/run/emmc-storage-rw}"
 MOCK_STORAGE_DIR="${BASEOS_MOCK_EMMC_STORAGE_DIR:-}"
 
@@ -69,10 +69,12 @@ emit_hook_block() {
   _dev=""
   _tries=0
   while [ "$_tries" -lt 6 ]; do
-    if [ -b /dev/disk/by-label/BASEOS-AIS ]; then
+    if [ -b /dev/disk/by-label/FLUXOS-AIS ]; then
+      _dev="$(readlink -f /dev/disk/by-label/FLUXOS-AIS 2>/dev/null || echo /dev/disk/by-label/FLUXOS-AIS)"
+    elif [ -b /dev/disk/by-label/BASEOS-AIS ]; then
       _dev="$(readlink -f /dev/disk/by-label/BASEOS-AIS 2>/dev/null || echo /dev/disk/by-label/BASEOS-AIS)"
     elif command -v blkid >/dev/null 2>&1; then
-      _dev="$(blkid -L BASEOS-AIS 2>/dev/null || true)"
+      _dev="$(blkid -L FLUXOS-AIS 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
     fi
     [ -n "$_dev" ] && [ -b "$_dev" ] && break
     _tries=$((_tries + 1))
