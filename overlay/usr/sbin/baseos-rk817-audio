@@ -91,9 +91,22 @@ save_cfg() {
 	fi
 }
 
+# RK817 kernel driver (rk817_dac_vol_put) rejects raw values > 252 ("Volume out of range [0, 252]").
+# Map UI 0..100% cleanly onto [0, 252] and always write both L,R channels explicitly.
+dac_raw_from_pct() {
+	pct="${1%\\%}"
+	case "$pct" in
+		''|*[!0-9]*) pct=0 ;;
+	esac
+	[ "$pct" -lt 0 ] && pct=0
+	[ "$pct" -gt 100 ] && pct=100
+	echo $(( (pct * 252 + 50) / 100 ))
+}
+
 apply_volume() {
 	command -v amixer >/dev/null 2>&1 || return 0
-	amixer -c "$CARD" -q sset DAC "${1}%" 2>/dev/null || :
+	raw="$(dac_raw_from_pct "$1")"
+	amixer -c "$CARD" -q sset DAC "${raw},${raw}" 2>/dev/null || :
 }
 
 get_current_path() {
@@ -156,7 +169,7 @@ release_audio_lock() {
 ramp_dac_up() {
 	target="$1"
 	if [ "$target" -le 0 ] 2>/dev/null; then
-		amixer -c "$CARD" -q sset DAC 0% 2>/dev/null || :
+		apply_volume 0
 		return 0
 	fi
 	v1=$((target / 4))
@@ -164,7 +177,7 @@ ramp_dac_up() {
 	v3=$((target * 3 / 4))
 	for v in "$v1" "$v2" "$v3" "$target"; do
 		[ "$v" -gt 0 ] || continue
-		amixer -c "$CARD" -q sset DAC "${v}%" 2>/dev/null || :
+		apply_volume "$v"
 		[ "$v" -lt "$target" ] && sleep_us 15000
 	done
 }
@@ -201,7 +214,7 @@ apply_path() {
 				VOLUME="$VOLUME_HP"
 			fi
 			# Apply target DAC volume immediately before inspecting switches.
-			amixer -c "$CARD" -q sset DAC "${VOLUME_HP}%" 2>/dev/null || :
+			apply_volume "$VOLUME_HP"
 			cur_path="$(get_current_path)"
 			cur_spk="$(get_switch_state Speaker)"
 			cur_hp="$(get_switch_state Headphone)"
@@ -212,12 +225,12 @@ apply_path() {
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
-				"sset DAC 0%" \
+				"sset DAC 0,0" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 30000
 			printf '%s\n' \
 				"sset 'Playback Path' HP" \
-				"sset DAC 0%" \
+				"sset DAC 0,0" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 150000
 			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
@@ -233,7 +246,7 @@ apply_path() {
 				VOLUME="$VOLUME_SPK"
 			fi
 			# Clamp DAC to speaker volume immediately so unplug never blasts at HP level.
-			amixer -c "$CARD" -q sset DAC "${VOLUME_SPK}%" 2>/dev/null || :
+			apply_volume "$VOLUME_SPK"
 			cur_path="$(get_current_path)"
 			cur_spk="$(get_switch_state Speaker)"
 			cur_hp="$(get_switch_state Headphone)"
@@ -244,12 +257,12 @@ apply_path() {
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
-				"sset DAC 0%" \
+				"sset DAC 0,0" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 30000
 			printf '%s\n' \
 				"sset 'Playback Path' SPK" \
-				"sset DAC 0%" \
+				"sset DAC 0,0" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			sleep_us 150000
 			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
@@ -260,7 +273,7 @@ apply_path() {
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
-				"sset DAC 0%" \
+				"sset DAC 0,0" \
 				"sset 'Playback Path' OFF" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			;;
