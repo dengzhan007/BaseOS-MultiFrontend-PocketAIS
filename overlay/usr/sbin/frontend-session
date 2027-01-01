@@ -308,8 +308,6 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	fi
 	if [ -w /sys/kernel/fluxos_panel/reset ]; then
 		echo 1 > /sys/kernel/fluxos_panel/reset 2>/dev/null || true
-	elif [ -w /sys/kernel/baseos_panel/reset ]; then
-		echo 1 > /sys/kernel/baseos_panel/reset 2>/dev/null || true
 	fi
 	if [ -x /usr/sbin/fluxos-led ]; then
 		/usr/sbin/fluxos-led restore >/dev/null 2>&1 || true
