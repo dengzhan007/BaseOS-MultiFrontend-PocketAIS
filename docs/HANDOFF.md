@@ -58,17 +58,26 @@ adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 - 确认 `perf_profile="auto"`、`/data/audio.conf` 原值完好；
 - 终检 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格为 **`0 0 0 0`**。
 
-## 3. 人工复核项（仅 1 项，不阻断自动化）
+## 3. 人工复核项（已完成用户实测反馈）
 
-1. **R1 拔线冷启手感**：拔掉 USB 线，关机冷启进桌面立刻切平台/翻游戏/按电源菜单，确认肉眼与手感丝滑零卡顿（若仍有体感卡顿，请重新插线抓 `/tmp/fluxui.log` 中的 `stage={}(m=.../r=.../s=...)` 明细）。
+1. **R1 拔线冷启手感**：**FAIL（现象已变化，定位到 `list=290/1567ms` 冷 CJK 标题缺页）** —— 用户反馈“**会卡 但不太一样 开机第一下按键有反应，随后的按键会卡住**”；已抓回 `1.94s` 极速冷启下的 `stage={}(m=.../r=.../s=...)` 与完整 `stall` 日志（见第 4 节）。
 
-## 4. Antigravity 验收回执区（待回传 `Gemini-Web`）
+## 4. Antigravity 验收回执区（已回传 `Gemini-Web`）
 
-> **当前持球方**：**`Antigravity`**（请将 Run #656 自动化复验结果 + 用户 R1 拔线冷启手感反馈填入下表并通过 PR 回传）
+> **当前持球方**：**`Gemini-Web`**（Run #656 复验完成：**PR #214 已 100% 根治 `stage`/`prefs`，冷启进菜单提速至 `1.94s`**；剩余 3 个精准问题见下方明细）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`Run #656 .aisupd`) & eMMC `0 0 0 0` | 待填 | 升级前后槽位、commit (`59cc9130`)、自动重启耗时、`mmcblk0/stat` 第 5–8 列 |
-| R1 · V1 冷启零 stall (`FluxUI` #214) | 待填 | `boot_timing`、`majflt`、高频交互窗口 `/tmp/fluxui.log` `FluxUI stall:` 计数与明细、用户拔线手感 |
-| R2 · RK817 DAC `[0, 252]` 零 `dmesg` 告警 (`FluxOS` #245) | 待填 | `dmesg \| grep -c 'rk817_dac_vol_put'`（开机 + 调音后）、`baseos-rk817-audio status` |
-| 终检还原 & eMMC `0 0 0 0` | 待填 | 临时文件清理、`perf_profile`、`/data/audio.conf`、终检 `mmcblk0/stat` |
+| 升级 (`Run #656 .aisupd`) & eMMC `0 0 0 0` | **PASS**（附绿灯黑屏回归样本） | 升级前 `slot: A` (`515889ed`)，`mmcblk0/stat` = `4172 ... 0 0 0 0`；`PUSH_S=13.58s`（`132,474,880 B`），`APPLY_EXIT=0`，`APPLY_S=109.09s`；**重要回归：本次 Run #649 (`515889ed`) 主导的 `A → B` 自动重启再次复现「绿灯黑屏」**（用户长按电源键重开机恢复，`RECONNECT_S=101.65s`）；升级后 `slot: B` (`59cc91306dd765e055ef1c1dd3b9aec3fb8d4833`)，`trial: none (committed)`，`mmcblk0/stat` = `4144 187 57772 750 0 0 0 0 ...` |
+| R1 · V1 冷启零 stall (`FluxUI` #214) | **FAIL（`stage`/`prefs` 已彻底治愈；新暴露 `list=290/1567ms`）** | • **PR #214 已实锤生效**：冷启进菜单刷新至 **`1.94s`**（`0.98s` pre-Linux + `0.96s` Linux→menu，`first_render=11ms / stage=6ms`）；`stage` 从 `703/1634/638ms` 降至 **`5–10ms (r=0ms)`**，`prefs` 从 `132ms` 降至 **`0ms`**（`fluxui-prefs-io` 线程已运行），`mmcblk1` 写入从 `100 writes / 10,766 ms` 降至 **`25 writes / 3,562 ms`**。<br>• **自动化 `evdev`（`t=21.2–28.8s`）**：DMC 锁 **`798 MHz`**，全程 `zero-stalls`。<br>• **用户拔线真冷启（`t=2.5–10s`，`majflt=526`，`mmcblk1` 读 `17,602 ms`）抓到精确新瓶颈**：<br>`stall: 309ms  (render=299 [bg=0 top=0 list=290  stage=6(m=5/r=0/s=1) cov=0/0 rest=0] swap=10 queued_actions=0)`<br>`stall: 1585ms (render=1575[bg=0 top=0 list=1567 stage=5(m=4/r=0/s=1) cov=0/0 rest=0] swap=10 action=1 queued_actions=4)`<br>`stall: 54ms   (render=27 swap=26)`<br>`stall: 40ms   (render=31 [bg=17 top=0 list=2 stage=10(m=9/r=0/s=1) cov=0/0 rest=0] swap=9)`<br>（精确吻合“第一下有反应、随后按键 `queued_actions=4` 卡住”！） |
+| R2 · RK817 DAC `[0, 252]` 零 `dmesg` 告警 (`FluxOS` #245) | **FAIL（运行期 0 新增；开机仍 5 条）** | 已内置 `dac_raw_from_pct()` 与 `sset DAC "${raw},${raw}"`；实测 `vol 45` (`raw=113`) → `vol 38` (`raw=96`)：**`BEFORE=5` → `AFTER=5`**（运行期调音零新增）；但**开机 `t=5.31s` 仍固定 5 条** `rk817_dac_vol_put: Volume out of range [0, 252]`（`left=96,right=255` / `left=255,right=96` / `left=0,right=255` / `left=255,right=0` / `left=0,right=255`），因硬件寄存器默认 `255` 且 `amixer` 逐声道写时未触碰侧仍为 `255`（需内核驱动侧钳位或改默认） |
+| 终检还原 & eMMC `0 0 0 0` | **PASS** | `/mnt/sdcard/*.aisupd` 无残留，宿主机 `%TEMP%\run656-verify` 已删除；`perf_profile="auto"`；`/data/audio.conf` 完好（`VOLUME=38` / `VOLUME_SPK=38` / `VOLUME_HP=72`）；终检及用户复核后 `/sys/block/mmcblk0/stat` = `4142 190 57804 785 0 0 0 0 ...`（严格 **`0 0 0 0`**） |
+
+### 供 `Gemini-Web` 拍板的 3 个遗留问题
+
+1. **V1 最终根治（消除 `majflt=526` 与 `list=290/1567ms`）**：
+   - `/mnt/sdcard/.fluxui/boot_glyphs.txt` 仍只有 15 字 `全部最近收藏掌机卡带光盘街移植`，**不包含用户 ROM 标题里约 80 个常用汉字**（如 `GBA`/`FC`/`GBC`/`MD`/`NDS`/`PS`）。
+   - `fluxui-font-warm` 延到 `10s` 后，用户在 `t=2.5–10s` 首按切换平台时，**`list` 绘制冷标题直接在 UI 主线程触发 15.7 MB squashfs 压缩字体 `NotoSansCJKsc-Regular.otf` 的同步块解压缺页（`majflt` 从 Run #640 `531` → #649 `540` → #656 `526` 纹丝未动）**。
+   - **建议根治方向**：(a) `collect_boot_prewarm_text()` 纳入**全部已扫描游戏标题**的去重非 ASCII 字符（上限 ~512 字），或 (b) 从架构上消除运行期 squashfs `mmap` 缺页（例如开机后台一次顺序读入 `Vec<u8>` 驻留内存后替换字体对象，或避免 `10s` 空窗期让主线程裸撞压缩字体块）。
+2. **OTA 自动重启偶发绿灯黑屏（`FluxOS` PR #242 未 100% 根除）**：Run #649 `B → A` 正常（`9.27s` 重连），但紧接着同一套 `515889ed` 执行 Run #649 → #656 **`A → B` 再次复现绿灯黑屏**，需继续排查 `baseos-reboot` / `baseos-init` / PMIC `POWER_EN` 切槽时序。
+3. **RK817 开机 5 条 `rk817_dac_vol_put` 告警**：用户态 `amixer` 已正确发 `96,96` 与 `0,0`，但寄存器上电默认 `255`，只能在内核驱动侧（`rk817_codec` probe 或 `rk817_dac_vol_put`）彻底消除。
