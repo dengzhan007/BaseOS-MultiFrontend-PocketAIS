@@ -12,20 +12,23 @@
 
 ---
 
-## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
+## 🟡 已做但未验收（已合入 `main` 或 PR CI 全绿待合并，休眠测试结束后一并上机验收）
 
+- [ ] **双通道音频独立音量记忆与热插拔修复（`FluxOS` PR #230/#232 已合入 Run #626 + `FluxUI` PR #201 已合入 / PR #202 待合并 CI 绿）**：休眠测试结束后合并并上机实测物理插拔 3.5mm 耳机，验证空 `VOLUME_HP` 不再触发静音、外放/耳机独立记忆不跳变、主界面 500ms 独立热插拔轮询与游戏内双通道 OSD 提示正常。
+- [ ] **「关于 FluxOS」弹窗单页大字滚动与分类卡片排版（`FluxUI` PR #201 已合入 / PR #202 待合并 CI 绿）**：合并后上机核验单页垂直滚动、分类卡片视觉层次与 `▲/▼` 翻页体验（已删除无意义蓝底胶囊）。
+- [ ] **开机动态壁纸无缝衔接 & 消除刚开机按键无响应（`FluxUI` PR #201 已合入 / PR #203 待合并 CI 绿）**：合并后实机冷启验证淡入完成后动态壁纸立即平滑流动且无跳变、按键（方向键与 `A` 键）立即可响应、不吞输入，同时复核冷启耗时（`boot-first-frame` / `FluxUI total`）无回退与 eMMC `0 0 0 0`。
+- [ ] **S3 深度休眠待机功耗实测（人工，进行中）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
-- [ ] **完善扬声器 / 耳机双通道独立音量记忆（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工确认音量不再跳变，但机台旧 `user.toml` 残留 `volume_speaker=30`/`volume_headphone=70` 导致插耳机恢复 `70%`；同时补齐 `FluxUI` `ingame.rs` 热插拔 `poll_audio_output_switch()` 与 OSD 通道标识，以及 `FluxOS` `baseos-rk817-audio` 的 `VOLUME_SPK`/`VOLUME_HP` 拆分持久化。
-- [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
-- [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
+- [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待 `FluxOS-Extensions` 首批 `.fxp` 产出后一起验收）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待首批 8 个核心 `.fxp` 编译完成后上机抽检。
 
 ---
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P1 · 已知缺陷与核心体验
-- [ ] **「关于 FluxOS」弹窗改为单页大字垂直滚动并删除蓝底胶囊（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工反馈 2×2 布局信息过密字太小且 Logo 下方蓝色胶囊无意义，改为单页单列大字可上下滚动布局（`20–24px`），删除蓝底胶囊并补齐 `info_modal` `▲/▼` 滚动支持。
-- [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 编译与实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
+### P1 · 核心扩展生态与 Web 扩展中心收口
+- [ ] **Web 端统一「扩展中心」与 `.fxp` 核心增强（`FluxUI`）**：`crates/flux-web/src/fxp.rs` 放开 `FxpKind::Core` 同包携带 `platforms.d/` 并补齐 `Cores/*.so` 的 `aarch64` ELF 校验（`e_machine == 183`）；将分散的 `.fxp`、Mod ZIP 与核心直传收口为 Web 端统一上传与卸载管理入口。
+- [ ] **独立扩展仓 `dengzhan007/FluxOS-Extensions` 首批 8 个核心 `.fxp` 自动构建**：搭建 `scripts/pack-fxp.py` 与 GitHub Actions `aarch64` 交叉编译矩阵，首批打包 `melondsds`（NDS）、`mgba`（GBA 新版）、`arq_gba`（GBA）、`gpsp`（GBA）、`dosbox_pure`（DOS）、`fake08`（PICO-8）、`easyrpg`（RPG Maker 2000/2003 + `platforms.d/easyrpg.toml`）、`scummvm`（ScummVM）并产出 `catalog.json`。
+- [ ] **评估替换老旧默认核心**：待 `FluxOS-Extensions` 首批核心 `.fxp` 实机验证后，决定是否替换默认核心（如 GBA `mgba` → 新版 `mgba`/`arq_gba`/`gpsp`、SFC `snes9x2010` → 新版 `snes9x`、街机 `fbneo` 直启等）。
 
 ### P3 · 中远期加分项
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
