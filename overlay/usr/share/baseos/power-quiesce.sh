@@ -109,16 +109,13 @@ power_quiesce() {
 		(
 			sleep 8 2>/dev/null || :
 			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
+			[ -w /sys/devices/platform/power-leds/battery_threshold ] && printf '0\n' > /sys/devices/platform/power-leds/battery_threshold 2>/dev/null || :
 			[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
 				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
 					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" poweroff -f
 			else
-				if [ -w /sys/devices/platform/power-leds/battery_threshold ]; then
-					printf '101\n' > /sys/devices/platform/power-leds/battery_threshold 2>/dev/null || :
-					sleep 0.6 2>/dev/null || :
-				fi
 				[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" reboot -f
 			fi
@@ -248,21 +245,18 @@ power_quiesce() {
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
 	# Hardware-level reboot fault-isolation marker:
-	# led-3562 ignores raw brightness writes when battery_threshold > 0, so on
-	# reboot ONLY raise battery_threshold to 101 and wait 0.6s for led3562_poll_work
-	# (500ms period) to drive RED=ON, GREEN=OFF before reboot -f.
+	# led-3562 ignores raw brightness writes when battery_threshold > 0 (and caps
+	# threshold at 100, returning EINVAL for 101). Writing 0 unlocks manual
+	# brightness control immediately (verified on Run #682 T0) so we can drive
+	# RED=ON, GREEN=OFF on reboot (and GREEN=OFF on poweroff) with zero delay.
 	# U-Boot pocket_ais_early_power_led_on() explicitly sets red=0 and green=1, so:
 	#   - Red LED ON  + black screen => wedged in Linux device_shutdown()/sys_reboot()
 	#   - Green LED ON + black screen => Linux reset succeeded; wedged in U-Boot/early kernel
 	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
+		[ -w /sys/devices/platform/power-leds/battery_threshold ] && printf '0\n' > /sys/devices/platform/power-leds/battery_threshold 2>/dev/null || :
+		[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 		if [ ! -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
-			if [ -w /sys/devices/platform/power-leds/battery_threshold ]; then
-				printf '101\n' > /sys/devices/platform/power-leds/battery_threshold 2>/dev/null || :
-				sleep 0.6 2>/dev/null || :
-			fi
 			[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
-		else
-			[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 		fi
 	fi
 }
