@@ -69,6 +69,8 @@ git -C "$SRC" apply --check "$HERE/uboot/patches/0012-pocket-ais-sdmmc-uhs-sdr10
 git -C "$SRC" apply "$HERE/uboot/patches/0012-pocket-ais-sdmmc-uhs-sdr104.patch"
 git -C "$SRC" apply --check "$HERE/uboot/patches/0013-pocket-ais-no-accidental-emmc-fallback.patch"
 git -C "$SRC" apply "$HERE/uboot/patches/0013-pocket-ais-no-accidental-emmc-fallback.patch"
+git -C "$SRC" apply --check "$HERE/uboot/patches/0014-pocket-ais-boot-fit.patch"
+git -C "$SRC" apply "$HERE/uboot/patches/0014-pocket-ais-boot-fit.patch"
 
 if [ "$MODE" = "falcon" ]; then
   git -C "$SRC" apply --check "$HERE/uboot/patches/0002-pocket-ais-spl-falcon-back-key-fallback.patch"
