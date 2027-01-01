@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #669（`9f4a6905` slot `B` `committed`）+ U-Boot Run #115 & PR #253 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #17/18（`5db27cae`）
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #682（`2c2703da` slot `B` `committed`）+ U-Boot Run #115 + PR #259 回执 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,15 +14,15 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **R3 · OTA `baseos-update apply` 切槽自动重启绿灯黑屏根治与 `battery_threshold=101` 红灯二分（`FluxOS` PR #254 + PR #257）**：Run #675 实测（PR #256）`B → A`（`8.4s`）与 T1 `A → B`（`10.1s`）PASS、T2 `B → A` 复现挂死，并查明 `led-3562` 忽略 `brightness` 写入；PR #257 已完成：① `power-quiesce.sh` 在 `reboot -f` 前写 `/sys/devices/platform/power-leds/battery_threshold=101` + `sleep 0.6` 由驱动主动切为红灯亮/绿灯灭，实现真正有效的 Linux vs U-Boot 二分；② `baseos-update` 在 `uImage.lz4` SHA-256 一致时跳过 `/dev/mmcblk1p1` RW 挂载与覆写，减少 OTA 重启前 TF 分区写扰动。待随 `melondsds_libretro.so` 有效 Logo CRC16 `.nds` 60 帧补测一并验收。
-- [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
+- [ ] **`power-quiesce.sh` `led-3562` 3 行红灯真解（随下一轮顺带复核）**：依据 Run #682 T0 实测将 `battery_threshold=101` + `sleep 0.6` 修正为 `battery_threshold=0` 解锁 `brightness` 后立刻写 `green=0` / `red=1`（零延迟），作为长期硬件二分兜底。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
 ---
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P0 / P1 · 当前已清零（全部修复 PR 已转入上方「🟡 已做但未验收」）
+### P1 · 下一步主线（已拍板启动）
+- [ ] **切换三分区布局（`uboot` / 独立 raw `boot_fit` / `rootfs`）+ `dw_wdt` 硬件看门狗兜底与可选 SPL Falcon Mode**：`PARTLABEL=` 去硬编码已在 Run #454 实机验证、内核 `CONFIG_DW_WATCHDOG=y` 已在 Run #669 确认编入；下一步正式切换独立 raw `boot_fit` 分区（彻底消除 OTA 对 FAT32 `p1` 挂载/覆写）并适配 `baseos-update` / Web OTA / U-Boot，评估启用 DTB `dw_wdt` 硬件看门狗兜底及联动 AISOS 方案 C 与 SPL Falcon Mode。
 
 ### P2 · 核心扩展生态按需维护
 - [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
@@ -30,12 +30,15 @@
 ### P3 · 中远期加分项
 - [ ] **（硬件/BL31 阻塞）RK3562 `2.16 / 2.21 GHz` 超频解锁**：`FluxUI` PR #210 已隐藏超频入口并保持 `2.016 GHz`（满频）上限（底层代码保留），待未来出现支持 `>2.016 GHz` 的 RK3562 BL31 固件或内核直写 CRU 时钟驱动后再开放。
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
-- [ ] **切换 `boot_fit` 独立分区与可选 SPL Falcon Mode（系统调试定型后）**：`PARTLABEL=` 去硬编码已在 Run #454 实机验证；待底层定型后再切为 `uboot` / `boot(FIT)` / `rootfs` 独立分区并适配 Web OTA，评估联动 AISOS 方案 C 与 SPL Falcon Mode。
 - [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：当前冷启 `1239–1245ms` / `3.25–3.28s`（Run #454 断电重开 `2.01–2.06s`）；若后续还需压榨，可排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
 
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #682（`2c2703da`）联合复验批次（2027-01-01，3/3 OTA PASS + `melondsds` PASS，eMMC `0 0 0 0`）
+- [x] **R3 · OTA `baseos-update apply` 免覆写同校验 `uImage.lz4` 3/3 自动重启全过 + `led-3562` 红灯真解查明**（`FluxOS` PR #254 + PR #257 `2c2703da` + PR #259 回执）：升入 Run #682（`A → B` `13.1s`）、新槽 T1（`B → A` `9.7s`）与 T2（`A → B` `10.4s`）三次 OTA 切槽 **3/3 全一次自动重启通过**（对比 Run #669+#675 覆写 `uImage.lz4` 时 `2/5` PASS），`/mnt/sdcard/baseos-boot.log` 两次确认命中 `uImage.lz4 on /dev/mmcblk1p1 already matches ...; skipping boot partition write`；T0 实测查明 `battery_threshold` 上限 `100`（`101` 返回 `EINVAL`）并验证 3 行真解（`battery_threshold=0` 解锁后写 `red=1` / `green=0` 立即 `red=255 green=0`），已同步修入 `power-quiesce.sh`。全程及终检 `mmcblk0/stat` 严格 `0 0 0 0`。
+- [x] **`melondsds_libretro.so` 真实商业 `.nds` ROM（CRC16 `0xCF56`）实机出帧验收 PASS**（`FluxOS-Extensions` Run #18 `5db27cae` + `FluxOS` PR #259 回执）：使用卡上 `/mnt/sdcard/Roms/NDS/马力欧卡丁车DS.nds`（CRC16 `0xCF56`）配合 `/mnt/sdcard/Bios/`，60 帧与 240 帧均 `EXIT=0`、零 segfault，`frame 179` 稳定输出 `256x384` `20` 色 `REAL_OUTPUT`；至此 Batch 1/2 全部计划内 `.fxp` 扩展核心 100% 实机闭环。
 
 ### Run #669（`9f4a6905`）+ U-Boot #115 + FluxUI PR #216（`94c47743`）联测批次（2027-01-01，V1/V3 PASS，eMMC `0 0 0 0`）
 - [x] **V1 · `FluxUI` PR #216 `O(1)` 128 字冷启预热 + `250ms` 字体顺序预读零卡顿验收 PASS**（`FluxUI` PR #216 `94c47743` + `FluxOS` PR #253 回执）：`boot_glyphs.txt` 收紧至 **`237 B / 79` 个 UTF-8 汉字**（`<= 128`）；干净冷启窗口（`uptime=5.88s–13.64s`）高频注入 `5× R1 + 6× Down + 1.8s + 5× L1`，`boot_timing` `uptime_start=1170ms` / `uptime_ui=2520ms` / `first_render=14ms`，全程 **`FluxUI stall: = 0`**，确保后续 ROM 库持续扩张时冷启严格 `O(1)` 不回退。
