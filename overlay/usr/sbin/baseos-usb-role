@@ -74,8 +74,8 @@ case "$cmd" in
 				set_dwc3_role device
 				mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null || :
 				printf 'ums\n' > "$STATE_FILE"
-				if [ -x /usr/sbin/baseos-usb-storage ]; then
-					/usr/sbin/baseos-usb-storage start >/dev/null 2>&1 &
+				if [ -x /usr/sbin/fluxos-usb-storage ]; then
+					/usr/sbin/fluxos-usb-storage start >/dev/null 2>&1 &
 				fi
 				;;
 			host)
