@@ -480,10 +480,9 @@ evaluate() {
 	ev_slot="$(field "$manifest" slot-sectors)"
 	ev_size="$(field "$manifest" image-size)"
 
-	case "$ev_format" in
-		fluxos-update/1|baseos-update/1) ;;
-		*) rm -f "$manifest"; EV_REASON="unsupported payload format '$ev_format'"; return 2 ;;
-	esac
+	if [ "$ev_format" != "fluxos-update/1" ]; then
+		rm -f "$manifest"; EV_REASON="unsupported payload format '$ev_format'"; return 2
+	fi
 	cur_target="${FLUXOS_TARGET:-${BASEOS_TARGET:-}}"
 	if [ "$ev_target" != "$cur_target" ]; then
 		rm -f "$manifest"; EV_REASON="built for $ev_target, this is $cur_target"; return 2
