@@ -49,7 +49,7 @@ diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/
  		/*
  		 * Place kernel_addr_r at 0x04000000 (64 MiB, 2 MiB aligned):
  		 *  - Non-overlapping source buffer for LZ4 uImage decompressing to 0x00400000
-@@ -188,6 +194,9 @@ int rk_board_late_init(void)
+@@ -188,6 +194,10 @@ int rk_board_late_init(void)
  		env_set("bootcmd",
  			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
  			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
@@ -57,7 +57,9 @@ diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/
 +			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
 +			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
  			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "
- 			"run distro_bootcmd");
+-			"run distro_bootcmd");
++			"run distro_bootcmd; "
++			"reset");
  	}
 diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
 --- a/drivers/mmc/dw_mmc.c
