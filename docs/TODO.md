@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #640（`2775aa4c` slot `A` `committed`）& PR #240 + `dengzhan007/FluxUI` PR #211（`0b6e187`）/ PR #212 + `dengzhan007/FluxOS-Extensions` Batch 2
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #649（`515889ed` slot `A` `committed`）& PR #244 + `dengzhan007/FluxUI` PR #214 + `dengzhan007/FluxOS-Extensions` Run #17/18（`5db27cae`）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,10 +14,8 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **离电冷启首帧 CJK 缺字卡顿修复（`FluxUI` PR #211 `0b6e187`，已合入）**：Run #640 实机 DMC `798 MHz` 锁频（`FluxUI` PR #210 + `FluxOS` PR #238）已验证生效，但离电冷启首按捕获到 `NotoSansCJKsc-Regular.otf`（15.7 MB mmap）缺字 + `12s` 延迟预热导致的 `829ms` 主线程阻塞；PR #211 已补齐启动期菜单高频 CJK 字形预热、将 `fluxui-font-warm` 提前至 `4s` 并增加 `stall:` 细粒度打点，待下一轮 `FluxOS` `main` 构建刷机离电冷启复验。
-- [ ] **P1 · `mesen_libretro.so` 在 `flux-libretro` 下段错误（`RC=139`）兼容修复（`FluxUI` PR #212）**：定位根因为 `core.rs` 在 `retro_init()` 前调用 `retro_set_video_refresh`/`retro_set_audio_*`/`retro_set_input_*` 导致 Mesen 空指针解引用 `_console`/`_keyManager`，且缺少 `RETRO_ENVIRONMENT_SET_CONTROLLER_INFO (35)`；PR #212 已按 libretro 规范调整初始化顺序并补充该环境回调，待下一轮刷机与 V1/V2 联合验收（验收通过前 NES 暂维持 `fceumm` 默认核心）。
-- [ ] **P1 · `easyrpg_libretro.so` `.fxp` 段错误（`RC=139`）修复（`FluxUI` PR #213 + `FluxOS-Extensions` PR #3）**：定位三重根因：① `flux-libretro` 未解析 `RETRO_ENVIRONMENT_SET_VARIABLES` 默认值导致 EasyRPG `ui.cpp:206` `strcmp(NULL, "Enabled")` 立即段错误，且缺 `SET_FRAME_TIME_CALLBACK`/`SET_AUDIO_CALLBACK`（已由 `FluxUI` PR #213 补齐）；② `FluxOS-Extensions` 原链接 Ubuntu `apt` 静态 `libpixman-1.a`（含 `initial-exec` TLS），改为源码编译 `-fPIC -ftls-model=global-dynamic` 静态 `pixman 0.42.2`；③ EasyRPG `~LibretroAudio()` 退出未清零 `enable_audio`/`instance` 导致 RetroArch 退出段错误（已由 `FluxOS-Extensions` PR #3 加固）；待本轮联合实机复验。
-- [ ] **P1 · OTA `baseos-update apply` 末尾自动重启偶发绿灯黑屏修复（`FluxOS` PR #242）**：定位根因为 `baseos-reboot` 清理挂载占用者时杀死 `baseos-update`，导致 `baseos-init` 提前返回并抢跑拉起 `spawn_hw_prep()`/`frontend-session` 与 `power_quiesce` 并发，以及 512 MiB 写入与 FAT32 脏位清理后 0ms 直接切 `vmmc`；已在 `baseos-init.c` 检测 `/run/baseos-shutting-down` 阻塞启动、在 `baseos-update` 增补 `blockdev --flushbufs` + `sync` + `1s` SD FTL 稳定期、在 `power-quiesce.sh` 增补 `250ms` 落盘缓冲，待本轮刷机联合复验。
+- [ ] **V1 · 离电冷启 `stage`/`prefs` 主线程阻塞根治（`FluxUI` PR #214）**：Run #649 实机 `stall:` 细粒度打点将卡顿 100% 锁定在 `stage=703/1634/638ms (cov=0/0)` 与 `prefs=132ms`（单队列 `mmcblk1`）；PR #214 已完成：① `selected_has_resume_state()` 改走后台 `fluxui-resume-scan` 内存索引（渲染线程零 TF 卡 `stat()`）；② `flush_nav_prefs_if_due()` 常规保存改走 `fluxui-prefs-io` 异步合并写；③ 补全 18 个缺失 `BOOT_CHROME_EXTRA` 高频汉字并将 `fluxui-font-warm` 延后至 `10s`、`nice +15`、`~1.6 MB/s` 限速；④ 增补 `stage={}(m={}/r={}/s={})` 子计时，待下一轮 `FluxOS` `main` 出包实机复验。
+- [ ] **RK817 DAC `amixer` 写入钳位 `[0, 252]` 消除开机 `dmesg` 告警（`FluxOS` PR #245）**：Run #649 V2 音频实测 PASS，但 `amixer sset DAC "${v}%"` 会触发 5 条 `rk817_dac_vol_put: Volume out of range [0, 252]`；已改为显式写双声道 `DAC "${raw},${raw}"`（`raw = (pct * 252 + 50) / 100`），待随 V1 一起复验清零。
 - [ ] **`melondsds_libretro.so` 有效 Logo CRC16 开源自制 `.nds` 实机出帧补测**：FreeBIOS 装载与核心初始化已验证 PASS，待用标准 Nintendo Logo CRC16（`0xCF56`）开源自制 `.nds` ROM 补测 60 帧实机渲染输出。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
@@ -39,6 +37,12 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #649（`515889ed`）+ Extensions Run #17（`5db27cae`）联合实机验收批次（2027-01-01，V2–V5 PASS，eMMC `0 0 0 0`）
+- [x] **V2 · RK817 `<5ms` DAC 快路径与外放/耳机音频验收 PASS**（`FluxOS` PR #240 `593968bd` + `PR #244` 回执）：`/usr/sbin/baseos-rk817-audio -> fluxos-rk817-audio` 软链对齐，用户实机确认「音频很好」；顺带发现的 5 条 `rk817_dac_vol_put: Volume out of range [0, 252]` 告警已由 `FluxOS` PR #245 跟进清理。
+- [x] **V3 · `mesen_libretro.so` 在 `flux-libretro` 下段错误修复验收 PASS**（`FluxUI` PR #212 `d8108f18`）：调整 `retro_init()` 初始化顺序并补齐 `SET_CONTROLLER_INFO (35)` 后，实机稳定出满 60 帧（`frame 59 size=256x240 non_black=26516`，`EXIT=0`）。
+- [x] **V4 · `easyrpg_libretro.so` `.fxp` 三重段错误修复验收 PASS**（`FluxUI` PR #213 `72cceeca` + `FluxOS-Extensions` PR #3 `5db27cae` / Run #17）：`ld-linux-aarch64.so.1 --list` 零缺库，`flux-libretro` 实机出帧 `320x240` / `258` 色 `REAL_OUTPUT` `EXIT=0`，RetroArch `1.22.2` 与 `dmesg` 全程 `no-segfault`。
+- [x] **V5 · OTA `baseos-update apply` 新系统 `B → A` 自动重启防绿灯黑屏验收 PASS**（`FluxOS` PR #242 `515889ed`）：新系统基线实测 `V5_APPLY_EXIT=0`、`ELAPSED=116.73s`、`RECONNECTED_AFTER=9.27s`，零绿灯黑屏，`trial: none (committed)`，全程 eMMC `0 0 0 0`。
 
 ### Run #640（`2775aa4c`）+ PR #237–#240 + FluxUI PR #209–#210 联合实机验收批次（2027-01-01，eMMC `0 0 0 0`）
 - [x] **拔出/插入 3.5mm 耳机外放爆音与切换断音彻底修复（8/8 实机 PASS）**（`FluxOS` PR #237 + PR #240）：移除冗余 `'Playback Path'` 写入导致的硬件 DAC 瞬时拉升与 `210ms` 断音，改为 `<5ms` DAC 瞬时钳位快路径 + 静音 4 步软斜坡兜底 + `25ms` 轮询；实机 4 轮（8/8 次）插拔零爆音、零断音、零音量跳变。
