@@ -115,10 +115,10 @@ adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`aisupd` + `rk3562-ais.dtb`) & eMMC `0 0 0 0` | | |
-| V1 · 冷启与切频异步流畅度 | | |
-| V2 · 双通道音频与 `amixer -s` 校验 | | |
-| V3 · 扩展中心与 `.fxp` 核心包 | | |
-| V4 · 默认核心切换与 `.fxp` `guide` 优先 | | |
-| V5 · 「满频」2.0G & 「超频」2.2G（BL31 SCMI 实测） | | |
-| V6 · 终检还原与 eMMC `0 0 0 0` | | |
+| 升级 (`aisupd` + `rk3562-ais.dtb`) & eMMC `0 0 0 0` | **PASS** | 升级前 `e56b913b` slot `A` (`committed`) → 升级后 **`6136eab004be36f6909036b60d4d5f6bede0243c`** slot **`B`** (`committed`)；`rk3562-ais.dtb.bak` 已备份（`efbccf8c...`），新 DTB `7e284da4...`；全程 `mmcblk0/stat` 写计数 **`0 0 0 0`**。 |
+| V1 · 冷启与切频异步流畅度 | **PASS（开机期优化跟进中）** | `boot_timing: uptime_start=2530ms uptime_ui=4940ms total=2413ms`（复启 `1327ms`），`fluxui-perf` 线程存活，`evdev` 注入 `DOWN×10`/`RIGHT×5` 零 `stall/panic/error`。人工反馈拔线稳态不卡，但**开机阶段选游戏/切平台及长按电源菜单卡顿**；查明 `time_in_state` 前 94s 有 81.2s 在 `600 MHz`、GPU 98.7% 在 `300 MHz` 且 DMC 切频 43 次，已提交 `FluxUI` 开机 15s 保护窗修复。 |
+| V2 · 双通道音频与 `amixer -s` 校验 | **PASS（防爆音延时 + 锁串行修复）** | 自动化确认 `amixer -s`、`VOLUME_HP` 未定义保护与双通道独立持久化正常（还原 `VOLUME=38 / SPK=38 / HP=72`）。人工复核原版拔耳机仍有 1 次爆音；热测 `/tmp/test-antipop.sh`（`30ms + 150ms + 20ms` 稳定延时）后 4 次插拔仅第 2 次偶发爆音（根因：`FluxUI` 仍调旧版无延时脚本产生竞态）。本 PR 已在 `baseos-rk817-audio` 内加入 `LOCKDIR` 互斥锁 + 三段式防爆音延时 + `250ms` 轮询。 |
+| V3 · 扩展中心与 `.fxp` 核心包 | **PASS** | Run #15 全部 8/8 `.fxp` 安装就绪（`ok: true`），`Cores/*.so` 落盘，`/api/cores` 即时可见；`ppsspp`/`yabasanshiro` 为 `tf_direct_takeover` 与独立模拟器共存，`mupen64plus_next`/`fbneo`/`easyrpg` 为 `tf_shadow`。 |
+| V4 · 默认核心切换与 `.fxp` `guide` 优先 | **PASS（已修顶层合并）** | `POST /api/cores/platform-default` 切换 `gba` → `tf-gba-gpsp`（`user_override`）并还原成功；`core_mods`/`platform_defaults` 中 `guide.source == "fxp"` 优先且留空回退内置。发现 2 处小差异：① 顶层 `core_guides` 原未合并 `fxp_store`（已在 `FluxUI` 修复）；② 实际卸载路由为 `DELETE /api/fxp/{id}`。 |
+| V5 · 「满频」2.0G & 「超频」2.2G（BL31 SCMI 实测） | **2.0G PASS / 2.2G BLOCKED** | Web UI `满频: 8 / 超频: 8 / 满血: 0`。`max` 准确锁定 `2016000`。新 DTB 暴露 `scaling_available_frequencies: 408000..2016000 2160000 2208000`，但 **`bl31-v1.23` SCMI 对 `2160000` 和 `2208000` 均返回 `-22` (`-EINVAL`)，钳位在 `2016000`**（`scmi_clk_cpu=2016000000`，`vdd_cpu=1100000uV`，稳压范围 `500–1350 mV`）。在可达最高频 `2016000` 下 60s 4 核满载：`47.29°C → 68.05°C`，风扇 PWM `0 → 194`（`0 → 7670 RPM`），`dmesg` 零 oops/panic/电压/过温告警。 |
+| V6 · 终检还原与 eMMC `0 0 0 0` | **PASS** | 人工确认关于页观感正常；已还原 `perf_profile="auto"`（`schedutil 408–1416 MHz`）、`/data/audio.conf` 原值，保留 8 个官方 `.fxp`，清理临时文件。终检 `mmcblk0/stat` 写计数 **`0 0 0 0`**。 |

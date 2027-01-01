@@ -103,11 +103,41 @@ get_current_path() {
 	fi
 }
 
-# Switch RK817 playback path and immediately re-apply target channel DAC volume
-# in a single `amixer -s` batch to eliminate audible pops:
+# Switch RK817 playback path with a lock-serialized, 3-stage anti-pop sequence:
 # On RK817 codec, changing 'Playback Path' resets hardware DAC gain to near-max
-# (HP=78%, SPK=99%), so both amps MUST be muted first, DAC volume applied right
-# after switching 'Playback Path', and the target amp unmuted last.
+# (HP=78%, SPK=99%) and produces a DC transient across coupling caps / external
+# PA (gpio-115 spk-con). Serializing callers via a lock dir prevents FluxUI and
+# `watch` from interleaving during rapid plug/unplug cycles.
+LOCKDIR=/run/fluxos-rk817-audio.lock
+
+sleep_us() {
+	if command -v usleep >/dev/null 2>&1; then
+		usleep "$1" 2>/dev/null || :
+	fi
+}
+
+acquire_audio_lock() {
+	i=0
+	while [ "$i" -lt 40 ]; do
+		if mkdir "$LOCKDIR" 2>/dev/null; then
+			echo "$$" > "$LOCKDIR/pid" 2>/dev/null || :
+			return 0
+		fi
+		old="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+		if [ -n "$old" ] && ! kill -0 "$old" 2>/dev/null; then
+			rm -rf "$LOCKDIR" 2>/dev/null || :
+			continue
+		fi
+		sleep_us 25000
+		i=$((i + 1))
+	done
+	return 1
+}
+
+release_audio_lock() {
+	rm -rf "$LOCKDIR" 2>/dev/null || :
+}
+
 apply_path() {
 	command -v amixer >/dev/null 2>&1 || return 0
 	target="$1"
@@ -124,6 +154,8 @@ apply_path() {
 				;;
 		esac
 	fi
+	locked=0
+	acquire_audio_lock && locked=1
 	case "$target" in
 		HP|hp)
 			if [ -n "$parsed_vol" ]; then
@@ -138,12 +170,19 @@ apply_path() {
 				VOLUME="$VOLUME_HP"
 			fi
 			printf '%s\n' \
-				"sset Speaker off" \
 				"sset Headphone off" \
-				"sset 'Playback Path' HP" \
-				"sset DAC ${VOLUME_HP}%" \
-				"sset Headphone on" \
+				"sset Speaker off" \
+				"sset DAC 0%" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
+			sleep_us 30000
+			printf '%s\n' \
+				"sset 'Playback Path' HP" \
+				"sset DAC 0%" \
+				| amixer -c "$CARD" -q -s 2>/dev/null || :
+			sleep_us 150000
+			amixer -c "$CARD" -q sset DAC "${VOLUME_HP}%" 2>/dev/null || :
+			sleep_us 20000
+			amixer -c "$CARD" -q sset Headphone on 2>/dev/null || :
 			;;
 		SPK|spk)
 			if [ -n "$parsed_vol" ]; then
@@ -156,19 +195,28 @@ apply_path() {
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
-				"sset 'Playback Path' SPK" \
-				"sset DAC ${VOLUME_SPK}%" \
-				"sset Speaker on" \
+				"sset DAC 0%" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
+			sleep_us 30000
+			printf '%s\n' \
+				"sset 'Playback Path' SPK" \
+				"sset DAC 0%" \
+				| amixer -c "$CARD" -q -s 2>/dev/null || :
+			sleep_us 150000
+			amixer -c "$CARD" -q sset DAC "${VOLUME_SPK}%" 2>/dev/null || :
+			sleep_us 20000
+			amixer -c "$CARD" -q sset Speaker on 2>/dev/null || :
 			;;
 		OFF|off)
 			printf '%s\n' \
 				"sset Headphone off" \
 				"sset Speaker off" \
+				"sset DAC 0%" \
 				"sset 'Playback Path' OFF" \
 				| amixer -c "$CARD" -q -s 2>/dev/null || :
 			;;
 	esac
+	[ "$locked" = "1" ] && release_audio_lock
 }
 
 do_apply() {
@@ -266,7 +314,11 @@ do_watch() {
 	last="$(read_hp_state)"
 	do_apply
 	while :; do
-		sleep 2
+		if command -v usleep >/dev/null 2>&1; then
+			usleep 250000 2>/dev/null || sleep 1
+		else
+			sleep 1
+		fi
 		cur="$(read_hp_state)"
 		if [ "$cur" != "$last" ]; then
 			last="$cur"
