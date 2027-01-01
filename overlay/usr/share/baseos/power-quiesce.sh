@@ -109,6 +109,7 @@ power_quiesce() {
 		(
 			sleep 8 2>/dev/null || :
 			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
+			[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
 				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
 					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
@@ -240,5 +241,12 @@ power_quiesce() {
 			sleep 0.5 2>/dev/null || :
 		fi
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
+	fi
+	# Turn off green power LED right before reboot -f / poweroff -f so any
+	# subsequent green-LED-on black screen proves Linux reset succeeded and
+	# U-Boot reached pocket_ais_early_power_led_on(), whereas LED-off proves
+	# Linux wedged inside device_shutdown()/sys_reboot().
+	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && [ -w /sys/class/leds/green/brightness ]; then
+		printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 	fi
 }
