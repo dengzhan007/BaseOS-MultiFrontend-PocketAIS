@@ -966,6 +966,9 @@ int main(int argc, char **argv)
 
 	kmsg_log("baseos: rk3562 baseos-init start");
 	write_sysfs("/sys/class/graphics/fbcon/cursor_blink", "0\n");
+	/* Keep cold boot safely capped at stock 2.016 GHz when OC OPP table is active;
+	 * FluxUI unlocks 2.208 GHz only when the user explicitly selects Overclock mode. */
+	write_sysfs("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "2016000\n");
 	/* Silence pwm-fan smart=1 window as early as /sys is mounted (zero shell glob). */
 	for (int hi = 0; hi < 8; hi++) {
 		char fan_path[96];
