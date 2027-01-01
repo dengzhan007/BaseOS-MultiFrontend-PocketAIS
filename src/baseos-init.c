@@ -969,6 +969,11 @@ int main(int argc, char **argv)
 	/* Keep cold boot safely capped at stock 2.016 GHz when OC OPP table is active;
 	 * FluxUI unlocks 2.208 GHz only when the user explicitly selects Overclock mode. */
 	write_sysfs("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "2016000\n");
+	/* Pin DMC to top OPP during early boot to avoid LPDDR retraining stalls while loading
+	 * squashfs/SDL/FluxUI; FluxUI relaxes DMC back to dmc_ondemand when the menu goes idle. */
+	write_sysfs("/sys/class/devfreq/dmc/max_freq", "798000000\n");
+	write_sysfs("/sys/class/devfreq/dmc/min_freq", "798000000\n");
+	write_sysfs("/sys/class/devfreq/dmc/governor", "performance\n");
 	/* Silence pwm-fan smart=1 window as early as /sys is mounted (zero shell glob). */
 	for (int hi = 0; hi < 8; hi++) {
 		char fan_path[96];
