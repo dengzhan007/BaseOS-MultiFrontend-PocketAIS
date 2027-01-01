@@ -5,27 +5,28 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2026-12-31 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ c3f61d9c`（Run #618 OTA slot **`A`** `committed` + U-Boot Run #112 已刷 TF `mmcblk1`，T1–T6 自动化 PASS，eMMC `0 0 0 0`，10 次软重启 `0.93–1.00s` / `2.46–2.52s`）+ `dengzhan007/FluxUI` `main @ 2ceafac6`（Run #832 已对齐）
-- **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–10 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
+- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` `main @ 0866f111`（Run #623 slot `B` `committed`，`main` 已有 Run #626 含 PR #230/#232）+ `dengzhan007/FluxUI` `main`（PR #202/#203/#204 已合入）+ `dengzhan007/FluxOS-Extensions`（独立 `.fxp` 扩展仓已建立）
+- **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ---
 
-## 🟡 已做但未验收（已合入 `main`，待人工或专项资源实机补测）
+## 🟡 已做但未验收（已合入 `main`，待刷入最新 FluxOS + FluxUI 后联合上机验收）
 
+- [ ] **双通道音频独立音量记忆与热插拔修复（`FluxOS` PR #230/#232 Run #626 + `FluxUI` PR #201/#202 已合入）**：刷入后上机实测物理插拔 3.5mm 耳机，验证空 `VOLUME_HP` 不再触发静音、外放/耳机独立记忆不跳变、主界面 500ms 独立热插拔轮询与游戏内双通道 OSD 提示正常。
+- [ ] **「关于 FluxOS」弹窗单页大字滚动与分类卡片排版（`FluxUI` PR #201/#202 已合入）**：刷入后上机核验单页垂直滚动、分类卡片视觉层次与 `▲/▼` 翻页体验（已删除无意义蓝底胶囊）。
+- [ ] **开机动态壁纸无缝衔接 & 消除刚开机按键无响应（`FluxUI` PR #201/#203 已合入）**：刷入后实机冷启验证淡入完成后动态壁纸立即平滑流动且无跳变、按键（方向键与 `A` 键）立即可响应、不吞输入，同时复核冷启耗时（`boot-first-frame` / `FluxUI total`）无回退与 eMMC `0 0 0 0`。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
-- [ ] **完善扬声器 / 耳机双通道独立音量记忆（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工确认音量不再跳变，但机台旧 `user.toml` 残留 `volume_speaker=30`/`volume_headphone=70` 导致插耳机恢复 `70%`；同时补齐 `FluxUI` `ingame.rs` 热插拔 `poll_audio_output_switch()` 与 OSD 通道标识，以及 `FluxOS` `baseos-rk817-audio` 的 `VOLUME_SPK`/`VOLUME_HP` 拆分持久化。
-- [ ] **S3 深度休眠待机功耗实测（人工，延后）**：拔掉 USB-C 实测 2h+ 或过夜待机掉电率，确认唤醒后 Wi-Fi（`aic8800_fdrv`）、音频（RK817）、UART1 摇杆灯与手柄状态完整恢复。
-- [ ] **`.fxp` 现代核心实机导入抽检（PR #172，待编译 `.fxp` 后测试）**：`/api/fxp/installed` 与 `/api/cores` 已验证，待编译现代核心 `.fxp` 包后上机抽检。
+- [ ] **Web 端统一「扩展中心」与 `FluxOS-Extensions` 首批 4 核心 `.fxp` 实机抽检（`FluxUI` PR #204 + `FluxOS-Extensions` PR #1）**：刷入后验证 Web 端统一上传/卸载管理，以及 `easyrpg`（含 `platforms.d/easyrpg.toml` 自动注册）、`gpsp`（64 位替代 eMMC 32 位）、`arq_gba`、`melondsds`（JIT 软渲染）在实机正常加载且零缺失 `.so`。
 
 ---
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P1 · 已知缺陷与核心体验
-- [ ] **「关于 FluxOS」弹窗改为单页大字垂直滚动并删除蓝底胶囊（待 Gemini-Web，见 `docs/HANDOFF.md` 11.4）**：人工反馈 2×2 布局信息过密字太小且 Logo 下方蓝色胶囊无意义，改为单页单列大字可上下滚动布局（`20–24px`），删除蓝底胶囊并补齐 `info_modal` `▲/▼` 滚动支持。
-- [ ] **评估替换老旧默认核心**：待 PR #172 现代核心 `.fxp` 编译与实机验证后，决定是否替换默认核心（如 GBA `mgba` → `arq_gba`/`gpsp`、SFC `snes9x2010` → `snes9x` 等）。
+### P1 · 核心扩展生态 Batch 2（基于 2027-01-01 实机 128 核心盘点）
+- [ ] **收编 TF 卡现有 4 个散落核心为正式 `.fxp` 扩展包**：将 `/mnt/sdcard/Cores` 现有的 `mupen64plus_next`（GLES3/GLES2 版，覆盖 eMMC 不适合 Mali-G52 的 `2.8-Vulkan`）、`fbneo`（新版）、`ppsspp_libretro`（eMMC 缺 libretro 版）、`yabasanshiro`（新版）纳入 `FluxOS-Extensions` 统一维护与回滚（注意：`parallel_n64` TF 卡 `1.0` 比 eMMC `2.0-rc2` 旧，暂不覆盖；SFC 因原厂 `snes9x` 1.63 进程内黑屏继续保持 `snes9x2010`）。
+- [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
 
 ### P3 · 中远期加分项
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
@@ -35,6 +36,10 @@
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### S3 深度休眠与本机 128 核心盘点（2027-01-01，实机 PASS，eMMC `0 0 0 0`）
+- [x] **S3 深度休眠待机与离电功耗实测 PASS**（`FluxOS` `0866f111`，`mem_sleep = s2idle [deep]`）：拔电跨度 `4h 17m 50s` 两次进出 S3 `success=2 / fail=0`（唤醒源 `IRQ 69, rk817`），内核唤醒 `0.530s–0.776s`、VOP2→DSI 恢复 `~0.480s`、TF 卡 `198 MHz` SDR104 重调谐与 Wi-Fi `aic8800D80` `~2.4s–2.6s` 自动重连正常；离电耗电首次 `100% → 98%`、第二次 `98% → 98%`（零掉电），音频/输入/ADB 均健康，eMMC 写入严格 `0 0 0 0`。
+- [x] **本机 128 个 Libretro 核心版本只读盘点完成**：核清 eMMC 64 位（119）、eMMC 32 位（3）与 TF 卡（6）全量核心；确认 `easyrpg`、`arq_gba` 双端缺失、`gpsp`/`desmume` 混装 32 位 ARM、`melondsds` eMMC 版历史不可用，据此将 `FluxOS-Extensions` 首批默认 CI 矩阵精简为 4 个 P0 核心（`easyrpg`、`gpsp`、`arq_gba`、`melondsds`），其余 4 个（`mgba`、`dosbox_pure`、`fake08`、`scummvm`）保留配方改为手动按需构建。
 
 ### FluxOS Run #618 + U-Boot Run #112 + FluxUI Run #832 联合实机验收批次（2026-12-31，T1–T6 自动化 PASS，eMMC `0 0 0 0`）
 - [x] **物理断电冷开机复核（人工，2027-01-01）**：用户实机确认「开机没问题」，软重启 10/10 与断电冷开机均稳定进入 TF 卡 FluxOS。
@@ -89,6 +94,7 @@
 - [x] **`P0-3` `power-quiesce.sh` 动态读取 FAT32 `BPB_BkBootSec`（`0x32`）**（`FluxOS` PR #199 `067afc72`，Run #552 slot `B` `committed`）：实机 TF 只读 `mmcblk1p1=6` / `mmcblk1p4=3`，隔离镜像 `real.img`（`BkBootSec=3`）、`bk6`、`bk3`/`bk9`（`sentinel_sec6=0x5a` 未误动）与 `bk0`（回退 `6`）全数 PASS。
 - [x] **游戏内热键免重启热重载 + 概览页截图项 + Web USB-C 模式卡片**（`FluxUI` PR #187 `2be20600`）：`Snes9x 2010` 运行态 `PUT /api/prefs` 实测 `seq=9/10` 热重载且 PID `921` 未变；概览 14 行含 `游戏内截图`；Web `#usb-mode-card` 与 `/api/system/usb-mode`（`mode:"adb", supported:true`、非法 `POST` 返回 `400`）PASS。
 - [x] **Web 热键工作室 & `POST /api/prefs/hotkeys/capture` 实机 `evdev` 录入**（`FluxUI` PR #188 `8ee718e8`，Run #802）：双视图 WebP 合图、`18/18` `data-btn` 热区、动态 `#hks-screen-hud` 悬停刷新、编辑器 `long_press`/`double_tap` 滑块、冲突一键互换/覆盖提示均浏览器 0 JS error 通过；`600ms` 自动超时返回 `status:"timeout"`；人工补测成功捕获 `SELECT + L2` 霍尔扳机组合键（`ok:true, suggested_kind:"modifier_combo"`）。（后续非阻塞并发与 WebP 修复已在 PR #189 / Run #804 闭环。）
+
 ### Run #546 自动化验收批次（2026-12-31，eMMC 全程 `0 0 0 0`）
 - [x] **Run #546 整机 OTA (`B → A`) 与二次冷启 / 60 FPS 回归**（`FluxOS` `4d70575b` + `FluxUI` `c592afc5`）：slot `A` `committed`，eMMC 6 个检查点严格 `0 0 0 0`，二次冷启 `1261ms` / `3.00s`，着色器缓存全命中（`ui_shader=6ms`、`DynamicBgShader=13ms`、`OverlayShader=6ms`）；`waves` 199 稳态窗待机均 `59.89 FPS`、活跃均 `59.45 FPS`（零 `panic`/`error`/`stall:`）。
 - [x] **高价值功能补全 P0（4/4 自动化通过）**（`FluxUI` PR #182 + `FluxOS` PR #194）：`P0-1` 低电保护逻辑就位；`P0-2` `sleep_to_poweroff_mins` 持久化与 `/sys/class/rtc/rtc0/wakealarm` 读写清零 PASS；`P0-3` FAT32 Dirty Bit 清理脚本与 `mmcblk1p1` `0x00` 核验 PASS；`P0-4` 15s RK817 `current_now` 采样零抖动 PASS。
