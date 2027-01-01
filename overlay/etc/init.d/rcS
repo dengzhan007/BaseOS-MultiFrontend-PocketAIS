@@ -1,8 +1,8 @@
 #!/bin/sh
-# Compatibility wrapper: BaseOS early init is now executed directly by
-# static C /usr/sbin/baseos-init from /etc/inittab.
-if [ -x /usr/sbin/baseos-init ]; then
-	exec /usr/sbin/baseos-init "$@"
+# Compatibility wrapper: FluxOS early init is now executed directly by
+# static C /usr/sbin/fluxos-init from /etc/inittab.
+if [ -x /usr/sbin/fluxos-init ]; then
+	exec /usr/sbin/fluxos-init "$@"
 fi
-echo 'baseos: missing /usr/sbin/baseos-init' > /dev/kmsg 2>/dev/null || :
+echo 'fluxos: missing /usr/sbin/fluxos-init' > /dev/kmsg 2>/dev/null || :
 exit 1
