@@ -2,7 +2,7 @@
 # Assemble work/<target>/rootfs.tar from overlay/, work/tools/, and Wi-Fi firmware.
 # Usage: ./build-rootfs.sh [target]
 # Optional:
-#   BASEOS_MODULES_DIR=/path/to/modules/5.10.226  Override Wi-Fi kernel modules directory
+#   FLUXOS_MODULES_DIR=/path/to/modules/5.10.226  Override Wi-Fi kernel modules directory (legacy: BASEOS_MODULES_DIR)
 #   FLUXUI_BUNDLE_DIR=/path/to/fluxui             Override unified FluxUI bundle directory
 set -eu
 
@@ -31,8 +31,8 @@ if [ ! -f "$TOOLS/.stamp" ] || ! "$HERE/tools/tools-stamp.sh" | cmp -s - "$TOOLS
   exit 1
 fi
 
-BASEOS_VERSION="$(tr -d ' \n' < "$HERE/VERSION")"
-BASEOS_BUILD="${BASEOS_BUILD:-$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo dev)}"
+FLUXOS_VERSION="$(tr -d ' \n' < "$HERE/VERSION")"
+FLUXOS_BUILD="${FLUXOS_BUILD:-${BASEOS_BUILD:-$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo dev)}}"
 
 WORK="$HERE/work/$TARGET"
 STAGE="$WORK/rootfs-stage"
@@ -45,7 +45,7 @@ mkdir -p \
   "$STAGE/etc" "$STAGE/etc/ssl/certs" \
   "$STAGE/opt" \
   "$STAGE/usr/bin" "$STAGE/usr/sbin" "$STAGE/usr/lib" "$STAGE/usr/libexec" \
-  "$STAGE/usr/share/baseos" \
+  "$STAGE/usr/share/fluxos" \
   "$STAGE/dev" "$STAGE/proc" "$STAGE/sys" "$STAGE/tmp" "$STAGE/run" "$STAGE/var/run" \
   "$STAGE/mnt" "$STAGE/mnt/boot" "$STAGE/mnt/sdcard" "$STAGE/mnt/mmc" \
   "$STAGE/mnt/emmc-sys" "$STAGE/mnt/emmc-root" \
@@ -57,6 +57,12 @@ ln -sfn /mnt/sdcard "$STAGE/mnt/SDCARD"
 cp -a "$HERE/overlay/." "$STAGE/"
 [ ! -f "$STAGE/usr/sbin/baseos-migrate-bootfit" ] || chmod 0755 "$STAGE/usr/sbin/baseos-migrate-bootfit"
 
+# Promote /usr/share/baseos -> /usr/share/fluxos and keep compat symlink for FluxUI/legacy callers.
+if [ -d "$STAGE/usr/share/baseos" ] && [ ! -L "$STAGE/usr/share/baseos" ]; then
+  cp -a "$STAGE/usr/share/baseos/." "$STAGE/usr/share/fluxos/"
+  rm -rf "$STAGE/usr/share/baseos"
+fi
+ln -sfn fluxos "$STAGE/usr/share/baseos"
 # Single-OS architecture (PaperPlaneOS-style): strip retired multi-frontend
 # discovery/selector/compat scripts from the staged rootfs.
 rm -f \
@@ -72,8 +78,8 @@ install -m 0755 "$TOOLS/busybox" "$STAGE/bin/busybox"
 ln -sf /bin/busybox "$STAGE/usr/bin/busybox"
 install -m 0755 "$TOOLS/boot-clock" "$STAGE/usr/bin/boot-clock"
 install -m 0755 "$TOOLS/fbsplash" "$STAGE/usr/bin/fbsplash"
-install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/baseos/boot.ttf"
-install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/baseos/boot-cjk.ttc"
+install -m 0644 "$TOOLS/boot.ttf" "$STAGE/usr/share/fluxos/boot.ttf"
+install -m 0644 "$TOOLS/boot-cjk.ttc" "$STAGE/usr/share/fluxos/boot-cjk.ttc"
 
 # Generate FluxOS Editorial Dark bootlogo & USB Mass Storage BMP assets.
 BOOTLOGO_DIR="$WORK/bootlogo"
@@ -83,10 +89,10 @@ if [ ! -s "$BOOTLOGO_DIR/logo.bmp" ] || [ ! -s "$BOOTLOGO_DIR/usb_storage.bmp" ]
   python3 "$HERE/tools/gen_bootlogo.py" --out-dir "$BOOTLOGO_DIR"
 fi
 if [ -s "$BOOTLOGO_DIR/logo.bmp" ]; then
-  install -m 0644 "$BOOTLOGO_DIR/logo.bmp" "$STAGE/usr/share/baseos/logo.bmp"
+  install -m 0644 "$BOOTLOGO_DIR/logo.bmp" "$STAGE/usr/share/fluxos/logo.bmp"
 fi
 if [ -s "$BOOTLOGO_DIR/usb_storage.bmp" ]; then
-  install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/baseos/usb_storage.bmp"
+  install -m 0644 "$BOOTLOGO_DIR/usb_storage.bmp" "$STAGE/usr/share/fluxos/usb_storage.bmp"
 fi
 
 # Stage unified single-system FluxOS bundle into /opt/fluxui/ when present.
@@ -128,7 +134,7 @@ cat > "$STAGE/etc/ewdbd.conf" <<EOF
 # Override persistently at /data/ewdb/ewdbd.conf.
 
 [device]
-name = baseos
+name = fluxos
 model = $PROFILE_MODEL
 device = $PROFILE_TARGET
 state = /data/ewdb
@@ -138,7 +144,7 @@ shell = /bin/sh
 
 [props]
 ro.product.manufacturer = AISLPC
-ro.build.version.release = $BASEOS_VERSION
+ro.build.version.release = $FLUXOS_VERSION
 ro.build.version.sdk = 0
 
 [commands]
@@ -149,7 +155,8 @@ screencap = ewdbd screencap
 bugreportz = ewdbd bugreportz
 
 [bugreport]
-baseos-release = cat /etc/baseos-release
+fluxos-release = cat /etc/fluxos-release
+baseos-release = cat /etc/fluxos-release
 uname = uname -a
 cmdline = cat /proc/cmdline
 dmesg = dmesg
@@ -179,8 +186,8 @@ if [ -d "$WIFI_FW" ]; then
 fi
 
 # Stage Linux 5.10.226 Wi-Fi kernel modules (prefer Stage 3B slim kernel modules when built).
-if [ -n "${BASEOS_MODULES_DIR:-}" ]; then
-  MOD_SRC="$BASEOS_MODULES_DIR"
+if [ -n "${FLUXOS_MODULES_DIR:-${BASEOS_MODULES_DIR:-}}" ]; then
+  MOD_SRC="${FLUXOS_MODULES_DIR:-$BASEOS_MODULES_DIR}"
 elif [ -d "$WORK/kernel-slim/modules/5.10.226" ]; then
   MOD_SRC="$WORK/kernel-slim/modules/5.10.226"
 else
@@ -203,7 +210,7 @@ fi
 # ld.so.conf/cache, and /usr/share/alsa when built by build-usr-lib.sh.
 USR_LIB_DIR="$WORK/usr-lib"
 if [ -s "$USR_LIB_DIR/usr-lib.sqfs" ]; then
-  install -m 0644 "$USR_LIB_DIR/usr-lib.sqfs" "$STAGE/usr/share/baseos/usr-lib.sqfs"
+  install -m 0644 "$USR_LIB_DIR/usr-lib.sqfs" "$STAGE/usr/share/fluxos/usr-lib.sqfs"
   ln -sf /usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 "$STAGE/lib/ld-linux-aarch64.so.1"
   cat > "$STAGE/etc/ld.so.conf" <<'EOF'
 /usr/lib/aarch64-linux-gnu
@@ -255,11 +262,14 @@ link_bb /usr/sbin \
 
 # Write /etc/fluxos-release with /etc/baseos-release compatibility symlink.
 cat > "$STAGE/etc/fluxos-release" <<EOF
-PRETTY_NAME="FluxOS $BASEOS_VERSION ($PROFILE_MODEL)"
-FLUXOS_VERSION=$BASEOS_VERSION
-FLUXOS_BUILD=$BASEOS_BUILD
-BASEOS_VERSION=$BASEOS_VERSION
-BASEOS_BUILD=$BASEOS_BUILD
+PRETTY_NAME="FluxOS $FLUXOS_VERSION ($PROFILE_MODEL)"
+FLUXOS_VERSION=$FLUXOS_VERSION
+FLUXOS_BUILD=$FLUXOS_BUILD
+FLUXOS_TARGET=$PROFILE_TARGET
+FLUXOS_MODEL="$PROFILE_MODEL"
+FLUXOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
+BASEOS_VERSION=$FLUXOS_VERSION
+BASEOS_BUILD=$FLUXOS_BUILD
 BASEOS_TARGET=$PROFILE_TARGET
 BASEOS_MODEL="$PROFILE_MODEL"
 BASEOS_MODEL_STRING=$PROFILE_MODEL_STRING

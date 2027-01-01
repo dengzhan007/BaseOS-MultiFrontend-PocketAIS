@@ -6,8 +6,8 @@
 # poweroff -f if the PMIC helper is unavailable.
 MARKER="${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}"
 BUSYBOX="${BASEOS_BUSYBOX:-/bin/busybox}"
-RK817_OFF="${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}"
-QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/baseos/power-quiesce.sh}"
+RK817_OFF="${BASEOS_RK817_OFF:-/usr/sbin/fluxos-rk817-poweroff-prep}"
+QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/fluxos/power-quiesce.sh}"
 
 # shellcheck source=overlay/usr/share/baseos/power-quiesce.sh
 . "$QUIESCE"

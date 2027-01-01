@@ -1,4 +1,4 @@
-/* Static C early-init for BaseOS on Pocket AIS (RK3562).
+/* Static C early-init for FluxOS on Pocket AIS (RK3562).
  * Replaces /etc/init.d/rcS shell script to eliminate ~30+ fork/exec calls
  * on the critical boot path before the frontend's first frame.
  *
@@ -461,7 +461,8 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	if (rf) {
 		char line[256];
 		while (fgets(line, sizeof(line), rf)) {
-			if (strncmp(line, "BASEOS_TARGET=", 14) == 0) {
+			if (strncmp(line, "FLUXOS_TARGET=", 14) == 0 ||
+			    strncmp(line, "BASEOS_TARGET=", 14) == 0) {
 				char *val = trim_ws_inplace(line + 14);
 				char lower[64];
 				size_t n = strlen(val);
@@ -680,9 +681,9 @@ static void mount_tf_p4(void)
 	if (is_mountpoint("/mnt/sdcard")) {
 		write_new_file("/run/sdcard-mounted", "1\n", 0644);
 	} else {
-		kmsg_log("baseos: ERROR failed to mount TF card data partition (p4) — check FAT32/exFAT format");
+		kmsg_log("fluxos: ERROR failed to mount TF card data partition (p4) — check FAT32/exFAT format");
 		const char *const splash_argv[] = {
-			"/usr/bin/baseos-splash", "--important", "0",
+			"/usr/bin/fluxos-splash", "--important", "0",
 			"SD CARD ERROR: CHECK FAT32/exFAT", NULL
 		};
 		run_cmd(splash_argv, false, true);
@@ -706,7 +707,7 @@ static void spawn_hw_prep(void)
 	if (pid != 0)
 		return;
 	const char *const audio_argv[] = {
-		"/usr/sbin/baseos-rk817-audio", "apply", NULL
+		"/usr/sbin/fluxos-rk817-audio", "apply", NULL
 	};
 	run_cmd(audio_argv, false, true);
 	_exit(0);
@@ -736,10 +737,10 @@ static void spawn_deferred_services(void)
 
 	/* Deferred hardware housekeeping (moved out of pre-first-frame spawn_hw_prep). */
 	const char *const pmic_argv[] = {
-		"/usr/sbin/baseos-rk817-poweroff-prep", "--clear-only", NULL
+		"/usr/sbin/fluxos-rk817-poweroff-prep", "--clear-only", NULL
 	};
 	const char *const fan_argv[] = {
-		"/usr/sbin/baseos-fan", "apply", NULL
+		"/usr/sbin/fluxos-fan", "apply", NULL
 	};
 	run_cmd(pmic_argv, false, false);
 	run_cmd(fan_argv, false, false);
@@ -773,7 +774,7 @@ static void spawn_deferred_services(void)
 		unlink("/run/baseos-mark-storage-expanded");
 	}
 
-	const char *const audio_watch[] = { "/usr/sbin/baseos-rk817-audio", "watch", NULL };
+	const char *const audio_watch[] = { "/usr/sbin/fluxos-rk817-audio", "watch", NULL };
 	run_cmd(audio_watch, false, false);
 
 	const char *const dev_argv[] = { "/etc/init.d/dev", NULL };
@@ -795,13 +796,13 @@ static void spawn_deferred_services(void)
 	pid_t ep = fork();
 	if (ep == 0) {
 		const char *const probe_argv[] = {
-			"/usr/sbin/baseos-emmc-bridge", "probe", NULL
+			"/usr/sbin/fluxos-emmc-bridge", "probe", NULL
 		};
 		if (run_cmd(probe_argv, false, true) == 0 &&
 		    access("/data/baseos/emmc-roms-hook.prompted", F_OK) != 0 &&
-		    access("/usr/sbin/baseos-emmc-roms-hook", X_OK) == 0) {
+		    access("/usr/sbin/fluxos-emmc-roms-hook", X_OK) == 0) {
 			const char *const status_argv[] = {
-				"/usr/sbin/baseos-emmc-roms-hook", "status", NULL
+				"/usr/sbin/fluxos-emmc-roms-hook", "status", NULL
 			};
 			char st_out[64];
 			if (run_cmd_capture(status_argv, st_out, sizeof(st_out)) == 0 &&
@@ -964,7 +965,7 @@ int main(int argc, char **argv)
 	if (!devtmpfs_mounted())
 		mount("dev", "/dev", "devtmpfs", 0, NULL);
 
-	kmsg_log("baseos: rk3562 baseos-init start");
+	kmsg_log("fluxos: rk3562 fluxos-init start");
 	write_sysfs("/sys/class/graphics/fbcon/cursor_blink", "0\n");
 	/* Keep cold boot safely capped at stock 2.016 GHz when OC OPP table is active;
 	 * FluxUI unlocks 2.208 GHz only when the user explicitly selects Overclock mode. */
@@ -994,14 +995,14 @@ int main(int argc, char **argv)
 
 	/* 2. Mount /usr/lib squashfs if present and not already mounted, then
 	 * sequentially warm the boot-sorted front 24 MiB (LZ4-HC) in background. */
-	const char *usr_lib_image = "/usr/share/baseos/usr-lib.sqfs";
+	const char *usr_lib_image = "/usr/share/fluxos/usr-lib.sqfs";
 	struct stat img_st;
 	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
 	    !is_mountpoint("/usr/lib")) {
 		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
 			spawn_readahead(usr_lib_image, 24u * 1024u * 1024u);
 		} else {
-			kmsg_log("baseos: failed to mount usr-lib.sqfs");
+			kmsg_log("fluxos: failed to mount usr-lib.sqfs");
 		}
 	}
 
@@ -1027,7 +1028,7 @@ int main(int argc, char **argv)
 	/* 4. Start minimal static input udev daemon asynchronously in parallel
 	 * with /data + TF p4 mounts; wait for its parent to exit before returning
 	 * so /run/udev/data/ is guaranteed ready before frontend-session starts. */
-	const char *const udevd_argv[] = { "/usr/sbin/baseos-udevd", "--daemon", NULL };
+	const char *const udevd_argv[] = { "/usr/sbin/fluxos-udevd", "--daemon", NULL };
 	pid_t udevd_pid = spawn_cmd_async(udevd_argv, false);
 
 	/* 5. Persistent /data partition on TF card (PARTLABEL=userdata), ro before first frame. */
@@ -1039,7 +1040,7 @@ int main(int argc, char **argv)
 		mount("tmpfs", "/data", "tmpfs", 0, NULL);
 
 	/* 6. Start joystick RGB LED daemon in background. */
-	const char *const ledd_argv[] = { "/usr/sbin/baseos-ledd", "--daemon", NULL };
+	const char *const ledd_argv[] = { "/usr/sbin/fluxos-ledd", "--daemon", NULL };
 	run_cmd(ledd_argv, false, false);
 
 	/* 7. Check for USB Mass Storage boot. */
@@ -1054,7 +1055,7 @@ int main(int argc, char **argv)
 		ums_enter = true;
 	} else if (!cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
 		const char *const should_argv[] = {
-			"/usr/sbin/baseos-usb-storage", "--should-enter", NULL
+			"/usr/sbin/fluxos-usb-storage", "--should-enter", NULL
 		};
 		if (run_cmd(should_argv, false, true) == 0)
 			ums_enter = true;
@@ -1067,18 +1068,18 @@ int main(int argc, char **argv)
 						      ums_part, sizeof(ums_part));
 		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
 		if (mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL) != 0)
-			kmsg_log("baseos-init: remount /data rw failed for UMS flag cleanup");
+			kmsg_log("fluxos-init: remount /data rw failed for UMS flag cleanup");
 		unlink("/data/usb-storage-next-boot");
 		write_new_file("/run/usb-storage-device", ums_line, 0644);
 		const char *const ums_start[] = {
-			"/usr/sbin/baseos-usb-storage", "--start", ums_dev, NULL
+			"/usr/sbin/fluxos-usb-storage", "--start", ums_dev, NULL
 		};
 		run_cmd(ums_start, true, false);
 	}
 
 	/* 8. Normal boot path: early fb0 bootlogo, expand-storage, mount TF p4, A/B update, inline config. */
-	const char *shadow_default = (access("/usr/share/baseos/shadow", R_OK) == 0)
-		? "/usr/share/baseos/shadow"
+	const char *shadow_default = (access("/usr/share/fluxos/shadow", R_OK) == 0)
+		? "/usr/share/fluxos/shadow"
 		: "/etc/shadow";
 	pid_t splash_pid = -1;
 	if (!file_nonempty("/run/usb-storage-device")) {
@@ -1086,7 +1087,7 @@ int main(int argc, char **argv)
 		 * U-Boot fast cold boot and updates automatically via .aisupd rootfs OTA). */
 		const char *logo_path = (access("/data/logo.bmp", R_OK) == 0)
 			? "/data/logo.bmp"
-			: "/usr/share/baseos/logo.bmp";
+			: "/usr/share/fluxos/logo.bmp";
 		if (access(logo_path, R_OK) == 0 && access("/usr/bin/fbsplash", X_OK) == 0) {
 			const char *const logo_argv[] = {
 				"/usr/bin/fbsplash", "--bmp", logo_path, NULL
@@ -1105,30 +1106,30 @@ int main(int argc, char **argv)
 			if (run_cmd(exp_argv, true, true) == 0)
 				write_new_file("/run/baseos-mark-storage-expanded", "", 0644);
 			else
-				kmsg_log("baseos-init: expand-storage failed; will retry on next boot");
+				kmsg_log("fluxos-init: expand-storage failed; will retry on next boot");
 		}
 
 		mount_tf_p4();
 
-		if (access("/usr/sbin/baseos-update", X_OK) == 0) {
+		if (access("/usr/sbin/fluxos-update", X_OK) == 0) {
 			bool has_state = (access("/data/update/state", F_OK) == 0);
 			bool has_upd = has_aisupd_file("/mnt/sdcard");
 			if (has_state || has_upd) {
 				mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
 				if (has_state) {
 					const char *const bc_argv[] = {
-						"/usr/sbin/baseos-update", "boot-check", NULL
+						"/usr/sbin/fluxos-update", "boot-check", NULL
 					};
 					run_cmd(bc_argv, true, true);
 				}
 				if (has_upd) {
 					const char *const ap_argv[] = {
-						"/usr/sbin/baseos-update", "apply", NULL
+						"/usr/sbin/fluxos-update", "apply", NULL
 					};
 					run_cmd(ap_argv, true, true);
 				}
 				if (access("/run/baseos-shutting-down", F_OK) == 0) {
-					kmsg_log("baseos-init: reboot in progress after baseos-update; holding boot");
+					kmsg_log("fluxos-init: reboot in progress after fluxos-update; holding boot");
 					for (;;)
 						sleep(30);
 				}
@@ -1136,19 +1137,19 @@ int main(int argc, char **argv)
 		}
 
 		if (access("/data/baseos/selftest-seeded", F_OK) != 0 &&
-		    access("/usr/sbin/baseos-seed-selftest", X_OK) == 0) {
+		    access("/usr/sbin/fluxos-seed-selftest", X_OK) == 0) {
 			mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
-			const char *const st_argv[] = { "/usr/sbin/baseos-seed-selftest", NULL };
+			const char *const st_argv[] = { "/usr/sbin/fluxos-seed-selftest", NULL };
 			run_cmd(st_argv, true, true);
 		}
 
 		const char *cfg_src = is_mountpoint("/mnt/sdcard")
 			? "/mnt/sdcard/baseos.conf"
 			: "/dev/null";
-		apply_baseos_config_fast_to(cfg_src, "/etc/baseos-release",
+		apply_baseos_config_fast_to(cfg_src, "/etc/fluxos-release",
 					    shadow_default, "/run", true);
 	} else {
-		apply_baseos_config_fast_to("/dev/null", "/etc/baseos-release",
+		apply_baseos_config_fast_to("/dev/null", "/etc/fluxos-release",
 					    shadow_default, "/run", true);
 	}
 
@@ -1170,6 +1171,6 @@ int main(int argc, char **argv)
 	spawn_hw_prep();
 	spawn_deferred_services();
 
-	kmsg_log("baseos: rk3562 baseos-init done");
+	kmsg_log("fluxos: rk3562 fluxos-init done");
 	return 0;
 }

@@ -1,4 +1,4 @@
-# Shared quiesce sequence for baseos-reboot and baseos-poweroff on Pocket AIS (RK3562).
+# Shared quiesce sequence for fluxos-reboot and fluxos-poweroff on Pocket AIS (RK3562).
 #
 # Going through BusyBox init's ::shutdown:/etc/init.d/rcK teardown can hang on
 # USB-attached boots or leave dirty FAT state. Instead, both reboot and poweroff
@@ -102,18 +102,18 @@ power_quiesce() {
 	esac
 
 	: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
-	echo 'baseos: power_quiesce start' > /dev/kmsg 2>/dev/null || :
+	echo 'fluxos: power_quiesce start' > /dev/kmsg 2>/dev/null || :
 
 	# Hard 8s failsafe watchdog: guarantees reboot/poweroff can never wedge forever.
 	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
 		(
 			sleep 8 2>/dev/null || :
-			echo 'baseos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
+			echo 'fluxos: power_quiesce watchdog forcing completion' > /dev/kmsg 2>/dev/null || :
 			[ -w /sys/devices/platform/power-leds/battery_threshold ] && printf '0\n' > /sys/devices/platform/power-leds/battery_threshold 2>/dev/null || :
 			[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 			if [ -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
-				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" ] && \
-					"${BASEOS_RK817_OFF:-/usr/sbin/baseos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
+				[ -x "${BASEOS_RK817_OFF:-/usr/sbin/fluxos-rk817-poweroff-prep}" ] && \
+					"${BASEOS_RK817_OFF:-/usr/sbin/fluxos-rk817-poweroff-prep}" --poweroff 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" poweroff -f
 			else
 				[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
@@ -129,10 +129,10 @@ power_quiesce() {
 		# Pocket AIS hardware & runtime teardown. Stop mount holders (including
 		# chroot /run/emmc-sys processes like smbd) BEFORE unmounting emmc-bridge
 		# so readlink /proc/<pid>/root still matches /run/emmc-sys.
-		[ -x /usr/sbin/baseos-fan ] && /usr/sbin/baseos-fan stop 2>/dev/null || :
+		[ -x /usr/sbin/fluxos-fan ] && /usr/sbin/fluxos-fan stop 2>/dev/null || :
 		# Stop joystick LED in parallel with mount holders so LED turns off cleanly with screen.
-		[ -x /usr/sbin/baseos-led ] && /usr/sbin/baseos-led stop >/dev/null 2>&1 &
-		echo 'baseos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
+		[ -x /usr/sbin/fluxos-led ] && /usr/sbin/fluxos-led stop >/dev/null 2>&1 &
+		echo 'fluxos: power_quiesce stop_holders' > /dev/kmsg 2>/dev/null || :
 		# Stop FluxUI cleanly first so DRM/KMS/Mali-G52 is never mid-frame on reboot -f.
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && pidof fluxui >/dev/null 2>&1; then
 			killall -TERM fluxui 2>/dev/null || :
@@ -143,11 +143,11 @@ power_quiesce() {
 			done
 		fi
 		power_stop_holders
-		[ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge unmount 2>/dev/null || :
+		[ -x /usr/sbin/fluxos-emmc-bridge ] && /usr/sbin/fluxos-emmc-bridge unmount 2>/dev/null || :
 		# Wait briefly (up to 0.6s) for baseos-ledd to complete crisp power-off
 		# synchronized with the screen before forcing vcc-led off as a safety net.
 		led_wait=0
-		while [ "$led_wait" -lt 6 ] && pidof baseos-ledd >/dev/null 2>&1; do
+		while [ "$led_wait" -lt 6 ] && { pidof fluxos-ledd >/dev/null 2>&1 || pidof baseos-ledd >/dev/null 2>&1; }; do
 			sleep 0.1 2>/dev/null || break
 			led_wait=$((led_wait + 1))
 		done
@@ -155,7 +155,7 @@ power_quiesce() {
 		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ] && power_mount_rw /data; then
 			/bin/dd if=/dev/urandom of=/data/random-seed bs=512 count=1 2>/dev/null || :
 		fi
-		echo 'baseos: power_quiesce swapoff' > /dev/kmsg 2>/dev/null || :
+		echo 'fluxos: power_quiesce swapoff' > /dev/kmsg 2>/dev/null || :
 		"${BASEOS_SWAPOFF:-/sbin/swapoff}" -a 2>/dev/null || :
 	fi
 
@@ -175,7 +175,7 @@ power_quiesce() {
 	# Unbind UMS USB gadget only before flushing. Never unbind the ADB FunctionFS
 	# gadget (g1/UDC) while ewdbd holds /dev/usb-ffs/adb endpoints: RK3562 DWC3/FFS
 	# can deadlock inside sysfs UDC store and wedge subsequent reboot -f in kernel.
-	echo 'baseos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
+	echo 'fluxos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
 	udc_unbound=0
 	ums_udc=/sys/kernel/config/usb_gadget/baseos_ums/UDC
@@ -245,7 +245,7 @@ power_quiesce() {
 			fi
 			sleep 0.5 2>/dev/null || :
 		fi
-		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
+		echo 'fluxos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
 	# Hardware-level reboot fault-isolation marker:
 	# led-3562 ignores raw brightness writes when battery_threshold > 0 (and caps

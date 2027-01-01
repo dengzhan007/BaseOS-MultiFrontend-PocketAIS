@@ -324,6 +324,7 @@ jobs:
 
       - name: Build Pocket AIS release artifacts
         env:
+          FLUXOS_BUILD: ${{ github.sha }}
           BASEOS_BUILD: ${{ github.sha }}
         run: |
           chmod +x build-tools.sh build-usr-lib.sh build-rootfs.sh build-image.sh build-update.sh build-all.sh tools/fetch-rk3562-firmware.sh tools/tools-stamp.sh
@@ -332,14 +333,14 @@ jobs:
       - name: Verify generated image GPT A/B geometry with host gptslot
         run: |
           gcc -O2 -o /tmp/gptslot tools/gptslot.c
-          /tmp/gptslot work/pocket-ais/baseos-pocket-ais.img geometry
+          /tmp/gptslot work/pocket-ais/fluxos-pocket-ais.img geometry
 
       - name: Upload Pocket AIS .aisupd update package
         uses: actions/upload-artifact@v4
         with:
-          name: baseos-pocket-ais-update-${{ github.run_number }}
+          name: fluxos-pocket-ais-update-${{ github.run_number }}
           path: |
-            work/pocket-ais/baseos-pocket-ais-*.aisupd
+            work/pocket-ais/fluxos-pocket-ais-*.aisupd
             work/pocket-ais/firmware/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
@@ -347,7 +348,7 @@ jobs:
       - name: Upload Pocket AIS U-Boot & boot bundle
         uses: actions/upload-artifact@v4
         with:
-          name: baseos-pocket-ais-uboot-boot-${{ github.run_number }}
+          name: fluxos-pocket-ais-uboot-boot-${{ github.run_number }}
           path: |
             work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
             work/pocket-ais/boot.fit
@@ -364,9 +365,9 @@ jobs:
       - name: Upload Pocket AIS full TF-card image
         uses: actions/upload-artifact@v4
         with:
-          name: baseos-pocket-ais-image-${{ github.run_number }}
+          name: fluxos-pocket-ais-image-${{ github.run_number }}
           path: |
-            work/pocket-ais/baseos-pocket-ais-*.img.zip
+            work/pocket-ais/fluxos-pocket-ais-*.img.zip
             work/pocket-ais/firmware/SHA256SUMS
           if-no-files-found: error
           retention-days: 14

@@ -1,11 +1,11 @@
 #!/bin/sh
-# Compose a flashable RK3562 Pocket AIS TF-card image (work/<target>/baseos-<target>.img).
+# Compose a flashable RK3562 Pocket AIS TF-card image (work/<target>/fluxos-<target>.img).
 #
 # Runs completely rootless using mke2fs -d, mkfs.vfat, mtools, dd, lz4, mkimage, and tools/mkgpt.py.
 # Usage: ./build-image.sh [target]
 # Optional:
-#   BASEOS_UBOOT_BIN=/path/to/rk3562-uboot-16m.bin  Override bootloader blob
-#   BASEOS_KERNEL_IMG=/path/to/Image                Override Linux kernel Image
+#   FLUXOS_UBOOT_BIN=/path/to/rk3562-uboot-16m.bin  Override bootloader blob (legacy: BASEOS_UBOOT_BIN)
+#   FLUXOS_KERNEL_IMG=/path/to/Image                Override Linux kernel Image (legacy: BASEOS_KERNEL_IMG)
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,15 +21,15 @@ done
 
 WORK="$HERE/work/$TARGET"
 FW_DIR="$WORK/firmware"
-if [ -n "${BASEOS_UBOOT_BIN:-}" ]; then
-  UBOOT_BIN="$BASEOS_UBOOT_BIN"
+if [ -n "${FLUXOS_UBOOT_BIN:-${BASEOS_UBOOT_BIN:-}}" ]; then
+  UBOOT_BIN="${FLUXOS_UBOOT_BIN:-$BASEOS_UBOOT_BIN}"
 elif [ -f "$WORK/uboot-standard/rk3562-uboot-16m.bin" ]; then
   UBOOT_BIN="$WORK/uboot-standard/rk3562-uboot-16m.bin"
 else
   UBOOT_BIN="$FW_DIR/rk3562-uboot-16m.bin"
 fi
-if [ -n "${BASEOS_KERNEL_IMG:-}" ]; then
-  KERNEL_IMG="$BASEOS_KERNEL_IMG"
+if [ -n "${FLUXOS_KERNEL_IMG:-${BASEOS_KERNEL_IMG:-}}" ]; then
+  KERNEL_IMG="${FLUXOS_KERNEL_IMG:-$BASEOS_KERNEL_IMG}"
 elif [ -f "$WORK/kernel-slim/Image" ]; then
   KERNEL_IMG="$WORK/kernel-slim/Image"
 else
@@ -43,7 +43,7 @@ if [ "$TARGET" = "pocket-ais" ] && [ -f "$HERE/tools/patch-dtb-overclock.py" ] &
 fi
 ROOTFS_TAR="$WORK/rootfs.tar"
 EXTLINUX="$HERE/boot/extlinux/extlinux.conf"
-OUT="$WORK/baseos-$TARGET.img"
+OUT="$WORK/fluxos-$TARGET.img"
 
 for req in "$UBOOT_BIN" "$KERNEL_IMG" "$DTB_IMG" "$ROOTFS_TAR" "$EXTLINUX"; do
   [ -f "$req" ] || { echo "build-image: missing $req" >&2; exit 1; }
@@ -65,14 +65,14 @@ BOOT_SECTORS=$((64 * 2048))
 BOOT_FIT_SECTORS=$((32 * 2048))
 SLOT_SECTORS=$((256 * 2048))
 USERDATA_SECTORS=$((256 * 2048))
-BASEOS_INIT_SECTORS=$((64 * 2048))
+STORAGE_INIT_SECTORS=$((64 * 2048))
 
 BOOT_FIT_A_START=$((BOOT_START + BOOT_SECTORS))
 SLOT_A_START=$((BOOT_START + BOOT_SECTORS + 2 * BOOT_FIT_SECTORS))
 USERDATA_START=$((SLOT_A_START + 2 * SLOT_SECTORS))
-BASEOS_START=$((USERDATA_START + USERDATA_SECTORS))
-TOTAL_SECTORS=$((BASEOS_START + BASEOS_INIT_SECTORS + 2048))
-BASEOS_SECTORS=$((TOTAL_SECTORS - 4 - BASEOS_START + 1))
+STORAGE_START=$((USERDATA_START + USERDATA_SECTORS))
+TOTAL_SECTORS=$((STORAGE_START + STORAGE_INIT_SECTORS + 2048))
+STORAGE_SECTORS=$((TOTAL_SECTORS - 4 - STORAGE_START + 1))
 
 TMP="$WORK/.img-tmp"
 rm -rf "$TMP"
@@ -84,7 +84,7 @@ trap 'rm -rf "$TMP"' EXIT
 UIMAGE_LZ4="$WORK/uImage.lz4"
 lz4 -9 -f --no-frame-crc "$KERNEL_IMG" "$TMP/Image.lz4" >/dev/null
 mkimage -A arm64 -O linux -T kernel -C lz4 \
-  -a 0x00400000 -e 0x00400000 -n "BaseOS-RK3562" \
+  -a 0x00400000 -e 0x00400000 -n "FluxOS-RK3562" \
   -d "$TMP/Image.lz4" "$UIMAGE_LZ4" >/dev/null
 echo "Packaged LZ4 kernel: $(wc -c < "$KERNEL_IMG") B Image -> $(wc -c < "$UIMAGE_LZ4") B uImage.lz4"
 
@@ -214,35 +214,35 @@ mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
 dd if="$USERDATA_IMG" of="$OUT" bs=512 seek="$USERDATA_START" conv=notrunc status=none
 
 # 6. Populate p4: FAT32 BASEOS-AIS (desktop-visible storage, expanded on first boot).
-BASEOS_IMG="$TMP/baseos.vfat"
-truncate -s $((BASEOS_SECTORS * 512)) "$BASEOS_IMG"
-mkfs.vfat -F 32 -n BASEOS-AIS "$BASEOS_IMG" >/dev/null
+STORAGE_IMG="$TMP/fluxos-storage.vfat"
+truncate -s $((STORAGE_SECTORS * 512)) "$STORAGE_IMG"
+mkfs.vfat -F 32 -n BASEOS-AIS "$STORAGE_IMG" >/dev/null
 for d in Roms Roms/PORTS BIOS Saves Frontends Themes; do
-  mmd -i "$BASEOS_IMG" "::/$d"
+  mmd -i "$STORAGE_IMG" "::/$d"
 done
 cat > "$TMP/README.txt" <<'EOF'
-BaseOS-MultiFrontend for AISLPC Pocket AIS (RK3562)
-===================================================
+FluxOS for AISLPC Pocket AIS (RK3562)
+=====================================
 - Place ROMs under Roms/<system>/ and PortMaster ports under Roms/PORTS/
 - Place BIOS files under BIOS/
 - Place frontend packages under Frontends/
 - Hold Back key at power-on to boot stock OS on internal eMMC
 - Hold HOME key while plugging USB-C to enter exclusive USB Mass Storage mode
 EOF
-mcopy -i "$BASEOS_IMG" "$TMP/README.txt" ::/README.txt
+mcopy -i "$STORAGE_IMG" "$TMP/README.txt" ::/README.txt
 cat > "$TMP/wifi.conf.example" <<'EOF'
 # Rename this file to wifi.conf on the root of BASEOS-AIS to auto-connect Wi-Fi.
 SSID=YourWiFiName
 PSK=YourWiFiPassword
 EOF
-mcopy -i "$BASEOS_IMG" "$TMP/wifi.conf.example" ::/wifi.conf.example
+mcopy -i "$STORAGE_IMG" "$TMP/wifi.conf.example" ::/wifi.conf.example
 if [ -d "$HERE/overlay/usr/share/baseos/selftest-frontend" ]; then
-  mmd -i "$BASEOS_IMG" ::/Frontends/BaseOS-SelfTest ::/Frontends/BaseOS-SelfTest/profiles
-  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/baseos-frontend.conf" ::/Frontends/BaseOS-SelfTest/baseos-frontend.conf
-  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/launch.sh" ::/Frontends/BaseOS-SelfTest/launch.sh
-  mcopy -i "$BASEOS_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/profiles/default.conf" ::/Frontends/BaseOS-SelfTest/profiles/default.conf
+  mmd -i "$STORAGE_IMG" ::/Frontends/BaseOS-SelfTest ::/Frontends/BaseOS-SelfTest/profiles
+  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/baseos-frontend.conf" ::/Frontends/BaseOS-SelfTest/baseos-frontend.conf
+  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/launch.sh" ::/Frontends/BaseOS-SelfTest/launch.sh
+  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/profiles/default.conf" ::/Frontends/BaseOS-SelfTest/profiles/default.conf
 fi
-clear_fat32_dirty_bit "$BASEOS_IMG"
-dd if="$BASEOS_IMG" of="$OUT" bs=512 seek="$BASEOS_START" conv=notrunc status=none
+clear_fat32_dirty_bit "$STORAGE_IMG"
+dd if="$STORAGE_IMG" of="$OUT" bs=512 seek="$STORAGE_START" conv=notrunc status=none
 
 echo "composed $OUT ($(du -h "$OUT" | cut -f1))"
