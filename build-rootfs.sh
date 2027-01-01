@@ -62,7 +62,6 @@ if [ -d "$STAGE/usr/share/baseos" ] && [ ! -L "$STAGE/usr/share/baseos" ]; then
   cp -a "$STAGE/usr/share/baseos/." "$STAGE/usr/share/fluxos/"
   rm -rf "$STAGE/usr/share/baseos"
 fi
-ln -sfn fluxos "$STAGE/usr/share/baseos"
 # Single-OS architecture (PaperPlaneOS-style): strip retired multi-frontend
 # discovery/selector/compat scripts from the staged rootfs.
 rm -f \
@@ -156,7 +155,6 @@ bugreportz = ewdbd bugreportz
 
 [bugreport]
 fluxos-release = cat /etc/fluxos-release
-baseos-release = cat /etc/fluxos-release
 uname = uname -a
 cmdline = cat /proc/cmdline
 dmesg = dmesg
@@ -260,32 +258,26 @@ link_bb /usr/bin \
 link_bb /usr/sbin \
   chroot crond ntpd rdate
 
-# Write /etc/fluxos-release with /etc/baseos-release compatibility symlink.
+# Write /etc/fluxos-release (pure FluxOS).
 cat > "$STAGE/etc/fluxos-release" <<EOF
 PRETTY_NAME="FluxOS $FLUXOS_VERSION ($PROFILE_MODEL)"
 FLUXOS_VERSION=$FLUXOS_VERSION
 FLUXOS_BUILD=$FLUXOS_BUILD
 FLUXOS_TARGET=$PROFILE_TARGET
 FLUXOS_MODEL="$PROFILE_MODEL"
+FLUXOS_MODEL_STRING=$PROFILE_MODEL_STRING
+FLUXOS_SOC=$PROFILE_SOC
+FLUXOS_DTB=$PROFILE_DTB
+FLUXOS_TF_DEVICE=$PROFILE_TF_DEVICE
+FLUXOS_EMMC_DEVICE=$PROFILE_EMMC_DEVICE
+FLUXOS_BOOTLOGO_WIDTH=$PROFILE_BOOTLOGO_WIDTH
+FLUXOS_BOOTLOGO_HEIGHT=$PROFILE_BOOTLOGO_HEIGHT
+FLUXOS_PANEL_ROTATION_CCW=$PROFILE_PANEL_ROTATION_CCW
+FLUXOS_WIFI=$PROFILE_WIFI
+FLUXOS_FAN=$PROFILE_FAN
+FLUXOS_HDMI=$PROFILE_HDMI
 FLUXOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
-BASEOS_VERSION=$FLUXOS_VERSION
-BASEOS_BUILD=$FLUXOS_BUILD
-BASEOS_TARGET=$PROFILE_TARGET
-BASEOS_MODEL="$PROFILE_MODEL"
-BASEOS_MODEL_STRING=$PROFILE_MODEL_STRING
-BASEOS_SOC=$PROFILE_SOC
-BASEOS_DTB=$PROFILE_DTB
-BASEOS_TF_DEVICE=$PROFILE_TF_DEVICE
-BASEOS_EMMC_DEVICE=$PROFILE_EMMC_DEVICE
-BASEOS_BOOTLOGO_WIDTH=$PROFILE_BOOTLOGO_WIDTH
-BASEOS_BOOTLOGO_HEIGHT=$PROFILE_BOOTLOGO_HEIGHT
-BASEOS_PANEL_ROTATION_CCW=$PROFILE_PANEL_ROTATION_CCW
-BASEOS_WIFI=$PROFILE_WIFI
-BASEOS_FAN=$PROFILE_FAN
-BASEOS_HDMI=$PROFILE_HDMI
-BASEOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
 EOF
-ln -sf fluxos-release "$STAGE/etc/baseos-release"
 
 # Unify runtime tool naming: promote /usr/sbin/baseos-* and /usr/bin/baseos-*
 # to canonical fluxos-* filenames and keep baseos-* symlinks for compatibility.
@@ -297,7 +289,8 @@ for dir in "$STAGE/usr/sbin" "$STAGE/usr/bin"; do
     flux="fluxos-${base#baseos-}"
     if [ ! -e "$dir/$flux" ]; then
       mv "$src" "$dir/$flux"
-      ln -sf "$flux" "$src"
+    else
+      rm -f "$src"
     fi
   done
 done
