@@ -542,18 +542,26 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	snprintf(content, sizeof(content), "127.0.0.1 localhost %s\n::1 localhost\n", name);
 	write_new_file(path, content, 0644);
 
-	snprintf(path, sizeof(path), "%s/baseos.conf", run_dir);
+	snprintf(path, sizeof(path), "%s/fluxos.conf", run_dir);
 	snprintf(content, sizeof(content),
 		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n",
 		 name, mdns ? "true" : "false",
 		 headphone_pop_fix ? "true" : "false");
 	write_new_file(path, content, 0644);
+	{
+		char compat_path[512];
+		snprintf(compat_path, sizeof(compat_path), "%s/baseos.conf", run_dir);
+		unlink(compat_path);
+		if (symlink("fluxos.conf", compat_path) != 0)
+			write_new_file(compat_path, content, 0644);
+	}
 
 	char part_buf[64];
 	const char *target = "/dev/null";
 	if (cfg_path) {
-		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0)
-			target = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0 ||
+		    strcmp(cfg_path, "/mnt/system/fluxos.conf") == 0)
+			target = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
 						 part_buf, sizeof(part_buf));
 		else
 			target = cfg_path;
@@ -600,7 +608,11 @@ static const char *resolve_tf_part_in(const char *sys_block,
 					size_t l = strlen(line);
 					while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
 						line[--l] = '\0';
-					if (strcmp(line + 9, partname) == 0) {
+					if (strcmp(line + 9, partname) == 0 ||
+					    ((strcmp(partname, "FLUXOS-AIS") == 0 || strcmp(partname, "BASEOS-AIS") == 0) &&
+					     (strcmp(line + 9, "FLUXOS-AIS") == 0 || strcmp(line + 9, "BASEOS-AIS") == 0)) ||
+					    ((strcmp(partname, "FLUXOS_BOOT") == 0 || strcmp(partname, "BASEOS_BOOT") == 0) &&
+					     (strcmp(line + 9, "FLUXOS_BOOT") == 0 || strcmp(line + 9, "BASEOS_BOOT") == 0))) {
 						matched = true;
 						break;
 					}
@@ -627,15 +639,42 @@ static const char *resolve_tf_part(const char *partname, const char *fallback,
 	return resolve_tf_part_in("/sys/class/block", partname, fallback, out, out_sz);
 }
 
+/* Idempotently migrate a legacy baseos directory to its FluxOS path.
+ * When symlink_target is non-NULL (e.g. ext4 /data), creates a compat symlink
+ * old_path -> symlink_target so Bridge #1 legacy readers continue to work. */
+static void migrate_legacy_dir(const char *old_path, const char *new_path,
+			       const char *symlink_target, bool remount_data_rw)
+{
+	struct stat old_st, new_st;
+	bool old_is_dir = (lstat(old_path, &old_st) == 0 && S_ISDIR(old_st.st_mode));
+	bool old_is_link = (lstat(old_path, &old_st) == 0 && S_ISLNK(old_st.st_mode));
+	bool new_exists = (lstat(new_path, &new_st) == 0);
+
+	if (old_is_dir && !new_exists) {
+		if (remount_data_rw)
+			(void)mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+		if (rename(old_path, new_path) == 0 && symlink_target) {
+			if (symlink(symlink_target, old_path) != 0)
+				(void)0;
+		}
+	} else if (symlink_target && new_exists && !old_is_dir && !old_is_link) {
+		if (remount_data_rw)
+			(void)mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
+		if (symlink(symlink_target, old_path) != 0)
+			(void)0;
+	}
+}
+
 static void mount_tf_p4(void)
 {
 	ensure_dir("/mnt/sdcard", 0755);
 	if (!is_mountpoint("/mnt/sdcard")) {
 		char data_part[64];
-		const char *resolved = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+		const char *resolved = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
 						       data_part, sizeof(data_part));
 		const char *candidates[] = {
 			resolved,
+			"/dev/disk/by-label/FLUXOS-AIS",
 			"/dev/disk/by-label/BASEOS-AIS",
 			"/dev/mmcblk1p4",
 			NULL
@@ -766,10 +805,10 @@ static void spawn_deferred_services(void)
 	if (access("/run/baseos-mark-storage-expanded", F_OK) == 0) {
 		char sz[64];
 		if (read_trimmed_file("/sys/block/mmcblk1/size", sz, sizeof(sz)) > 0) {
-			ensure_dir("/data/baseos", 0755);
+			ensure_dir("/data/fluxos", 0755);
 			char line[72];
 			snprintf(line, sizeof(line), "%s\n", sz);
-			write_new_file("/data/baseos/storage-expanded", line, 0644);
+			write_new_file("/data/fluxos/storage-expanded", line, 0644);
 		}
 		unlink("/run/baseos-mark-storage-expanded");
 	}
@@ -799,6 +838,7 @@ static void spawn_deferred_services(void)
 			"/usr/sbin/fluxos-emmc-bridge", "probe", NULL
 		};
 		if (run_cmd(probe_argv, false, true) == 0 &&
+		    access("/data/fluxos/emmc-roms-hook.prompted", F_OK) != 0 &&
 		    access("/data/baseos/emmc-roms-hook.prompted", F_OK) != 0 &&
 		    access("/usr/sbin/fluxos-emmc-roms-hook", X_OK) == 0) {
 			const char *const status_argv[] = {
@@ -807,7 +847,10 @@ static void spawn_deferred_services(void)
 			char st_out[64];
 			if (run_cmd_capture(status_argv, st_out, sizeof(st_out)) == 0 &&
 			    strcmp(st_out, "not-installed") == 0) {
-				write_new_file("/run/baseos-emmc-roms-prompt-pending", "", 0644);
+				write_new_file("/run/fluxos-emmc-roms-prompt-pending", "", 0644);
+				if (symlink("fluxos-emmc-roms-prompt-pending",
+					    "/run/baseos-emmc-roms-prompt-pending") != 0)
+					(void)0;
 			}
 		}
 		_exit(0);
@@ -926,6 +969,14 @@ static int run_self_test(void)
 		return 1;
 	}
 	unlink(out_path);
+	snprintf(out_path, sizeof(out_path), "%s/fluxos.conf", run_dir);
+	if (read_trimmed_file(out_path, out_buf, sizeof(out_buf)) <= 0 ||
+	    strcmp(out_buf,
+		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true") != 0) {
+		fprintf(stderr, "FAIL: fluxos.conf output mismatch:\n%s\n", out_buf);
+		return 1;
+	}
+	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/baseos.conf", run_dir);
 	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/hostname", run_dir);
@@ -938,6 +989,29 @@ static int run_self_test(void)
 	unlink(rel_path);
 	unlink(cfg_path);
 	unlink(shd_path);
+	/* 8. Idempotent legacy directory migration */
+	{
+		char mig_old[256], mig_new[256], mig_file[300];
+		snprintf(mig_old, sizeof(mig_old), "%s/baseos", dir);
+		snprintf(mig_new, sizeof(mig_new), "%s/fluxos", dir);
+		ensure_dir(mig_old, 0755);
+		snprintf(mig_file, sizeof(mig_file), "%s/marker", mig_old);
+		write_new_file(mig_file, "ok\n", 0644);
+		migrate_legacy_dir(mig_old, mig_new, "fluxos", false);
+		struct stat l_st;
+		snprintf(mig_file, sizeof(mig_file), "%s/marker", mig_new);
+		if (lstat(mig_old, &l_st) != 0 || !S_ISLNK(l_st.st_mode) ||
+		    access(mig_file, R_OK) != 0) {
+			fprintf(stderr, "FAIL: migrate_legacy_dir did not migrate cleanly\n");
+			return 1;
+		}
+		/* Calling a second time must be a no-op */
+		migrate_legacy_dir(mig_old, mig_new, "fluxos", false);
+		unlink(mig_file);
+		rmdir(mig_new);
+		unlink(mig_old);
+	}
+
 	rmdir(dir);
 
 	printf("baseos-init self-test OK\n");
@@ -1064,7 +1138,7 @@ int main(int argc, char **argv)
 	if (ums_enter) {
 		char ums_part[64];
 		char ums_line[80];
-		const char *ums_dev = resolve_tf_part("BASEOS-AIS", "/dev/mmcblk1p4",
+		const char *ums_dev = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
 						      ums_part, sizeof(ums_part));
 		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
 		if (mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL) != 0)
@@ -1094,9 +1168,12 @@ int main(int argc, char **argv)
 			};
 			splash_pid = spawn_cmd_async(logo_argv, false);
 		}
+		migrate_legacy_dir("/data/baseos", "/data/fluxos", "fluxos", true);
+
 		bool need_expand = true;
 		char exp_sz[64], cur_sz[64];
-		if (read_trimmed_file("/data/baseos/storage-expanded", exp_sz, sizeof(exp_sz)) > 0 &&
+		if ((read_trimmed_file("/data/fluxos/storage-expanded", exp_sz, sizeof(exp_sz)) > 0 ||
+		     read_trimmed_file("/data/baseos/storage-expanded", exp_sz, sizeof(exp_sz)) > 0) &&
 		    read_trimmed_file("/sys/block/mmcblk1/size", cur_sz, sizeof(cur_sz)) > 0 &&
 		    strcmp(exp_sz, cur_sz) == 0) {
 			need_expand = false;
@@ -1110,6 +1187,8 @@ int main(int argc, char **argv)
 		}
 
 		mount_tf_p4();
+		if (is_mountpoint("/mnt/sdcard"))
+			migrate_legacy_dir("/mnt/sdcard/.baseos", "/mnt/sdcard/.fluxos", NULL, false);
 
 		if (access("/usr/sbin/fluxos-update", X_OK) == 0) {
 			bool has_state = (access("/data/update/state", F_OK) == 0);
@@ -1136,16 +1215,20 @@ int main(int argc, char **argv)
 			}
 		}
 
-		if (access("/data/baseos/selftest-seeded", F_OK) != 0 &&
+		if (access("/data/fluxos/selftest-seeded", F_OK) != 0 &&
+		    access("/data/baseos/selftest-seeded", F_OK) != 0 &&
 		    access("/usr/sbin/fluxos-seed-selftest", X_OK) == 0) {
 			mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
 			const char *const st_argv[] = { "/usr/sbin/fluxos-seed-selftest", NULL };
 			run_cmd(st_argv, true, true);
 		}
 
-		const char *cfg_src = is_mountpoint("/mnt/sdcard")
-			? "/mnt/sdcard/baseos.conf"
-			: "/dev/null";
+		const char *cfg_src = "/dev/null";
+		if (is_mountpoint("/mnt/sdcard")) {
+			cfg_src = (access("/mnt/sdcard/fluxos.conf", R_OK) == 0)
+				? "/mnt/sdcard/fluxos.conf"
+				: "/mnt/sdcard/baseos.conf";
+		}
 		apply_baseos_config_fast_to(cfg_src, "/etc/fluxos-release",
 					    shadow_default, "/run", true);
 	} else {

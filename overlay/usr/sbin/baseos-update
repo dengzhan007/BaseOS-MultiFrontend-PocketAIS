@@ -480,11 +480,13 @@ evaluate() {
 	ev_slot="$(field "$manifest" slot-sectors)"
 	ev_size="$(field "$manifest" image-size)"
 
-	if [ "$ev_format" != "baseos-update/1" ]; then
-		rm -f "$manifest"; EV_REASON="unsupported payload format '$ev_format'"; return 2
-	fi
-	if [ "$ev_target" != "$BASEOS_TARGET" ]; then
-		rm -f "$manifest"; EV_REASON="built for $ev_target, this is $BASEOS_TARGET"; return 2
+	case "$ev_format" in
+		fluxos-update/1|baseos-update/1) ;;
+		*) rm -f "$manifest"; EV_REASON="unsupported payload format '$ev_format'"; return 2 ;;
+	esac
+	cur_target="${FLUXOS_TARGET:-${BASEOS_TARGET:-}}"
+	if [ "$ev_target" != "$cur_target" ]; then
+		rm -f "$manifest"; EV_REASON="built for $ev_target, this is $cur_target"; return 2
 	fi
 	if [ "$ev_slot" != "$SLOT_SECTORS" ] || [ "$ev_size" != "$((SLOT_SECTORS * 512))" ]; then
 		rm -f "$manifest"; EV_REASON="slot geometry ${ev_slot}s/${ev_size}B does not fit ${SLOT_SECTORS}s"
@@ -523,18 +525,20 @@ evaluate() {
 	# same build id: the applied-image history below is what prevents repeats,
 	# so a payload whose image never ran on this card is a genuine update even
 	# when its build string is unchanged.
-	if version_newer "$EV_VERSION" "${BASEOS_VERSION:-0}"; then
+	cur_version="${FLUXOS_VERSION:-${BASEOS_VERSION:-}}"
+	cur_build="${FLUXOS_BUILD:-${BASEOS_BUILD:-}}"
+	if version_newer "$EV_VERSION" "${cur_version:-0}"; then
 		:
 	elif [ "${2:-0}" = 1 ]; then
 		# Strict pass: only a strictly newer version counts, so a same-build
 		# rebuild sitting beside it cannot win the choice.
-		EV_REASON="not newer than the running ${BASEOS_VERSION:-?}"; return 1
-	elif [ "$EV_VERSION" = "${BASEOS_VERSION:-}" ] &&
-	     { [ "$EV_BUILD" != "${BASEOS_BUILD:-}" ] ||
+		EV_REASON="not newer than the running ${cur_version:-?}"; return 1
+	elif [ "$EV_VERSION" = "${cur_version:-}" ] &&
+	     { [ "$EV_BUILD" != "${cur_build:-}" ] ||
 	       ! grep -q "^$EV_SHA " "$HISTORY" 2>/dev/null; }; then
 		:
 	else
-		EV_REASON="not newer than the running ${BASEOS_VERSION:-?}"; return 1
+		EV_REASON="not newer than the running ${cur_version:-?}"; return 1
 	fi
 	if grep -q "^$EV_SHA " "$HISTORY" 2>/dev/null; then
 		EV_REASON="already applied to this card"; return 1
@@ -825,8 +829,8 @@ remove_trial_payload() {
 	[ "${#trial_sha}" -eq 64 ] || return 0
 	case "$trial_sha" in *[!0-9a-f]*) return 0 ;; esac
 	. /etc/fluxos-release
-	[ "$trial_version" = "${BASEOS_VERSION:-}" ] \
-		&& [ "$trial_build" = "${BASEOS_BUILD:-}" ] || return 0
+	[ "$trial_version" = "${FLUXOS_VERSION:-${BASEOS_VERSION:-}}" ] \
+		&& [ "$trial_build" = "${FLUXOS_BUILD:-${BASEOS_BUILD:-}}" ] || return 0
 	load_geometry || return 0
 	scan_dirs
 	for dir in $DIRS; do
@@ -855,7 +859,7 @@ confirm() {
 
 status() {
 	. /etc/fluxos-release
-	printf "version: %s (%s)\n" "${BASEOS_VERSION:-unknown}" "${BASEOS_BUILD:-unknown}"
+	printf "version: %s (%s)\n" "${FLUXOS_VERSION:-${BASEOS_VERSION:-unknown}}" "${FLUXOS_BUILD:-${BASEOS_BUILD:-unknown}}"
 	if load_geometry; then
 		printf "slot:    %s (active LBA %s, inactive LBA %s, %s sectors)\n" \
 			"$SLOT_ACTIVE" "$SLOT_ACTIVE_START" "$SLOT_INACTIVE_START" "$SLOT_SECTORS"
@@ -893,7 +897,7 @@ status() {
 				continue
 			fi
 			evaluate "$candidate"; verdict=$?
-			printf "         %s %s (%s)\n" "$BASEOS_TARGET" "${EV_VERSION:-?}" "${EV_BUILD:-?}"
+			printf "         %s %s (%s)\n" "${FLUXOS_TARGET:-${BASEOS_TARGET:-?}}" "${EV_VERSION:-?}" "${EV_BUILD:-?}"
 			case "$verdict" in
 				0) printf "         WILL APPLY on the next boot\n" ;;
 				1) printf "         skipped: %s\n" "$EV_REASON" ;;
