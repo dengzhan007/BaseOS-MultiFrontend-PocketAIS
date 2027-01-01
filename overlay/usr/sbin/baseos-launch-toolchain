@@ -21,7 +21,7 @@ APP="${1:-}"
 shift
 
 TF_ROOT="${BASEOS_TF_ROOT:-/mnt/mmc}"
-BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/baseos-emmc-bridge}"
+BRIDGE="${BASEOS_EMMC_BRIDGE:-/usr/sbin/fluxos-emmc-bridge}"
 
 [ -e "$APP" ] || [ -e "$TF_ROOT/Roms/apps/$APP" ] || {
   echo "baseos-launch-toolchain: app not found: $APP" >&2
