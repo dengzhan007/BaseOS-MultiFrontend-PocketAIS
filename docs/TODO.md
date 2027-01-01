@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-01 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #682（`2c2703da` slot `B` `committed`）+ U-Boot Run #115 + PR #259 回执 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
+- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #691（`54b81ec5` slot `A` `committed`，5 分区裸 `boot_fit` + `dw_wdt`）+ U-Boot Run #118 + PR #263 回执 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,7 +14,6 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **`power-quiesce.sh` `led-3562` 3 行红灯真解（随下一轮顺带复核）**：依据 Run #682 T0 实测将 `battery_threshold=101` + `sleep 0.6` 修正为 `battery_threshold=0` 解锁 `brightness` 后立刻写 `green=0` / `red=1`（零延迟），作为长期硬件二分兜底。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
 ---
@@ -22,7 +21,8 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 下一步主线（已拍板启动）
-- [ ] **切换三分区布局（`uboot` / 独立 raw `boot_fit` / `rootfs`）+ `dw_wdt` 硬件看门狗兜底与可选 SPL Falcon Mode**：`PARTLABEL=` 去硬编码已在 Run #454 实机验证、内核 `CONFIG_DW_WATCHDOG=y` 已在 Run #669 确认编入；下一步正式切换独立 raw `boot_fit` 分区（彻底消除 OTA 对 FAT32 `p1` 挂载/覆写）并适配 `baseos-update` / Web OTA / U-Boot，评估启用 DTB `dw_wdt` 硬件看门狗兜底及联动 AISOS 方案 C 与 SPL Falcon Mode。
+- [ ] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（独立 PR）**：在 Run #691 原位 5 分区 `boot_fit` + `dw_wdt` 实机全过的基础上，单独清理代码内遗留的 `baseos` 字样（~1,583 行 / ~40 文件），保持对既有设备路径与兼容软链的平滑过渡。
+- [ ] **可选增强：`CONFIG_WATCHDOG_SYSFS` 与 SPL Falcon Mode**：如需在用户态读取 `/sys/class/watchdog/watchdog0/{identity,timeout}` 可在下次内核改动时顺带打开 `CONFIG_WATCHDOG_SYSFS=y`；SPL Falcon Mode 按需评估。
 
 ### P2 · 核心扩展生态按需维护
 - [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
@@ -38,6 +38,10 @@
 
 ### Run #682（`2c2703da`）联合复验批次（2027-01-01，3/3 OTA PASS + `melondsds` PASS，eMMC `0 0 0 0`）
 - [x] **R3 · OTA `baseos-update apply` 免覆写同校验 `uImage.lz4` 3/3 自动重启全过 + `led-3562` 红灯真解查明**（`FluxOS` PR #254 + PR #257 `2c2703da` + PR #259 回执）：升入 Run #682（`A → B` `13.1s`）、新槽 T1（`B → A` `9.7s`）与 T2（`A → B` `10.4s`）三次 OTA 切槽 **3/3 全一次自动重启通过**（对比 Run #669+#675 覆写 `uImage.lz4` 时 `2/5` PASS），`/mnt/sdcard/baseos-boot.log` 两次确认命中 `uImage.lz4 on /dev/mmcblk1p1 already matches ...; skipping boot partition write`；T0 实测查明 `battery_threshold` 上限 `100`（`101` 返回 `EINVAL`）并验证 3 行真解（`battery_threshold=0` 解锁后写 `red=1` / `green=0` 立即 `red=255 green=0`），已同步修入 `power-quiesce.sh`。全程及终检 `mmcblk0/stat` 严格 `0 0 0 0`。
+
+### Run #691（`54b81ec5`）原位 5 分区裸 `boot_fit` + `dw_wdt` 实机验收批次（2027-01-02，6/6 PASS，eMMC `0 0 0 0`）
+- [x] **原位 5 分区 GPT 迁移与裸 A/B `boot_fit` (`p5`) 零 FAT32 `p1` 写入 OTA 验收 PASS**（`FluxOS` PR #261 `54b81ec5` + U-Boot Run #118 + PR #263 回执）：旧 4 分区模式升入 Run #691（`B → A` `117.3s` / `10.2s`）后刷入带 `0014-pocket-ais-boot-fit.patch` 的 U-Boot（回读 SHA `40104580...f31a6` 一致），通过 `baseos-migrate-bootfit` 原位无损迁移为 `p1` 64 MiB 静态只读 FAT32 + `p5` 32 MiB×2 裸 `boot_fit`（`p2`/`p3`/`p4` 零偏移，`Roms` 26 / `Saves` 22 / `/data/audio.conf` 完好，`gptgrow` 返回 `p4 already fills disk` `RC=1`）。裸 `boot_fit` (`blk_dread`) 使 Linux 前冷启耗时由 **`2.17s` 降至 `1.28–1.31s`**（T3 整机进菜单 **`2.47s`**）。T2/T3 连续两次 5 分区双向 OTA（`A → B` `113.3s` / `10.1s`、`B → A` `58.9s` / `10.1s`）同步翻转 `p2`+`p5`，全程零 `mount_boot_rw`/`uImage.lz4` 写入，eMMC 写计数严格 **`0 0 0 0`**。
+- [x] **RK3562 `dw_wdt` (`/dev/watchdog0`) 硬件看门狗与 `power-quiesce.sh` 3 行红灯真解核验 PASS**（`FluxOS` PR #260 + PR #261 + PR #263 回执）：`/dev/watchdog0`（`245:0`）与 `platform/ffa60000.watchdog`（`DRIVER=dw_wdt`、`snps,dw-wdt`、`status=okay`）就绪；`power-quiesce.sh` L112/259 写入 `battery_threshold=0` 解锁 `led-3562`、L122/264 仅在重启路径上膛 `/dev/watchdog0`（关机路径绝不触发）。（注：5.10 内核未编 `CONFIG_WATCHDOG_SYSFS`，无 sysfs 属性文件但不影响上膛。）
 - [x] **`melondsds_libretro.so` 真实商业 `.nds` ROM（CRC16 `0xCF56`）实机出帧验收 PASS**（`FluxOS-Extensions` Run #18 `5db27cae` + `FluxOS` PR #259 回执）：使用卡上 `/mnt/sdcard/Roms/NDS/马力欧卡丁车DS.nds`（CRC16 `0xCF56`）配合 `/mnt/sdcard/Bios/`，60 帧与 240 帧均 `EXIT=0`、零 segfault，`frame 179` 稳定输出 `256x384` `20` 色 `REAL_OUTPUT`；至此 Batch 1/2 全部计划内 `.fxp` 扩展核心 100% 实机闭环。
 
 ### Run #669（`9f4a6905`）+ U-Boot #115 + FluxUI PR #216（`94c47743`）联测批次（2027-01-01，V1/V3 PASS，eMMC `0 0 0 0`）
