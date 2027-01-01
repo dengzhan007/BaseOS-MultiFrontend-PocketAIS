@@ -223,6 +223,9 @@ power_quiesce() {
 			done
 		done
 		"${BASEOS_SYNC:-/bin/sync}" 2>/dev/null || :
+		if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
+			sleep 0.25 2>/dev/null || :
+		fi
 		echo 'baseos: power_quiesce done' > /dev/kmsg 2>/dev/null || :
 	fi
 }
