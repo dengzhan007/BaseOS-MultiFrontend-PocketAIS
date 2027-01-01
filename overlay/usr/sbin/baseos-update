@@ -247,6 +247,26 @@ mount_boot_rw() {
 	return 1
 }
 
+uimage_matches_installed() {
+	want_usha="$1"
+	[ -n "$want_usha" ] || return 1
+	case "$BOOT_PART" in /dev/mmcblk0*) return 1 ;; esac
+	[ -b "$BOOT_PART" ] || return 1
+	existing="$(awk -v device="$BOOT_PART" '$1 == device { print $2; exit }' /proc/mounts 2>/dev/null)"
+	if [ -n "$existing" ]; then
+		[ -f "$existing/uImage.lz4" ] || return 1
+		got_cur="$(sha256sum "$existing/uImage.lz4" 2>/dev/null | cut -d' ' -f1)"
+		[ "$got_cur" = "$want_usha" ]
+		return $?
+	fi
+	mkdir -p "$BOOT_MNT"
+	mount -t vfat -o ro "$BOOT_PART" "$BOOT_MNT" 2>/dev/null || return 1
+	got_cur=""
+	[ -f "$BOOT_MNT/uImage.lz4" ] && got_cur="$(sha256sum "$BOOT_MNT/uImage.lz4" 2>/dev/null | cut -d' ' -f1)"
+	umount "$BOOT_MNT" 2>/dev/null || :
+	[ "$got_cur" = "$want_usha" ]
+}
+
 stage_uimage_update() {
 	src_payload="$1"
 	want_usize="$2"
@@ -631,12 +651,18 @@ apply() {
 		return 1
 	fi
 
+	uimage_needs_commit=0
 	if [ -n "$want_uimage_sha" ]; then
-		if ! stage_uimage_update "$payload" "$want_uimage_size" "$want_uimage_sha"; then
-			fail_selected_payload "uImage.lz4 staging/verification failed on $BOOT_PART; active slot and GPT were not changed"
-			splash -1 "UPDATE FAILED"
-			cleanup
-			return 1
+		if uimage_matches_installed "$want_uimage_sha"; then
+			update_log "uImage.lz4 on $BOOT_PART already matches $want_uimage_sha; skipping boot partition write"
+		else
+			if ! stage_uimage_update "$payload" "$want_uimage_size" "$want_uimage_sha"; then
+				fail_selected_payload "uImage.lz4 staging/verification failed on $BOOT_PART; active slot and GPT were not changed"
+				splash -1 "UPDATE FAILED"
+				cleanup
+				return 1
+			fi
+			uimage_needs_commit=1
 		fi
 	fi
 
@@ -650,7 +676,7 @@ apply() {
 		return 1
 	fi
 
-	if [ -n "$want_uimage_sha" ]; then
+	if [ "$uimage_needs_commit" -eq 1 ]; then
 		if commit_uimage_update; then
 			uimage_updated=1
 		else
