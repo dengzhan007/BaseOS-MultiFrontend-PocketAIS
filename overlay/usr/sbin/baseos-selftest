@@ -26,7 +26,7 @@ done
 
 splash_msg() {
 	[ "$DISPLAY_MODE" -eq 1 ] || return 0
-	[ -x /usr/bin/baseos-splash ] && /usr/bin/baseos-splash --important "$1" "$2" 2>/dev/null || :
+	[ -x /usr/bin/fluxos-splash ] && /usr/bin/fluxos-splash --important "$1" "$2" 2>/dev/null || :
 }
 
 SUMMARY="/run/baseos-selftest.summary"
@@ -42,7 +42,7 @@ fi
 	echo "BaseOS Pocket AIS Hardware & Runtime Self-Test"
 	echo "Date: $(date 2>/dev/null || echo unknown)"
 	echo "Kernel: $(uname -a 2>/dev/null || echo unknown)"
-	[ -f /etc/baseos-release ] && cat /etc/baseos-release
+	[ -f /etc/fluxos-release ] && cat /etc/fluxos-release
 	echo "============================================================"
 } > "$LOG" 2>/dev/null || :
 
@@ -87,8 +87,8 @@ fi
 # 2. GPU (Mali-G52 Bifrost SDL2 KMS/DRM + GLES2)
 if [ "$SKIP_GPU" -eq 1 ]; then
 	record WARN "GPU" "skipped (--no-gpu)"
-elif [ -x /usr/sbin/baseos-hwtest ]; then
-	gpu_out="$(/usr/sbin/baseos-hwtest --gpu --seconds 3 2>&1)"
+elif [ -x /usr/sbin/fluxos-hwtest ]; then
+	gpu_out="$(/usr/sbin/fluxos-hwtest --gpu --seconds 3 2>&1)"
 	gpu_rc=$?
 	{
 		echo "--- GPU test (rc=$gpu_rc) ---"
@@ -104,20 +104,20 @@ elif [ -x /usr/sbin/baseos-hwtest ]; then
 		record FAIL "GPU" "${err:-failed}"
 	fi
 else
-	record FAIL "GPU" "/usr/sbin/baseos-hwtest missing"
+	record FAIL "GPU" "/usr/sbin/fluxos-hwtest missing"
 fi
 
 # 3. Audio (RK817 ALSA + Playback Path)
-[ -x /usr/sbin/baseos-rk817-audio ] && /usr/sbin/baseos-rk817-audio apply 2>/dev/null || :
-aud_st="$(/usr/sbin/baseos-rk817-audio status 2>/dev/null || true)"
+[ -x /usr/sbin/fluxos-rk817-audio ] && /usr/sbin/fluxos-rk817-audio apply 2>/dev/null || :
+aud_st="$(/usr/sbin/fluxos-rk817-audio status 2>/dev/null || true)"
 cards="$(tr '\n' ' ' < /proc/asound/cards 2>/dev/null | sed 's/  */ /g')"
 echo "--- Audio cards: $cards | $aud_st ---" >> "$LOG"
 if [ "$SKIP_AUDIO" -eq 1 ]; then
 	record WARN "Audio" "skipped (--no-audio)"
 elif [ -z "$cards" ]; then
 	record FAIL "Audio" "no ALSA sound cards in /proc/asound/cards"
-elif [ -x /usr/sbin/baseos-hwtest ]; then
-	aud_out="$(/usr/sbin/baseos-hwtest --audio 2>&1)"
+elif [ -x /usr/sbin/fluxos-hwtest ]; then
+	aud_out="$(/usr/sbin/fluxos-hwtest --audio 2>&1)"
 	aud_rc=$?
 	{
 		echo "--- Audio test (rc=$aud_rc) ---"
@@ -139,8 +139,8 @@ fi
 splash_msg 60 "SELF-TEST: WIFI & HARDWARE"
 
 # 4. Wi-Fi (driver + wlan0 + scan + IPv4)
-if [ ! -d /sys/class/net/wlan0 ] && [ -x /usr/sbin/baseos-wifi-load ]; then
-	/usr/sbin/baseos-wifi-load >/dev/null 2>&1 || :
+if [ ! -d /sys/class/net/wlan0 ] && [ -x /usr/sbin/fluxos-wifi-load ]; then
+	/usr/sbin/fluxos-wifi-load >/dev/null 2>&1 || :
 fi
 if [ -d /sys/class/net/wlan0 ]; then
 	drv="$(cat /run/wifi-driver 2>/dev/null || basename "$(readlink -f /sys/class/net/wlan0/device/driver 2>/dev/null)" 2>/dev/null || echo unknown)"
@@ -177,7 +177,7 @@ if [ -x /usr/sbin/gptslot ]; then
 fi
 sd_free="$(df -h /mnt/sdcard 2>/dev/null | awk 'NR==2{print $4}')"
 emmc_st="not-found"
-if [ -x /usr/sbin/baseos-emmc-bridge ] && /usr/sbin/baseos-emmc-bridge probe >/dev/null 2>&1; then
+if [ -x /usr/sbin/fluxos-emmc-bridge ] && /usr/sbin/fluxos-emmc-bridge probe >/dev/null 2>&1; then
 	emmc_st="detected"
 fi
 record PASS "Storage" "Slot ${slot:-?} · BASEOS-AIS ${sd_free:-?} free · eMMC $emmc_st"
@@ -188,7 +188,7 @@ bat_st="$(cat /sys/class/power_supply/*bat*/status 2>/dev/null | head -n 1)"
 temp_mc="$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null | head -n 1)"
 temp_c="?"
 [ -n "$temp_mc" ] && temp_c="$((temp_mc / 1000))C"
-fan_st="$(/usr/sbin/baseos-fan status 2>/dev/null || echo 'MODE=none')"
+fan_st="$(/usr/sbin/fluxos-fan status 2>/dev/null || echo 'MODE=none')"
 fan_mode="$(printf '%s\n' "$fan_st" | sed -n 's/.*MODE=\([^ ]*\).*/\1/p')"
 fan_pwm="$(printf '%s\n' "$fan_st" | sed -n 's/.*PWM=\([^ ]*\).*/\1/p')"
 fan_rpm="$(printf '%s\n' "$fan_st" | sed -n 's/.*RPM=\([^ ]*\).*/\1/p')"
