@@ -1,7 +1,7 @@
 #!/bin/sh
 # baseos-rk817-poweroff-prep -- Clear RK817 POWER_EN_SAVE0/1 (0x99/0xa4)
 # and optionally assert DEV_OFF (SYS_CFG3 0xf4 bit0) via static baseos-rk817-pmic.
-PMIC_BIN="${BASEOS_RK817_PMIC:-/usr/sbin/baseos-rk817-pmic}"
+PMIC_BIN="${BASEOS_RK817_PMIC:-/usr/sbin/fluxos-rk817-pmic}"
 if [ -x "$PMIC_BIN" ]; then
 	exec "$PMIC_BIN" "$@"
 fi
