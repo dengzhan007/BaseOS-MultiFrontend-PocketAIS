@@ -105,13 +105,19 @@ adb shell "ls -la /dev/watchdog* && \
 
 ## 6. Antigravity 验收回执区（完成后请回填并提 PR 回传）
 
-> **当前持球方**：**`Antigravity`**
+> **当前持球方**：**`Gemini-Web`**（已实机全项验收 **PASS**，回传验收并等待审阅合并）  
+> **验收时间**：`2027-01-02 00:05–00:18 +08:00`  
+> **目标 Run**：`dengzhan007/FluxOS` Run #691 (`53162031962`, `main @ 54b81ec5b1a599b4022375b040cf836bc5480dee`)
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升入 Run #691（旧 4 分区 `.aisupd`）& eMMC `0 0 0 0` | | |
-| T0 · 刷写新 U-Boot + `baseos-migrate-bootfit` 原位无损迁移 & `gptgrow` 幂等 | | |
-| T1 · RK3562 `dw_wdt` (`/dev/watchdog0`) 生效 & 红灯代码核验 | | |
-| T2 · 5 分区裸 `boot_fit` 首次 OTA 切槽（同步翻 `p2`+`p5`，零 `p1` 写入） | | |
-| T3 · 5 分区裸 `boot_fit` 二次 OTA 切槽（切回原槽，零 `p1` 写入） | | |
-| 收尾清理与终检 eMMC `0 0 0 0` | | |
+| 升入 Run #691（旧 4 分区 `.aisupd`）& eMMC `0 0 0 0` | **PASS** | 升级前：`2c2703da`，`SLOT_ACTIVE=B (819200)`，`mmcblk0` 写计数 `0 0 0 0`；推送 `.aisupd`（`140257280 B`，SHA `8a4eff94...c78d9`）；`baseos-update apply` `APPLY_S=117.3s`, `RECONNECT_S=10.2s`；升入 `54b81ec5` 槽位 `A (294912)`、`trial: none (committed)`；`baseos-boot.log` 记录 `Startup: 2.17s before Linux, 1.18s Linux to menu, 3.35s total`；`mmcblk0/stat` 第 5–8 列 `0 0 0 0`。 |
+| T0 · 刷写新 U-Boot + `baseos-migrate-bootfit` 原位无损迁移 & `gptgrow` 幂等 | **PASS** | 宿主机切出 `static-64m-boot.vfat`（`67108864 B`, `FAT32`, `totSec32=131072`, SHA `0d284fc6...d9f975`）；`rk3562-uboot-16m.bin`（`16744448 B`，含 `pocket_bootfit`/`boot_fit`，与镜像 `seek=64` 一致）写入 `/dev/mmcblk1 seek=64` 后回读 SHA-256 严格一致 `401045807808d16ca4acaebb5c6b7fcb27d1bf773ada19b82ed86cd06d0f31a6`；`baseos-migrate-bootfit` 校验双槽 `boot.fit`（`7780987 B`, FDT `d00dfeed`, SHA `b26c94ec...0300aa`）后写入 64 MiB `p1` 并原子迁移 GPT（`p1=32768/131072`, `p5=163840/65536`, `p2=294912/524288`, `p3=1343488/524288`, `p4=1867776/28508157`）；`gptgrow /dev/mmcblk1` 输出 `p4 already fills disk` 并返回 **`GPTGROW_RC=1`**；`baseos-reboot` 自动从裸 `boot_fit` 重启上线（`BOOT_FIT_BASE=163840`, `BOOT_FIT_SECTORS=65536`, `BOOT_FIT_ACTIVE_START=163840`, `SLOT_ACTIVE=A`, `Startup: 1.31s before Linux, 1.90s Linux to menu, 3.21s total`）；`Roms` (26 项)、`Saves` (22 项)、`/data/audio.conf` 完好，`mmcblk0` `0 0 0 0`。 |
+| T1 · RK3562 `dw_wdt` (`/dev/watchdog0`) 生效 & 红灯代码核验 | **PASS** | `/dev/watchdog0`（`crw------- 245, 0`）与 `/dev/watchdog`（`10, 130`）就绪；`/sys/class/watchdog/watchdog0 -> ../../devices/platform/ffa60000.watchdog/watchdog/watchdog0`；`uevent` 确认为 `DRIVER=dw_wdt`、`OF_FULLNAME=/watchdog@ffa60000`、`OF_COMPATIBLE_0=snps,dw-wdt`、`status=okay`（注：5.10 内核未编 `CONFIG_WATCHDOG_SYSFS`，故无 `identity`/`timeout` 属性文件，未手写触发 `/dev/watchdog0`）；`power-quiesce.sh` 第 `112`/`259` 行写入 `battery_threshold=0` 解锁 `led-3562`，第 `122`/`264` 行仅在非 `poweroff-requested` 分支（重启路径）执行 `printf '1' > /dev/watchdog0`（关机路径绝不触发）。 |
+| T2 · 5 分区裸 `boot_fit` 首次 OTA 切槽（同步翻 `p2`+`p5`，零 `p1` 写入） | **PASS** | `A → B`：`APPLY_S=113.3s`, `RECONNECT_S=10.1s`, `uptime=14.79s`；`SLOT_ACTIVE=B (819200)` 与 `BOOT_FIT_ACTIVE_START=229376`（`INACTIVE=163840`）同步翻转，`trial: none (committed)`；`baseos-boot.log`：`283.13 update: inactive boot_fit slot (LBA 229376) already matches b26c94ec17cf7e5f63363209a0a4130c7ae430a8ef4ada951f3f35dc590300aa; skipping raw write`，全程无 `mount_boot_rw`/`uImage.lz4`；`Startup: 1.29s before Linux, 2.51s Linux to menu, 3.79s total`；`mmcblk0` `0 0 0 0`。 |
+| T3 · 5 分区裸 `boot_fit` 二次 OTA 切槽（切回原槽，零 `p1` 写入） | **PASS** | `B → A`：`APPLY_S=58.9s`, `RECONNECT_S=10.1s`, `uptime=14.81s`；`SLOT_ACTIVE=A (294912)` 与 `BOOT_FIT_ACTIVE_START=163840`（`INACTIVE=229376`）同步翻转，`trial: none (committed)`；`baseos-boot.log`：`80.91 update: inactive boot_fit slot (LBA 163840) already matches b26c94ec17cf7e5f63363209a0a4130c7ae430a8ef4ada951f3f35dc590300aa; skipping raw write`，全程无 `mount_boot_rw`/`uImage.lz4`；`Startup: 1.28s before Linux, 1.20s Linux to menu, 2.47s total`；`mmcblk0` `0 0 0 0`。 |
+| 收尾清理与终检 eMMC `0 0 0 0` | **PASS** | 已删除设备端 `/mnt/sdcard/*.aisupd`、`/tmp/rk3562-uboot-16m.bin`、`/tmp/boot.fit`、`/tmp/static-64m-boot.vfat`、`/data/update/history.bak.*` 及宿主机 `%TEMP%\run691-verify`；`/data/update/history`（103 行）保留 `54b81ec5b1a599b4022375b040cf836bc5480dee`；`/mnt/sdcard/.baseos/instances/fluxui--pocket-ais/user.toml` 保留 `perf_profile = "auto"`；`/data/audio.conf`（`VOLUME=33 / VOLUME_SPK=33 / VOLUME_HP=72`）、`fxp/installed.json`（`3063 B`）、`Roms` (26)、`Saves` (22) 完好；终检 `/sys/block/mmcblk0/stat` 第 5–8 列严格为 **`0 0 0 0`**（`4139 193 57804 772 0 0 0 0 0 1210 772 ...`）。 |
+
+### 备注
+- **无 `CONFIG_WATCHDOG_SYSFS`**：当前 5.10 内核未编译 `identity`/`timeout` sysfs 属性文件，但 `/dev/watchdog0` (`245:0`) 与 `platform/ffa60000.watchdog` (`dw_wdt`, `snps,dw-wdt`, `status=okay`) 均已实机生效；未向 `/dev/watchdog0` 写入测试字节，避免验收中途意外硬件复位。
+- **日志细节**：T2/T3 后 `baseos-boot.log` 末尾呈现 `confirmed` → `Startup` → `trying ... start 1 of 3` 的微秒级刷盘先后顺序（无功能异常，`baseos-update status` 均正常显示 `trial: none (committed)`）。
