@@ -36,6 +36,11 @@ else
   KERNEL_IMG="$FW_DIR/Image"
 fi
 DTB_IMG="$FW_DIR/$PROFILE_DTB"
+if [ "$TARGET" = "pocket-ais" ] && [ -f "$HERE/tools/patch-dtb-overclock.py" ] && command -v dtc >/dev/null 2>&1; then
+  OC_DTB="$WORK/$PROFILE_DTB"
+  python3 "$HERE/tools/patch-dtb-overclock.py" "$DTB_IMG" "$OC_DTB"
+  DTB_IMG="$OC_DTB"
+fi
 ROOTFS_TAR="$WORK/rootfs.tar"
 EXTLINUX="$HERE/boot/extlinux/extlinux.conf"
 OUT="$WORK/baseos-$TARGET.img"
