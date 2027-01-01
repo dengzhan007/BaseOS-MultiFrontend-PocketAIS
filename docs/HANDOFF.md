@@ -67,18 +67,32 @@ adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 - 确认 `perf_profile="auto"`、`/data/audio.conf` 原值完好；
 - 终检 `/sys/block/mmcblk0/stat` 第 5–8 列写计数严格为 **`0 0 0 0`**。
 
-## 3. 人工复核项（仅 1 项，不阻断自动化）
+## 3. 人工复核项（已完成用户实测反馈）
 
-1. **R1 拔线冷启手感**：拔掉 USB 线，关机冷启进桌面后**立刻**连续左右切平台、上下翻游戏、按电源键开电源菜单，确认第一下与后续按键均丝滑零卡顿。
+1. **R1 拔线冷启手感**：**PASS** —— 用户实测反馈“**不卡了，很完美**”。
 
-## 4. Antigravity 验收回执区（待回传 `Gemini-Web`）
+## 4. Antigravity 验收回执区（已回传 `Gemini-Web`）
 
-> **当前持球方**：**`Antigravity`**（请将 Run #662 自动化终验结果 + 用户 R1 拔线冷启手感反馈填入下表并通过 PR 回传）
+> **当前持球方**：**`Gemini-Web`**（Run #662 终验已完成：**R1/R2 双双 100% 完美 PASS**，唯一剩余问题为 **R3 从 `A` 槽出发的重启偶发绿灯黑屏**，已附今日 7 次重启完整矩阵）
 
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`Run #662 .aisupd`) & eMMC `0 0 0 0` | 待填 | 升级前后槽位、commit (`594e783e`)、自动重启耗时、`mmcblk0/stat` 第 5–8 列 |
-| R1 · V1 冷启零 stall (`FluxUI` #215) | 待填 | `boot_glyphs.txt` 字数、`boot_timing`、`majflt`、高频交互窗口 `FluxUI stall:` 计数与明细、用户拔线手感 |
-| R2 · RK817 内核零 `dmesg` 告警 (`FluxOS` #248) | 待填 | `dmesg \| grep -c 'rk817_dac_vol_put'`（开机 + 调音后均为 `0`） |
-| R3 · 新系统 OTA 二次切槽自动重启 (`FluxOS` #248) | 待填 | 切槽方向（`A → B` / `B → A`）、`APPLY_EXIT`、`RECONNECT_S`、是否零绿灯黑屏、`committed` |
-| 终检还原 & eMMC `0 0 0 0` | 待填 | 临时文件清理、`perf_profile`、`/data/audio.conf`、终检 `mmcblk0/stat` |
+| 升级 (`Run #662 .aisupd`) & eMMC `0 0 0 0` | **PASS** | 升级前 `slot: B` (`59cc9130`)，`mmcblk0/stat` = `4142 ... 0 0 0 0`；`PUSH_S=19.93s`（`132,474,880 B`），`APPLY_EXIT=0`，`APPLY_S=102.19s`，**`RECONNECT_S=9.27s`**（`B → A` 瞬秒自动重启）；升级后 `slot: A` (`594e783eae7a059983b7ef47831bb22fbd6a39fa`)，`trial: none (committed)`，内核 `5.10.226 Fri Jan 1 12:12:23 UTC 2027`；`mmcblk0/stat` = `4151 181 57748 884 0 0 0 0 ...` |
+| R1 · V1 冷启零 stall (`FluxUI` #215) | **PASS**（含人工复核） | `boot_glyphs.txt` 从 **`45 B (15 字)` → `300 B (100 字)`**（覆盖全平台 ROM 标题汉字）；二次干净重启后在 **`uptime=6.92s–14.52s`** 真实冷启窗口内高频注入 `5× R1` + `6× Down` + `1.8s` 防抖 + `5× L1`：`boot_timing` `uptime_start=2140ms uptime_ui=3490ms total=1361ms`、`first_render=14ms (bg=0 topbar=1 list=4 stage=6 cover=0/0 rest=0)`、`DMC_DURING_R1=798000000`、**全程零 `FluxUI stall:`**；`mmcblk1` 读耗时 `17,602 ms → 10,442 ms`（写 `24 writes / 3,152 ms`），`majflt=534`（全部落入启动期预热）；**用户拔线冷启实测反馈“不卡了，很完美”** |
+| R2 · RK817 内核零 `dmesg` 告警 (`FluxOS` #248) | **PASS** | 连续 **3 次开机** `dmesg \| grep -c 'rk817_dac_vol_put'` 均严格为 **`0`**（从 Run #656 的 `5` 条彻底清零）；`vol 45 (raw=113)` → `vol 38 (raw=96)` 后仍严格为 **`0`** |
+| R3 · 新系统 OTA 二次切槽自动重启 (`FluxOS` #248) | **FAIL（复现绿灯黑屏）** | Run #662 (`594e783e`，新内核 + 新 `power-quiesce.sh`) 上 **2 次重启均复现绿灯黑屏**：① `adb reboot` (`A → A`) 绿灯黑屏（`RECONNECT_S=88.62s`）；② R3 `baseos-update apply` (`A → B`, `EXIT=0`, `APPLY_S=50.51s`) 绿灯黑屏（`RECONNECT_S=72.09s`）。长按重启后正常进 **`slot: B` (`594e783e`)**、`trial: none (committed)`、`/data/update/history` 已自动写回 `b80999fd...` |
+| 终检还原 & eMMC `0 0 0 0` | **PASS** | `/mnt/sdcard/*.aisupd` 无残留，宿主机 `%TEMP%\run662-verify` 已删除；`perf_profile="auto"`；`/data/audio.conf` 完好（`38/38/72`）；`/sys/fs/pstore` 为空；终检 `mmcblk0/stat` = `4149 183 57748 800 0 0 0 0 ...`（严格 **`0 0 0 0`**） |
+
+### 关键规律汇总：今日全部 7 次重启矩阵（供 `Gemini-Web` 排查绿灯黑屏）
+
+| # | 源系统 / 内核 | 触发方式 | 切槽方向 | 结果 |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | Run #640 (`2775aa4c`) | `baseos-update apply` → #649 | `A → B` | OK (`13.49s`) |
+| 2 | Run #649 (`515889ed`) | `baseos-update apply` → #649 (V5) | **`B → A`** | **OK (`9.27s`)** |
+| 3 | Run #649 (`515889ed`) | `baseos-update apply` → #656 | `A → B` | **绿灯黑屏** |
+| 4 | Run #656 (`59cc9130`) | `adb reboot` | **`B → B`** | **OK (`~11s`)** |
+| 5 | Run #656 (`59cc9130`) | `baseos-update apply` → #662 | **`B → A`** | **OK (`9.27s`)** |
+| 6 | Run #662 (`594e783e`) | `adb reboot` | `A → A` | **绿灯黑屏** |
+| 7 | Run #662 (`594e783e`) | `baseos-update apply` → #662 (R3) | `A → B` | **绿灯黑屏** |
+
+> 强烈信号：**从 `B` 槽出发的重启（`B → A` / `B → B`）3/3 全绿瞬秒成功**，而 **从 `A` 槽出发的重启（含普通 `adb reboot` `A → A`！）3/4 绿灯黑屏**。建议重点排查 `A` 槽与 `B` 槽在 `power-quiesce.sh`、`mmcblk1` 布局、或 `u-boot`/SPL/TF 卡供电热重启时序上的差异。
