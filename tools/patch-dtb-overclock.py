@@ -107,7 +107,7 @@ def main() -> int:
         dts_out.write_text(patched, encoding="utf-8")
 
         subprocess.run(
-            [dtc, "-q", "-I", "dtb", "-O", "dtb", "-o", str(dtb_tmp), str(dts_out)],
+            [dtc, "-q", "-I", "dts", "-O", "dtb", "-o", str(dtb_tmp), str(dts_out)],
             check=True,
         )
 
