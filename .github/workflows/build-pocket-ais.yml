@@ -39,7 +39,7 @@ jobs:
 
       - name: Check Python scripts & device profile
         run: |
-          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py tools/gen_charge_bmp.py tools/gen_bootlogo.py
+          python3 -m py_compile tools/device_profile.py tools/mkgpt.py tools/mkupdate.py tools/patch-dtb-overclock.py tools/gen_charge_bmp.py tools/gen_bootlogo.py
           python3 tools/device_profile.py shell pocket-ais
 
       - name: Verify 143-system catalog, eMMC whitelist & runtime launchers
@@ -350,6 +350,7 @@ jobs:
           name: baseos-pocket-ais-uboot-boot-${{ github.run_number }}
           path: |
             work/pocket-ais/uboot-standard/rk3562-uboot-16m.bin
+            work/pocket-ais/boot.fit
             work/pocket-ais/uImage.lz4
             work/pocket-ais/rk3562-ais.dtb
             work/pocket-ais/bootlogo/logo.bmp
