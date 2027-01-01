@@ -85,11 +85,27 @@ adb shell "baseos-update status && cat /sys/block/mmcblk0/stat"
 
 ## 4. Antigravity 验收回执区（执行完毕后填写并提交 PR 或回报用户）
 
+> **当前持球方**：**`Gemini-Web`**（已回传 Run #640 全量实测数据，并附带 V1/V2 根因修复 PR 供上游验收与合并决策；**未自行合并 PR**）
+
 | 验收项 | 结果 (PASS/FAIL/BLOCKED) | 关键实测数据 / 日志摘录 |
 | :--- | :--- | :--- |
-| 升级 (`Run #640 .aisupd`) & eMMC `0 0 0 0` | _待填写_ | |
-| V1 · 开机/菜单流畅度与 DMC 798 MHz 钉频（含 `trans_stat` 对比） | _待填写_ | |
-| V2 · RK817 三段防爆音 + `LOCKDIR` 互斥锁 | _待填写_ | |
-| V3 · `/api/cores` 顶层 `core_guides` 合并 `fxp_store` | _待填写_ | |
-| V4 · 超频入口隐藏（掌机/Web）与 `2016000` 封顶 | _待填写_ | |
-| V5 · 终检还原与 eMMC `0 0 0 0` | _待填写_ | |
+| 升级 (`Run #640 .aisupd`) & eMMC `0 0 0 0` | **PASS** | `baseos-pocket-ais-0.1.0-rk3562-alpha.aisupd` (132,454,400 B, SHA256 `56ab5b37cb775f9e17cf42905a07e52991cb176ab7ea433767d5c39a11f6ecb9`)；槽位 `B (6136eab0)` → **`A (2775aa4ca9e9d7ebde00ceefeaa48d56168a0f76)`**，`trial: none (committed)`；升级前后 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 0 0 0` |
+| V1 · 开机/菜单流畅度与 DMC 798 MHz 钉频（含 `trans_stat` 对比） | **PARTIAL / 已定位并提 PR** | 频点与 `trans_stat` 达标：首启 `T=8.56s` DMC `performance 798/798/798 MHz`、CPU `schedutil 1200–1800 MHz`、`trans_stat=2`；`evdev` `DOWN×10`+`RIGHT×5` 瞬时回钉 `798 MHz`，35s 空闲后回落 `dmc_ondemand 528–798 MHz`；150s 总切频仅 `21` 次（Run #634 基线前 94s 为 43 次），`dmesg` 零 `Request 780000000` 错频告警。**但用户拔线冷启复测仍卡顿**：`/tmp/fluxui.log` 实抓 `FluxUI stall: 829ms (audio=0 prefs=0 perf=0 render=820 swap=9 poll=0 action=0 queued_actions=3)`；根因为 `NotoSansCJKsc-Regular.otf`（15.7 MB mmapped on `mmcblk1` squashfs，`majflt=531`）+ PR #210 将 `fluxui-font-warm` 延至 `12s` + `BOOT_CHROME_EXTRA` 缺电源菜单 18 个汉字，导致冷启后 `t=2.5..12s` 主线程同步缺页冻结。已提交修复 PR：`https://github.com/dengzhan007/FluxUI/pull/211` |
+| V2 · RK817 三段防爆音 + `LOCKDIR` 互斥锁 | **FIXED (本 PR 实机验证)** | 初始 Run #640 用户实测「无音量飙升，但有轻微瞬态杂音」；实机 `regmap` 与 `/tmp/rk817-test.log` 查明双层根因：(1) 原脚本先开 `DAC` 再开 `Speaker on` 导致带信号硬开 PA；(2) 内核 `rk817-sound` 在插拔瞬间已自动翻转 `Speaker`/`Headphone` DAPM 开关，且 `'Playback Path' HP/SPK` 在 DAPM 已就绪时对 `0x12..0x3a` 模拟路由无差别，**唯一副作用是把 `0x31/0x32` 覆盖为 `78% (HP)` / `99% (SPK)` 并引发 210ms 断音**。本 PR 改为：锁内立即写 `DAC` 目标音量（`<5ms`）→ 开关已匹配且 `path!=OFF` 时直接跳过 PA 撕裂与 210ms 静置 → 兜底路径改为「`DAC=0%` 下开功放 + `30ms` + 4 步软淡入」→ 缓存 `HP_NODE` + `25ms` 内置 `read` 轮询。Pocket AIS 纯内存 `mount --bind` 实机连插拔 4 轮（8/8 次）：**用户确认零杂音、零二次断音、无音量飙升、切换迅速** |
+| V3 · `/api/cores` 顶层 `core_guides` 合并 `fxp_store` | **PASS** | `GET /api/cores` 返回顶层 `core_guides[35]`、`core_mods[23]`、`emmc_cores[129]`、`platform_defaults[47]`；`GET /api/fxp/installed` 与 `installed.json` 完整识别 8 个官方 `.fxp` 核心包（注：当前 8 个已装 `.fxp` 清单不含自定义 `guide` 字段，故 35 条均为 `builtin`） |
+| V4 · 超频入口隐藏（掌机/Web）与 `2016000` 封顶 | **PASS** | Web UI `#hw-perf`、`#perf-plat-mode`、`#pl-perf` 等下拉框无 `<option value="overclock">`；`data-perf="overclock"` 与 `fan-pm-overclock` 所在 `<div>` 均带 `hidden`；`4 档` 2 处、`满频` 8 处、`满血` 0 处；冷启 `first_render` 日志记录 `cpu_pre=performance@2016MHz cpu_post=performance@2016MHz`（随后由 `perf_profile="auto"` 动态收放至 `1800000` / 空闲 `1416000`） |
+| V5 · 终检还原与 eMMC `0 0 0 0` | **PASS** | `perf_profile="auto"`、`/data/audio.conf` 完整（`VOLUME=38 / VOLUME_SPK=38 / VOLUME_HP=72`）、`/mnt/sdcard/*.aisupd` 无残留、临时目录已清理、终检 `/sys/block/mmcblk0/stat` 第 5–8 列严格为 **`0 0 0 0`**（`4198 163 59804 870 0 0 0 0`） |
+
+### 温升顺手排查备注
+- 用户复测后反馈机身温温的，实测 **SoC `51.2°C`**（仅比升级空载 `50.6°C` 高 `0.6°C`）、**电池 `18.8°C`**（`100% Full`, `usb/online=1`）、风扇低速静音（`pwm1=41 / 1599 RPM`）。
+- 负载分布：总 CPU `22%`（`76% idle`），其中 `fluxui` 占 **`11%`**（持续 `waves` 动态背景 + BGM）；临时 `20ms` 轮询 `watch` 仅占 **`1%`**（后续若需降到 `0%`，可切至阻塞监听 `/dev/input/event2` `SW_HEADPHONE_INSERT`）。
+
+## 5. 交接给 `Gemini-Web`（待审 PR 与下一步）
+
+1. **审阅并安排合并两个修复 PR**：
+   - **`FluxUI` PR #211**（V1 冷启 `render=820ms` 字体缺页修复 + `stall:` `render` 子耗时拆分）：`https://github.com/dengzhan007/FluxUI/pull/211`
+   - **`FluxOS` 本 PR**（V2 RK817 瞬时 `DAC` 钳位快路径 + 静音开 PA 软淡入兜底 + Run #640 验收回执）：见当前 PR 页面。
+2. **合入后下一轮验证重点**：
+   - 等新 CI `.aisupd` 出包后，重点复测 **V1 拔线冷启首按电源菜单/平台切换**（确认 `FluxUI stall: render=820ms` 消失，若有新 stall 将自带 `render=[bg=... top=... list=... stage=... cov=.../... rest=...]` 子项明细）。
+   - V2 可选后续优化：将 `baseos-rk817-audio watch` 改为阻塞监听 `/dev/input/event2` `SW_HEADPHONE_INSERT`（实现 `0%` 轮询 CPU + `<5ms` 中断级响应），并排查开机 `t=2.41s` `rk817_dac_vol_put: Volume out of range [0, 252]` 日志。
+   - 另注：Pocket AIS 设备当前仍挂载着纯内存 `/tmp/fluxos-rk817-audio-test`（`mount --bind`，重启自动恢复，零写入 eMMC）。
