@@ -359,6 +359,42 @@ restore_uimage_backup() {
 	return 0
 }
 
+bootfit_slot_matches() {
+	bf_lba="$1"
+	want_bf_size="$2"
+	want_bf_sha="$3"
+	[ -n "$bf_lba" ] && [ -n "$want_bf_size" ] && [ -n "$want_bf_sha" ] || return 1
+	bf_cnt=$(((want_bf_size + 511) / 512))
+	got_bf_sha="$(dd if="$DISK" bs=512 skip="$bf_lba" count="$bf_cnt" 2>/dev/null | head -c "$want_bf_size" | sha256sum | cut -d' ' -f1)"
+	[ "$got_bf_sha" = "$want_bf_sha" ]
+}
+
+stage_bootfit_raw() {
+	src_payload="$1"
+	bf_lba="$2"
+	bf_max_sectors="$3"
+	want_bf_size="$4"
+	want_bf_sha="$5"
+	max_bytes=$((bf_max_sectors * 512))
+	if [ "$want_bf_size" -gt "$max_bytes" ]; then
+		update_log "boot.fit ($want_bf_size B) exceeds boot_fit slot ($max_bytes B)"
+		return 1
+	fi
+	if ! tar -xOf "$src_payload" boot.fit 2>>"$LOG" | dd of="$DISK" bs=512 seek="$bf_lba" conv=notrunc,fsync status=none 2>>"$LOG"; then
+		update_log "failed to write boot.fit to inactive boot_fit slot (LBA $bf_lba)"
+		return 1
+	fi
+	sync
+	( echo 3 > /proc/sys/vm/drop_caches ) 2>/dev/null || true
+	bf_cnt=$(((want_bf_size + 511) / 512))
+	got_bf_sha="$(dd if="$DISK" bs=512 skip="$bf_lba" count="$bf_cnt" 2>/dev/null | head -c "$want_bf_size" | sha256sum | cut -d' ' -f1)"
+	if [ "$got_bf_sha" != "$want_bf_sha" ]; then
+		update_log "boot.fit read-back SHA-256 mismatch at LBA $bf_lba (got ${got_bf_sha:-?}, expected $want_bf_sha)"
+		return 1
+	fi
+	update_log "written and verified raw boot.fit ($want_bf_size B) at inactive LBA $bf_lba"
+	return 0
+}
 cleanup() {
 	abort_staged_uimage
 	[ "$OWN_MOUNTED" -eq 0 ] || umount "$OWN_MNT" 2>/dev/null
@@ -426,7 +462,7 @@ version_newer() {
 # Judge one payload: 0 = apply it, 1 = nothing to do, 2 = rejected outright.
 # Sets EV_VERSION / EV_BUILD / EV_SHA / EV_UIMAGE_SIZE / EV_UIMAGE_SHA, and EV_REASON for humans.
 evaluate() {
-	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_UIMAGE_SIZE=""; EV_UIMAGE_SHA=""; EV_REASON=""
+	EV_VERSION=""; EV_BUILD=""; EV_SHA=""; EV_UIMAGE_SIZE=""; EV_UIMAGE_SHA=""; EV_BOOTFIT_SIZE=""; EV_BOOTFIT_SHA=""; EV_REASON=""
 	manifest="$(mktemp /tmp/.aisupd-manifest.XXXXXX 2>/dev/null || printf '/tmp/.aisupd-manifest.%s' "$$")"
 	if ! tar -xOf "$1" manifest > "$manifest" 2>/dev/null || [ ! -s "$manifest" ]; then
 		rm -f "$manifest"
@@ -437,6 +473,8 @@ evaluate() {
 	EV_SHA="$(field "$manifest" image-sha256)"
 	EV_UIMAGE_SIZE="$(field "$manifest" uimage-size)"
 	EV_UIMAGE_SHA="$(field "$manifest" uimage-sha256)"
+	EV_BOOTFIT_SIZE="$(field "$manifest" bootfit-size)"
+	EV_BOOTFIT_SHA="$(field "$manifest" bootfit-sha256)"
 	ev_format="$(field "$manifest" format)"
 	ev_target="$(field "$manifest" target)"
 	ev_slot="$(field "$manifest" slot-sectors)"
@@ -463,6 +501,15 @@ evaluate() {
 		[ "${#EV_UIMAGE_SHA}" -eq 64 ] || { rm -f "$manifest"; EV_REASON="invalid uimage-sha256 length"; return 2; }
 		case "$EV_UIMAGE_SHA" in
 			*[!0-9a-f]*) rm -f "$manifest"; EV_REASON="invalid uimage-sha256 characters"; return 2 ;;
+		esac
+	fi
+	if [ -n "$EV_BOOTFIT_SIZE" ] || [ -n "$EV_BOOTFIT_SHA" ]; then
+		case "$EV_BOOTFIT_SIZE" in
+			''|*[!0-9]*|0) rm -f "$manifest"; EV_REASON="invalid bootfit-size '$EV_BOOTFIT_SIZE'"; return 2 ;;
+		esac
+		[ "${#EV_BOOTFIT_SHA}" -eq 64 ] || { rm -f "$manifest"; EV_REASON="invalid bootfit-sha256 length"; return 2; }
+		case "$EV_BOOTFIT_SHA" in
+			*[!0-9a-f]*) rm -f "$manifest"; EV_REASON="invalid bootfit-sha256 characters"; return 2 ;;
 		esac
 	fi
 	boot_compatible || { rm -f "$manifest"; return 2; }
@@ -585,6 +632,8 @@ apply() {
 	want_sha="$EV_SHA"
 	want_uimage_size="$EV_UIMAGE_SIZE"
 	want_uimage_sha="$EV_UIMAGE_SHA"
+	want_bootfit_size="$EV_BOOTFIT_SIZE"
+	want_bootfit_sha="$EV_BOOTFIT_SHA"
 	uimage_updated=0
 
 	mkdir -p "$STATE_DIR"
@@ -652,7 +701,18 @@ apply() {
 	fi
 
 	uimage_needs_commit=0
-	if [ -n "$want_uimage_sha" ]; then
+	if [ -n "${BOOT_FIT_INACTIVE_START:-}" ] && [ -n "${BOOT_FIT_SECTORS:-}" ] && [ -n "$want_bootfit_sha" ]; then
+		if bootfit_slot_matches "$BOOT_FIT_INACTIVE_START" "$want_bootfit_size" "$want_bootfit_sha"; then
+			update_log "inactive boot_fit slot (LBA $BOOT_FIT_INACTIVE_START) already matches $want_bootfit_sha; skipping raw write"
+		else
+			if ! stage_bootfit_raw "$payload" "$BOOT_FIT_INACTIVE_START" "$BOOT_FIT_SECTORS" "$want_bootfit_size" "$want_bootfit_sha"; then
+				fail_selected_payload "boot.fit write/verification failed on inactive slot; active slot and GPT were not changed"
+				splash -1 "UPDATE FAILED"
+				cleanup
+				return 1
+			fi
+		fi
+	elif [ -n "$want_uimage_sha" ]; then
 		if uimage_matches_installed "$want_uimage_sha"; then
 			update_log "uImage.lz4 on $BOOT_PART already matches $want_uimage_sha; skipping boot partition write"
 		else

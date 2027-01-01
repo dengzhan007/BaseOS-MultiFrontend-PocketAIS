@@ -117,6 +117,9 @@ power_quiesce() {
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" poweroff -f
 			else
 				[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
+				# Arm RK3562 dw_wdt hardware watchdog (no 'V' magic close => stays ticking)
+				# so a wedged kernel reboot or U-Boot hang hard-resets automatically.
+				[ -w /dev/watchdog0 ] && printf '1' > /dev/watchdog0 2>/dev/null || :
 				exec "${BASEOS_BUSYBOX:-/bin/busybox}" reboot -f
 			fi
 		) </dev/null >/dev/null 2>&1 &
@@ -257,6 +260,8 @@ power_quiesce() {
 		[ -w /sys/class/leds/green/brightness ] && printf '0\n' > /sys/class/leds/green/brightness 2>/dev/null || :
 		if [ ! -f "${BASEOS_POWEROFF_MARKER:-/run/poweroff-requested}" ]; then
 			[ -w /sys/class/leds/red/brightness ] && printf '1\n' > /sys/class/leds/red/brightness 2>/dev/null || :
+			# Arm RK3562 dw_wdt hardware watchdog before reboot -f (never on poweroff).
+			[ -w /dev/watchdog0 ] && printf '1' > /dev/watchdog0 2>/dev/null || :
 		fi
 	fi
 }

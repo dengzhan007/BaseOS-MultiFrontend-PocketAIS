@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create the RK3562 Pocket AIS 4-partition A/B GPT on a BaseOS image.
+"""Create the RK3562 Pocket AIS A/B GPT on a BaseOS image.
 
 Layout (512-byte sectors, 8 GPT entries at LBA 2..3, U-Boot at LBA 64..32767):
 
@@ -7,23 +7,24 @@ Layout (512-byte sectors, 8 GPT entries at LBA 2..3, U-Boot at LBA 64..32767):
     LBA 1            Primary GPT header
     LBA 2..3         Primary GPT entries (8 x 128 bytes = 1024 bytes)
     LBA 64..32767    Rockchip U-Boot (idblock @ 64 + FIT @ 16384, 16 MiB gap)
-    p1  boot         FAT32 "BASEOS_BOOT" (Image, rk3562-ais.dtb, extlinux.conf)
-    p2  rootfs       ext4 ro, slot A (immediately after boot)
+    p1  boot         FAT32 "BASEOS_BOOT" (64 MiB static assets when boot_fit enabled, or 128 MiB legacy)
+    p5  boot_fit     (optional) raw FIT slot A (32 MiB; slot B unallocated right after)
+    p2  rootfs       ext4 ro, slot A (immediately after boot / boot_fit A+B region)
     --  (slot B)     unallocated, identical size to slot A (A/B update target)
     p3  userdata     ext4 /data
     p4  BASEOS-AIS   FAT32 user-visible storage (expanded on first boot by gptgrow)
     LBA total-3..-2  Backup GPT entries
     LBA total-1      Backup GPT header
 
-p1..p3 carry GPT attribute bits 62 (hidden) and 63 (no drive letter) so Windows
+p1..p3 and p5 carry GPT attribute bits 62 (hidden) and 63 (no drive letter) so Windows
 and macOS mount only p4 (BASEOS-AIS). p1 additionally sets bit 2 (legacy_boot)
 so Rockchip U-Boot (`part list mmc 1 -bootable`) detects BASEOS_BOOT on TF card.
 
-Matches tools/gptslot.c (IDX_BOOT=0, IDX_ROOTFS=1, IDX_AFTER=2) and
+Matches tools/gptslot.c (IDX_BOOT=0, IDX_ROOTFS=1, IDX_AFTER=2, IDX_BOOT_FIT=4) and
 tools/gptgrow.c (8 entries, backup at total-3..-1, last_usable=total-4).
 
 Usage:
-    mkgpt.py IMAGE TOTAL_SECTORS BOOT_SECTORS SLOT_SECTORS USERDATA_SECTORS
+    mkgpt.py IMAGE TOTAL_SECTORS BOOT_SECTORS SLOT_SECTORS USERDATA_SECTORS [BOOT_FIT_SECTORS]
 """
 import struct
 import sys
@@ -45,6 +46,7 @@ PART_GUIDS = {
     "rootfs": (LINUX_FS_GUID, uuid.UUID("614e0000-0000-4b53-8000-1d28000054a9")),
     "userdata": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a03-000000000003")),
     "BASEOS-AIS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
+    "boot_fit": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a05-000000000005")),
 }
 
 # Bit 2 "legacy BIOS bootable" (required by Rockchip U-Boot distro_bootcmd).
@@ -110,19 +112,26 @@ def make_gpt_header(
 
 
 def main() -> int:
-    if len(sys.argv) != 6:
-        die("usage: mkgpt.py IMAGE TOTAL_SECTORS BOOT_SECTORS SLOT_SECTORS USERDATA_SECTORS")
+    if len(sys.argv) not in (6, 7):
+        die(
+            "usage: mkgpt.py IMAGE TOTAL_SECTORS BOOT_SECTORS SLOT_SECTORS "
+            "USERDATA_SECTORS [BOOT_FIT_SECTORS]"
+        )
 
     img_path = sys.argv[1]
     total = int(sys.argv[2])
     boot_sectors = int(sys.argv[3])
     slot_sectors = int(sys.argv[4])
     userdata_sectors = int(sys.argv[5])
+    boot_fit_sectors = int(sys.argv[6]) if len(sys.argv) == 7 else 0
 
     last_usable = total - 4
     boot_start = FIRST_USABLE_LBA
     boot_end = boot_start + boot_sectors - 1
-    slot_a_start = boot_end + 1
+    boot_fit_a_start = boot_end + 1
+    boot_fit_a_end = boot_fit_a_start + boot_fit_sectors - 1
+    boot_fit_b_start = boot_fit_a_start + boot_fit_sectors
+    slot_a_start = boot_end + 1 + 2 * boot_fit_sectors
     slot_a_end = slot_a_start + slot_sectors - 1
     slot_b_start = slot_a_start + slot_sectors
     userdata_start = slot_a_start + 2 * slot_sectors
@@ -139,6 +148,8 @@ def main() -> int:
         ("userdata", userdata_start, userdata_end, HIDDEN_ATTRIBUTES),
         ("BASEOS-AIS", baseos_start, baseos_end, 0),
     ]
+    if boot_fit_sectors > 0:
+        partitions.append(("boot_fit", boot_fit_a_start, boot_fit_a_end, HIDDEN_ATTRIBUTES))
 
     entries = [make_entry(n, s, e, a) for (n, s, e, a) in partitions]
     while len(entries) < NUM_ENTRIES:
@@ -168,6 +179,11 @@ def main() -> int:
 
     for idx, (name, start, end, _) in enumerate(partitions, start=1):
         print(f"p{idx} {name:<10} start={start:>9} end={end:>9} sectors={end - start + 1:>9}")
+    if boot_fit_sectors > 0:
+        print(
+            f"-- {'(fit B)':<10} start={boot_fit_b_start:>9} "
+            f"end={boot_fit_b_start + boot_fit_sectors - 1:>9} sectors={boot_fit_sectors:>9} unallocated"
+        )
     print(
         f"-- {'(slot B)':<10} start={slot_b_start:>9} "
         f"end={slot_b_start + slot_sectors - 1:>9} sectors={slot_sectors:>9} unallocated"

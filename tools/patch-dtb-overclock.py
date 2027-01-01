@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Surgically append RK3562 2.16 GHz & 2.208 GHz CPU OPP entries to a verified DTB.
-
-Uses `dtc` to decompile the hardware-verified `rk3562-ais.dtb`, appends
-`opp-2160000000` and `opp-2208000000` (both native PLL rates in `clk-rk3562.c`,
-within RK817 DCDC_REG2 `vdd_cpu` 1.35 V ceiling) right after `opp-2016000000`,
-and recompiles back to DTB without altering any other board node or phandle.
-
-Boot safety: `baseos-init` caps `policy0/scaling_max_freq` to 2016000 kHz on cold
-boot so the 2.208 GHz OPP is only engaged when FluxUI enters Overclock mode.
+"""Surgically patch the verified RK3562 `rk3562-ais.dtb`:
+  1. Append `opp-2160000000` and `opp-2208000000` CPU OPP entries right after
+     `opp-2016000000` (capped to 2016000 kHz on cold boot by `baseos-init`).
+  2. Enable the on-chip Synopsys DesignWare hardware watchdog (`watchdog@ffa60000`,
+     `compatible = "snps,dw-wdt"`) by changing `status = "disabled";` to
+     `status = "okay";` so `power-quiesce.sh` can arm `/dev/watchdog0` before
+     `reboot -f` as a hardware reset failsafe.
 """
 
 import re
@@ -44,6 +42,21 @@ OC_OPP_BLOCK = """
 """
 
 
+def enable_dw_wdt(text: str) -> tuple[str, bool]:
+    """Flip status = "disabled" -> "okay" inside watchdog@ffa60000 (snps,dw-wdt)."""
+    pat = re.compile(r"(watchdog@ffa60000\s*\{[^}]*\};)", re.MULTILINE)
+    match = pat.search(text)
+    if not match:
+        return text, False
+    block = match.group(1)
+    if 'status = "okay";' in block:
+        return text, True
+    new_block = block.replace('status = "disabled";', 'status = "okay";', 1)
+    if new_block == block:
+        return text, False
+    return text[: match.start()] + new_block + text[match.end() :], True
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print(f"Usage: {sys.argv[0]} <input.dtb> <output.dtb>", file=sys.stderr)
@@ -71,21 +84,26 @@ def main() -> int:
         )
         text = dts_in.read_text(encoding="utf-8")
 
-        if "opp-2208000000" in text:
-            shutil.copy2(src, dst)
-            print(f"patch-dtb-overclock: {src.name} already contains opp-2208000000")
-            return 0
+        patched = text
+        if "opp-2208000000" not in patched:
+            pat = re.compile(r"(opp-2016000000\s*\{[^}]*\};)", re.MULTILINE)
+            match = pat.search(patched)
+            if not match:
+                print(
+                    f"patch-dtb-overclock: opp-2016000000 node not found in {src}",
+                    file=sys.stderr,
+                )
+                return 1
+            patched = patched[: match.end()] + OC_OPP_BLOCK + patched[match.end() :]
 
-        pat = re.compile(r"(opp-2016000000\s*\{[^}]*\};)", re.MULTILINE)
-        match = pat.search(text)
-        if not match:
+        patched, wdt_ok = enable_dw_wdt(patched)
+        if not wdt_ok:
             print(
-                f"patch-dtb-overclock: opp-2016000000 node not found in {src}",
+                f"patch-dtb-overclock: watchdog@ffa60000 node not found or not enabled in {src}",
                 file=sys.stderr,
             )
             return 1
 
-        patched = text[: match.end()] + OC_OPP_BLOCK + text[match.end() :]
         dts_out.write_text(patched, encoding="utf-8")
 
         subprocess.run(
@@ -104,12 +122,16 @@ def main() -> int:
             if node not in verify:
                 print(f"patch-dtb-overclock: verification failed, missing {node}", file=sys.stderr)
                 return 1
+        wdt_verify = re.search(r"watchdog@ffa60000\s*\{[^}]*\};", verify, re.MULTILINE)
+        if not wdt_verify or 'status = "okay";' not in wdt_verify.group(0):
+            print("patch-dtb-overclock: verification failed, watchdog@ffa60000 not okay", file=sys.stderr)
+            return 1
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(dtb_tmp, dst)
         print(
             f"patch-dtb-overclock: patched {dst} (+opp-2160000000, +opp-2208000000, "
-            f"{dst.stat().st_size} bytes)"
+            f"+dw-wdt@ffa60000, {dst.stat().st_size} bytes)"
         )
     return 0
 

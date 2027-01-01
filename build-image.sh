@@ -52,20 +52,23 @@ done
 echo "Using bootloader blob: $UBOOT_BIN ($(wc -c < "$UBOOT_BIN") bytes)"
 echo "Using Linux kernel Image: $KERNEL_IMG ($(wc -c < "$KERNEL_IMG") bytes)"
 
-# 4-partition RK3562 A/B GPT geometry (512-byte sectors):
+# 5-entry RK3562 A/B GPT geometry (512-byte sectors, reusing the 128 MiB boot window):
 #   LBA 64..32767      U-Boot (16 MiB gap)
-#   p1  boot           128 MiB FAT32 ("BASEOS_BOOT")
-#   p2  rootfs         256 MiB ext4 ro (slot A)
+#   p1  boot            64 MiB static read-only FAT32 ("BASEOS_BOOT": logo/charge BMP + legacy fallback)
+#   p5  boot_fit        32 MiB raw FIT (slot A; slot B 32 MiB unallocated right after, synced with rootfs)
+#   p2  rootfs         256 MiB ext4 ro (slot A, LBA 294912 — identical to legacy layout)
 #   --  (slot B)       256 MiB unallocated (A/B update target)
 #   p3  userdata       256 MiB ext4 (/data)
 #   p4  BASEOS-AIS      64 MiB FAT32 initial (expanded on first boot by gptgrow)
 BOOT_START=32768
-BOOT_SECTORS=$((128 * 2048))
+BOOT_SECTORS=$((64 * 2048))
+BOOT_FIT_SECTORS=$((32 * 2048))
 SLOT_SECTORS=$((256 * 2048))
 USERDATA_SECTORS=$((256 * 2048))
 BASEOS_INIT_SECTORS=$((64 * 2048))
 
-SLOT_A_START=$((BOOT_START + BOOT_SECTORS))
+BOOT_FIT_A_START=$((BOOT_START + BOOT_SECTORS))
+SLOT_A_START=$((BOOT_START + BOOT_SECTORS + 2 * BOOT_FIT_SECTORS))
 USERDATA_START=$((SLOT_A_START + 2 * SLOT_SECTORS))
 BASEOS_START=$((USERDATA_START + USERDATA_SECTORS))
 TOTAL_SECTORS=$((BASEOS_START + BASEOS_INIT_SECTORS + 2048))
@@ -85,6 +88,47 @@ mkimage -A arm64 -O linux -T kernel -C lz4 \
   -d "$TMP/Image.lz4" "$UIMAGE_LZ4" >/dev/null
 echo "Packaged LZ4 kernel: $(wc -c < "$KERNEL_IMG") B Image -> $(wc -c < "$UIMAGE_LZ4") B uImage.lz4"
 
+# Package A/B raw FIT image (boot.fit) bundling LZ4 kernel + patched DTB (dw-wdt + OC OPPs)
+# for p5 boot_fit so OTA never needs to mount or rewrite FAT32 p1.
+BOOT_FIT="$WORK/boot.fit"
+cat > "$TMP/boot.its" <<FIT_EOF
+/dts-v1/;
+/ {
+    description = "FluxOS Pocket AIS RK3562 FIT (LZ4 kernel + DTB)";
+    #address-cells = <1>;
+    images {
+        kernel-1 {
+            description = "FluxOS RK3562 Linux 5.10.226 (LZ4)";
+            data = /incbin/("$TMP/Image.lz4");
+            type = "kernel";
+            arch = "arm64";
+            os = "linux";
+            compression = "lz4";
+            load = <0x00400000>;
+            entry = <0x00400000>;
+        };
+        fdt-1 {
+            description = "Pocket AIS RK3562 DTB";
+            data = /incbin/("$DTB_IMG");
+            type = "flat_dt";
+            arch = "arm64";
+            compression = "none";
+            load = <0x08300000>;
+        };
+    };
+    configurations {
+        default = "conf-1";
+        conf-1 {
+            description = "Pocket AIS RK3562";
+            kernel = "kernel-1";
+            fdt = "fdt-1";
+        };
+    };
+};
+FIT_EOF
+mkimage -f "$TMP/boot.its" "$BOOT_FIT" >/dev/null
+echo "Packaged raw A/B FIT: $(wc -c < "$BOOT_FIT") B boot.fit"
+
 # Generate FluxUI Editorial Dark power-off charging BMP frames and bootlogo for U-Boot distro logo.
 CHARGE_BMP_DIR="$WORK/charge-bmp"
 rm -rf "$CHARGE_BMP_DIR"
@@ -103,7 +147,7 @@ dd if="$UBOOT_BIN" of="$OUT" bs=512 seek=64 conv=notrunc status=none
 
 # 2. Write protective MBR + Primary & Backup GPT (LBA 0..3 and total-3..total-1).
 python3 "$HERE/tools/mkgpt.py" "$OUT" \
-  "$TOTAL_SECTORS" "$BOOT_SECTORS" "$SLOT_SECTORS" "$USERDATA_SECTORS"
+  "$TOTAL_SECTORS" "$BOOT_SECTORS" "$SLOT_SECTORS" "$USERDATA_SECTORS" "$BOOT_FIT_SECTORS"
 
 # Clear FAT32 dirty/surface-scan flags (offset 0x41 in primary + backup boot sectors)
 # so Windows/macOS never pops up "scan and fix" prompts on a freshly flashed TF card (P0-3).
@@ -145,6 +189,9 @@ for bmp in battery_0.bmp battery_1.bmp battery_2.bmp battery_3.bmp battery_4.bmp
 done
 clear_fat32_dirty_bit "$BOOT_IMG"
 dd if="$BOOT_IMG" of="$OUT" bs=512 seek="$BOOT_START" conv=notrunc status=none
+
+# 3b. Populate p5: raw A/B boot_fit (slot A).
+dd if="$BOOT_FIT" of="$OUT" bs=512 seek="$BOOT_FIT_A_START" conv=notrunc status=none
 
 # 4. Populate p2: read-only ext4 rootfs (slot A, no journal needed on ro mount).
 ROOTFS_DIR="$TMP/rootfs"

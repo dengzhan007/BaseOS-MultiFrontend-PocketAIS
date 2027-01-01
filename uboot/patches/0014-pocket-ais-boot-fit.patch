@@ -1,0 +1,86 @@
+diff --git a/board/rockchip/evb_rk3562/evb_rk3562.c b/board/rockchip/evb_rk3562/evb_rk3562.c
+index 9362e8b..333f0d3 100644
+--- a/board/rockchip/evb_rk3562/evb_rk3562.c
++++ b/board/rockchip/evb_rk3562/evb_rk3562.c
+@@ -10,7 +10,11 @@
+ #include <asm/gpio.h>
+ #include <asm/io.h>
+ #if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++#include <blk.h>
++#include <command.h>
++#include <linux/libfdt.h>
+ #include <mmc.h>
++#include <part.h>
+ #include <power/regulator.h>
+ #endif
+ #include <dwc3-uboot.h>
+@@ -150,6 +154,55 @@ static void pocket_ais_upgrade_sd_uhs(void)
+ 	/* Clear uhs_request so any subsequent `mmc rescan` falls back to 3.3V HS50. */
+ 	mmc->uhs_request = 0;
+ }
++
++static int do_pocket_bootfit(cmd_tbl_t *cmdtp, int flag, int argc,
++			     char * const argv[])
++{
++	struct blk_desc *desc;
++	disk_partition_t info;
++	ulong addr;
++	void *buf;
++	u32 total;
++	u64 max_bytes;
++	lbaint_t cnt;
++
++	if (argc < 2)
++		return CMD_RET_USAGE;
++
++	addr = simple_strtoul(argv[1], NULL, 16);
++	desc = blk_get_devnum_by_type(IF_TYPE_MMC, 1);
++	if (!desc)
++		return CMD_RET_FAILURE;
++	if (part_get_info_by_name(desc, "boot_fit", &info) < 0)
++		return CMD_RET_FAILURE;
++	if (info.blksz == 0 || info.size == 0)
++		return CMD_RET_FAILURE;
++
++	buf = (void *)(uintptr_t)addr;
++	if (blk_dread(desc, info.start, 1, buf) != 1)
++		return CMD_RET_FAILURE;
++	if (fdt_magic(buf) != FDT_MAGIC)
++		return CMD_RET_FAILURE;
++
++	total = fdt_totalsize(buf);
++	max_bytes = (u64)info.size * (u64)info.blksz;
++	if (total < info.blksz || (u64)total > max_bytes)
++		return CMD_RET_FAILURE;
++
++	cnt = DIV_ROUND_UP(total, info.blksz);
++	if (cnt > 1 &&
++	    blk_dread(desc, info.start + 1, cnt - 1,
++		      (u8 *)buf + info.blksz) != cnt - 1)
++		return CMD_RET_FAILURE;
++
++	return CMD_RET_SUCCESS;
++}
++
++U_BOOT_CMD(
++	pocket_bootfit, 2, 0, do_pocket_bootfit,
++	"load raw A/B boot_fit FIT image from mmc 1",
++	"<addr>"
++);
+ #endif
+ 
+ int rk_board_late_init(void)
+@@ -192,9 +245,13 @@ int rk_board_late_init(void)
+ 			"quiet loglevel=0 consoleblank=0 rcupdate.rcu_expedited=1 "
+ 			"mitigations=off vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0");
+ 		env_set("bootcmd",
++			"pocket_bootfit ${kernel_addr_r} && "
++			"bootm ${kernel_addr_r}; "
+ 			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
+ 			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
+ 			"mmc dev 1 && mmc rescan; "
++			"pocket_bootfit ${kernel_addr_r} && "
++			"bootm ${kernel_addr_r}; "
+ 			"fatload mmc 1:1 ${kernel_addr_r} /uImage.lz4 && "
+ 			"bootm ${kernel_addr_r} - ${fdt_addr_r}; "
+ 			"sysboot mmc 1:1 any ${scriptaddr} /extlinux/extlinux.conf; "

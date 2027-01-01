@@ -108,13 +108,22 @@ int main(int argc, char **argv) {
 		perror("read entries"); close(fd); return 2;
 	}
 
-	// Highest-numbered non-empty partition = the one we grow.
+	// Tail-most non-empty partition (highest starting LBA) = the one we grow.
+	// Selecting by start LBA instead of entry index keeps BASEOS-AIS (p4) as
+	// the grown partition even when p5 (boot_fit) sits physically before p2.
 	int last = -1;
+	uint64_t best_start = 0;
 	for (int i = 0; i < NUM_ENTRIES; i++) {
 		const uint8_t *e = table + i * ENTRY_SIZE;
 		int empty = 1;
 		for (int j = 0; j < 16; j++) if (e[j]) { empty = 0; break; }
-		if (!empty) last = i;
+		if (!empty) {
+			uint64_t s = rd64(e + 32);
+			if (last < 0 || s > best_start) {
+				best_start = s;
+				last = i;
+			}
+		}
 	}
 	if (last < 0) { fprintf(stderr, "no partitions\n"); close(fd); return 2; }
 

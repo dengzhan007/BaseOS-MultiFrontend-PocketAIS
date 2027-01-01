@@ -18,6 +18,7 @@ CONFIG_CHARGE_ANIMATION=y
 CONFIG_SPL_AB=y
 CONFIG_SPL_GZIP=y
 CONFIG_LZ4=y
+CONFIG_FIT=y
 
 # --- Stage 1 SPL & U-Boot Proper footprint trim (shrink idblock + uboot.img FIT read + init) ---
 # Pocket AIS does not use Secure Boot RSA/Crypto/OTP, OP-TEE client TAs in U-Boot,
