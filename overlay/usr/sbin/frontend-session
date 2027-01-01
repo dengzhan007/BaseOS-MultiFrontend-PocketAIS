@@ -11,7 +11,7 @@ if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
 fi
 
 SD=/mnt/sdcard
-BASEOS_FRONTEND_CONFIG=${BASEOS_FRONTEND_CONFIG:-/run/baseos.conf}
+BASEOS_FRONTEND_CONFIG=${FLUXOS_FRONTEND_CONFIG:-${BASEOS_FRONTEND_CONFIG:-/run/fluxos.conf}}
 CARD_MISSING=0
 
 # 1.236 -> 1.24: two decimals for readable boot-time log lines.
@@ -129,8 +129,8 @@ if [ ! -e /run/sdcard-mounted ]; then
 			CARD_MISSING=1
 			break
 		fi
-		data_dev="$(/usr/sbin/fluxos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
-		for dev in "$data_dev" /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
+		data_dev="$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+		for dev in "$data_dev" /dev/disk/by-label/FLUXOS-AIS /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
 			[ -b "$dev" ] || continue
 			mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" "$SD" 2>/dev/null && break
 			mount -t exfat -o rw,noatime "$dev" "$SD" 2>/dev/null && break
@@ -155,7 +155,8 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	BASEOS_FRONTEND_PROGRAM_ROOT=/opt/fluxui
 	BASEOS_FRONTEND_PATHMAP_ID=fluxui
 	BASEOS_INSTANCE_ID=fluxui--pocket-ais
-	BASEOS_INSTANCE_DIR=$SD/.baseos/instances/fluxui--pocket-ais
+	FLUXOS_INSTANCE_DIR=$SD/.fluxos/instances/fluxui--pocket-ais
+	BASEOS_INSTANCE_DIR=$FLUXOS_INSTANCE_DIR
 	BASEOS_DATA_DIR=$BASEOS_INSTANCE_DIR/data
 	BASEOS_USERDATA_DIR=$BASEOS_INSTANCE_DIR/userdata
 	BASEOS_CONFIG_DIR=$BASEOS_INSTANCE_DIR/config
@@ -201,7 +202,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	FLUXUI_SAVES_DIR=$BASEOS_SAVES_DIR
 	FLUXUI_BIOS_DIR=$BASEOS_BIOS_DIR
 	FLUXUI_INSTANCE_DIR=$BASEOS_INSTANCE_DIR
-	FLUXUI_LED_SOCKET=/run/baseos-led.sock
+	FLUXUI_LED_SOCKET=/run/fluxos-led.sock
 
 	# Seed bundled dual-mode community + ROCKNIX bezel sets (defaults + multi-style subdirs)
 	# into symmetric integer/ & fit/ folders once; versioned marker (.seeded-community-v5)
@@ -226,9 +227,9 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 
 	export BASEOS_FRONTEND_ID BASEOS_FRONTEND_ROOT BASEOS_CARD_ROOT
 	export BASEOS_FRONTEND_PROGRAM_ROOT BASEOS_FRONTEND_PATHMAP_ID
-	export BASEOS_INSTANCE_ID BASEOS_INSTANCE_DIR BASEOS_DATA_DIR BASEOS_USERDATA_DIR
+	export BASEOS_INSTANCE_ID FLUXOS_INSTANCE_DIR BASEOS_INSTANCE_DIR BASEOS_DATA_DIR BASEOS_USERDATA_DIR
 	export BASEOS_CONFIG_DIR BASEOS_FAVORITES_DIR BASEOS_RECENTS_DIR
-	export BASEOS_PACKAGE_ID BASEOS_PROFILE_ID BASEOS_PACKAGE_DIR
+	export BASEOS_PACKAGE_ID BASEOS_PROFILE_ID FLUXOS_PACKAGE_DIR BASEOS_PACKAGE_DIR
 	export BASEOS_GAMES_DIR BASEOS_SAVES_DIR BASEOS_BIOS_DIR BASEOS_CHEATS_DIR
 	export BASEOS_OVERLAYS_DIR BASEOS_SHADERS_DIR BASEOS_LAUNCHER BASEOS_UNIFIED_FLUXUI
 	export FLUXUI_GAMES_DIR FLUXUI_SAVES_DIR FLUXUI_BIOS_DIR FLUXUI_INSTANCE_DIR FLUXUI_LED_SOCKET
@@ -305,11 +306,13 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
 		exec sleep 3600
 	fi
-	if [ -w /sys/kernel/baseos_panel/reset ]; then
+	if [ -w /sys/kernel/fluxos_panel/reset ]; then
+		echo 1 > /sys/kernel/fluxos_panel/reset 2>/dev/null || true
+	elif [ -w /sys/kernel/baseos_panel/reset ]; then
 		echo 1 > /sys/kernel/baseos_panel/reset 2>/dev/null || true
 	fi
-	if [ -x /usr/sbin/baseos-led ]; then
-		/usr/sbin/baseos-led restore >/dev/null 2>&1 || true
+	if [ -x /usr/sbin/fluxos-led ]; then
+		/usr/sbin/fluxos-led restore >/dev/null 2>&1 || true
 	fi
 	_now_s=0
 	read -r _up_raw _rest < /proc/uptime 2>/dev/null && _now_s=${_up_raw%%.*}
@@ -337,7 +340,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	if [ "$_recent_count" -ge 3 ]; then
 		log "FluxUI exited with status $frontend_status ($_recent_count times in 30s); rebooting"
 		rm -f /run/fluxui-crash-times 2>/dev/null || :
-		exec /usr/sbin/baseos-reboot
+		exec /usr/sbin/fluxos-reboot
 	fi
 	log "FluxUI exited with status $frontend_status ($_recent_count/3 in 30s); respawning"
 	sleep 1
@@ -353,7 +356,7 @@ else
 	log "FluxUI runtime missing at $FLUXUI_BIN (platforms: $FLUXUI_PLATFORMS) — rebooting"
 	important_splash -1 "FLUXUI RUNTIME MISSING"
 	sleep 5
-	exec /usr/sbin/baseos-reboot
+	exec /usr/sbin/fluxos-reboot
 fi
 sleep 5
 exit 1
