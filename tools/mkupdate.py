@@ -2,13 +2,11 @@
 """Build a BaseOS `.aisupd` system-update payload from a composed RK3562 image.
 
 The payload is the active rootfs slot (p2) of a finished image, gzipped, plus a
-manifest (and optionally the boot kernel `uImage.lz4` for p1). Applying it
-writes those exact bytes into the *inactive* slot of an installed TF card and
-flips the GPT, so the updated device ends up byte-identical to a freshly
-flashed one — verified by SHA-256 over the decompressed slot image (and
-`uImage.lz4` when present).
+manifest (and optionally `boot.fit` for raw A/B p5 `boot_fit` and/or `uImage.lz4`
+for legacy p1 `BASEOS_BOOT`). Applying it writes those exact bytes into the
+*inactive* slot(s) of an installed TF card and flips the GPT atomically.
 
-Usage: mkupdate.py [--uimage PATH] IMAGE TARGET VERSION BUILD OUTPUT
+Usage: mkupdate.py [--uimage PATH] [--bootfit PATH] IMAGE TARGET VERSION BUILD OUTPUT
 """
 import argparse
 import gzip
@@ -21,7 +19,7 @@ from pathlib import Path
 
 SECTOR = 512
 CHUNK = 4 * 1024 * 1024
-ROOTFS_INDEX = 1  # RK3562 4-partition layout: p1=boot, p2=rootfs, p3=userdata, p4=BASEOS
+ROOTFS_INDEX = 1  # RK3562 layout: p1=boot, p2=rootfs, p3=userdata, p4=BASEOS-AIS, [p5=boot_fit]
 
 
 def die(msg: str) -> None:
@@ -53,7 +51,8 @@ def package_image(
     version: str,
     build: str,
     uimage: Path | None = None,
-) -> tuple[bytes, bytes, bytes | None]:
+    bootfit: Path | None = None,
+) -> tuple[bytes, bytes, bytes | None, bytes | None]:
     start, sectors = rootfs_extent(image)
     size = sectors * SECTOR
     print(f"rootfs slot at LBA {start}, {sectors} sectors ({size} bytes)")
@@ -90,6 +89,7 @@ def package_image(
             die(f"the image does not contain {stamp.decode()} — rebuild the rootfs first")
 
     uimage_blob: bytes | None = None
+    bootfit_blob: bytes | None = None
     fields: list[tuple[str, object]] = [
         ("format", "baseos-update/1"),
         ("target", target),
@@ -110,8 +110,19 @@ def package_image(
         fields.append(("uimage-sha256", uimage_sha))
         print(f"uImage.lz4: {uimage} ({len(uimage_blob)} bytes, sha256={uimage_sha})")
 
+    if bootfit is not None:
+        if not bootfit.is_file():
+            die(f"boot.fit file not found: {bootfit}")
+        bootfit_blob = bootfit.read_bytes()
+        if not bootfit_blob or bootfit_blob[:4] != b"\xd0\x0d\xfe\xed":
+            die(f"boot.fit is empty or missing FDT magic: {bootfit}")
+        bootfit_sha = hashlib.sha256(bootfit_blob).hexdigest()
+        fields.append(("bootfit-size", len(bootfit_blob)))
+        fields.append(("bootfit-sha256", bootfit_sha))
+        print(f"boot.fit: {bootfit} ({len(bootfit_blob)} bytes, sha256={bootfit_sha})")
+
     manifest = "".join(f"{key}={value}\n" for key, value in fields).encode()
-    return manifest, compressed.getvalue(), uimage_blob
+    return manifest, compressed.getvalue(), uimage_blob, bootfit_blob
 
 
 def main() -> int:
@@ -120,7 +131,13 @@ def main() -> int:
         "--uimage",
         type=Path,
         default=None,
-        help="optional p1 uImage.lz4 kernel image to bundle in the payload",
+        help="optional legacy p1 uImage.lz4 kernel image to bundle in the payload",
+    )
+    parser.add_argument(
+        "--bootfit",
+        type=Path,
+        default=None,
+        help="optional raw A/B p5 boot.fit (LZ4 kernel + DTB FIT) to bundle in the payload",
     )
     parser.add_argument("image", type=Path)
     parser.add_argument("target")
@@ -129,12 +146,14 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
 
-    manifest, payload, uimage_blob = package_image(
-        args.image, args.target, args.version, args.build, args.uimage
+    manifest, payload, uimage_blob, bootfit_blob = package_image(
+        args.image, args.target, args.version, args.build, args.uimage, args.bootfit
     )
     members = [("manifest", manifest), ("rootfs.img.gz", payload)]
     if uimage_blob is not None:
         members.append(("uImage.lz4", uimage_blob))
+    if bootfit_blob is not None:
+        members.append(("boot.fit", bootfit_blob))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(args.output, "w", format=tarfile.USTAR_FORMAT) as archive:
@@ -153,6 +172,8 @@ def main() -> int:
     print(f"sha256:   {metadata['image-sha256']}    (decompressed whole slot)")
     if "uimage-sha256" in metadata:
         print(f"uimage:   {metadata['uimage-sha256']}    ({metadata['uimage-size']} bytes)")
+    if "bootfit-sha256" in metadata:
+        print(f"bootfit:  {metadata['bootfit-sha256']}    ({metadata['bootfit-size']} bytes)")
     return 0
 
 
