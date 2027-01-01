@@ -1,5 +1,5 @@
 #!/bin/sh
-# BaseOS system update — A/B slot updates without reflashing the card.
+# FluxOS system update — A/B slot updates without reflashing the card.
 #
 # The card carries two identically sized rootfs slots. Only one is a partition
 # at any moment: GPT entry 5 (`rootfs`, which the vendor U-Boot environment
@@ -35,10 +35,10 @@
 # with no sensitive data on them.
 
 DISK=/dev/mmcblk1
-BOOT_PART="$(/usr/sbin/baseos-partdev boot /dev/mmcblk1p1 2>/dev/null || printf '/dev/mmcblk1p1')"
-case "$DISK" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $DISK" >&2; exit 2 ;; esac
-case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-update: REFUSING to write internal eMMC $BOOT_PART" >&2; exit 2 ;; esac
-OWN_FAT="$(/usr/sbin/baseos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+BOOT_PART="$(/usr/sbin/fluxos-partdev boot /dev/mmcblk1p1 2>/dev/null || printf '/dev/mmcblk1p1')"
+case "$DISK" in /dev/mmcblk0*) echo "fluxos-update: REFUSING to write internal eMMC $DISK" >&2; exit 2 ;; esac
+case "$BOOT_PART" in /dev/mmcblk0*) echo "fluxos-update: REFUSING to write internal eMMC $BOOT_PART" >&2; exit 2 ;; esac
+OWN_FAT="$(/usr/sbin/fluxos-partdev BASEOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 OWN_MNT=/tmp/.baseos-own
 OWN_MOUNTED=0
 BOOT_MNT=/tmp/.baseos-boot
@@ -55,7 +55,7 @@ STATE="$STATE_DIR/state"
 HISTORY="$STATE_DIR/history"
 LEGACY_COMMITTED_SHA="$STATE_DIR/committed-sha"
 FAILURE="$STATE_DIR/last-failure"
-. /usr/share/baseos/boot-log.sh
+. /usr/share/fluxos/boot-log.sh
 # A trial can roll back and reboot before rcS mounts the frontend card. Keep
 # those diagnostics on /data until a later normal boot can move them to it.
 if [ "${1:-apply}" = boot-check ]; then
@@ -131,7 +131,7 @@ fail_selected_payload() {
 }
 
 splash() {
-	[ -x /usr/bin/baseos-splash ] && /usr/bin/baseos-splash --important "$@" 2>/dev/null
+	[ -x /usr/bin/fluxos-splash ] && /usr/bin/fluxos-splash --important "$@" 2>/dev/null
 	return 0
 }
 
@@ -218,7 +218,7 @@ umount_boot() {
 }
 
 mount_boot_rw() {
-	case "$BOOT_PART" in /dev/mmcblk0*) echo "baseos-update: REFUSING to mount internal eMMC $BOOT_PART" >&2; return 1 ;; esac
+	case "$BOOT_PART" in /dev/mmcblk0*) echo "fluxos-update: REFUSING to mount internal eMMC $BOOT_PART" >&2; return 1 ;; esac
 	[ -b "$BOOT_PART" ] || { update_log "boot partition $BOOT_PART not found"; return 1; }
 	existing="$(awk -v device="$BOOT_PART" '$1 == device { print $2; exit }' /proc/mounts 2>/dev/null)"
 	if [ -n "$existing" ]; then
@@ -466,7 +466,7 @@ evaluate() {
 	manifest="$(mktemp /tmp/.aisupd-manifest.XXXXXX 2>/dev/null || printf '/tmp/.aisupd-manifest.%s' "$$")"
 	if ! tar -xOf "$1" manifest > "$manifest" 2>/dev/null || [ ! -s "$manifest" ]; then
 		rm -f "$manifest"
-		EV_REASON="not a BaseOS update payload"; return 2
+		EV_REASON="not a FluxOS update payload"; return 2
 	fi
 	EV_VERSION="$(field "$manifest" version)"
 	EV_BUILD="$(field "$manifest" build)"
@@ -614,7 +614,7 @@ apply() {
 		cleanup
 		return 0
 	fi
-	. /etc/baseos-release
+	. /etc/fluxos-release
 	seed_history
 
 	if ! select_payload; then
@@ -775,7 +775,7 @@ apply() {
 	# and give TF card FTL 3s to finish committing the 512 MiB write + uImage + GPT flip
 	# before mmc_sd_shutdown() cuts vcc_sd.
 	sleep 3
-	/usr/sbin/baseos-reboot
+	/usr/sbin/fluxos-reboot
 	# Hold rcS/baseos-init while detached baseos-reboot completes quiesce & kernel restart.
 	sleep 30
 	return 0
@@ -800,7 +800,7 @@ boot_check() {
 			rm -f "$STATE"
 			sync
 			sleep 3
-			/usr/sbin/baseos-reboot
+			/usr/sbin/fluxos-reboot
 			sleep 30
 			return 0
 		fi
@@ -824,7 +824,7 @@ remove_trial_payload() {
 	trial_sha="$(field "$STATE" sha)"
 	[ "${#trial_sha}" -eq 64 ] || return 0
 	case "$trial_sha" in *[!0-9a-f]*) return 0 ;; esac
-	. /etc/baseos-release
+	. /etc/fluxos-release
 	[ "$trial_version" = "${BASEOS_VERSION:-}" ] \
 		&& [ "$trial_build" = "${BASEOS_BUILD:-}" ] || return 0
 	load_geometry || return 0
@@ -854,7 +854,7 @@ confirm() {
 }
 
 status() {
-	. /etc/baseos-release
+	. /etc/fluxos-release
 	printf "version: %s (%s)\n" "${BASEOS_VERSION:-unknown}" "${BASEOS_BUILD:-unknown}"
 	if load_geometry; then
 		printf "slot:    %s (active LBA %s, inactive LBA %s, %s sectors)\n" \
@@ -911,5 +911,5 @@ case "${1:-apply}" in
 	boot-check) boot_check ;;
 	confirm) confirm ;;
 	status) status ;;
-	*) echo "usage: baseos-update [apply|boot-check|confirm|status]" >&2; exit 2 ;;
+	*) echo "usage: fluxos-update [apply|boot-check|confirm|status]" >&2; exit 2 ;;
 esac
