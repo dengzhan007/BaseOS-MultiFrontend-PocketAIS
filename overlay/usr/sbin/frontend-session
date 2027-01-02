@@ -6,7 +6,7 @@
 # Respawns FluxUI on unexpected exit and reboots on rapid crash loops.
 
 # Do not respawn while fluxos-reboot or fluxos-poweroff is quiescing filesystems.
-if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
+if [ -e "${FLUXOS_SHUTDOWN_GUARD:-/run/fluxos-shutting-down}" ]; then
 	exec sleep 3600
 fi
 
@@ -303,7 +303,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	frontend_status=$?
 	cd / 2>/dev/null || :
 
-	if [ -e "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" ]; then
+	if [ -e "${FLUXOS_SHUTDOWN_GUARD:-/run/fluxos-shutting-down}" ]; then
 		exec sleep 3600
 	fi
 	if [ -w /sys/kernel/fluxos_panel/reset ]; then
