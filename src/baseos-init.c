@@ -462,6 +462,10 @@ static bool resolve_short_press_power(const char *flag_path, const char *run_con
 			char line[256];
 			while (fgets(line, sizeof(line), f)) {
 				char *p = trim_ws_inplace(line);
+				if (strcmp(p, "short_press_power=false") == 0) {
+					fclose(f);
+					return false;
+				}
 				if (strcmp(p, "short_press_power=true") == 0) {
 					fclose(f);
 					return true;
@@ -470,7 +474,7 @@ static bool resolve_short_press_power(const char *flag_path, const char *run_con
 			fclose(f);
 		}
 	}
-	return false;
+	return true;
 }
 
 static void apply_baseos_config_fast_to(const char *cfg_path,
@@ -506,7 +510,7 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	snprintf(name, sizeof(name), "%s", default_name);
 	bool mdns = true;
 	bool headphone_pop_fix = false;
-	bool short_press_power = false;
+	bool short_press_power = true;
 
 	if (cfg_path && strcmp(cfg_path, "/dev/null") != 0) {
 		FILE *cf = fopen(cfg_path, "r");
@@ -536,7 +540,7 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 				} else if (strcmp(key, "headphone_pop_fix") == 0) {
 					headphone_pop_fix = (strcmp(val, "true") == 0);
 				} else if (strcmp(key, "short_press_power") == 0) {
-					short_press_power = (strcmp(val, "true") == 0 || strcmp(val, "1") == 0);
+					short_press_power = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
 				} else if (strcmp(key, "mdns") == 0) {
 					mdns = (strcmp(val, "false") != 0);
 				}
@@ -998,10 +1002,14 @@ static int run_self_test(void)
 		return 1;
 	}
 
-	/* 7b. short_press_power resolver (conf fallback + flag override) */
+	/* 7b. short_press_power resolver (default true + conf false + flag override) */
 	{
 		char flag_path[512];
 		snprintf(flag_path, sizeof(flag_path), "%s/short-press-power", dir);
+		if (!resolve_short_press_power(flag_path, "/nonexistent")) {
+			fprintf(stderr, "FAIL: resolve_short_press_power should default to true\n");
+			return 1;
+		}
 		if (!resolve_short_press_power(flag_path, out_path)) {
 			fprintf(stderr, "FAIL: resolve_short_press_power should honor fluxos.conf=true\n");
 			return 1;
