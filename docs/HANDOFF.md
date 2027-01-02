@@ -1,130 +1,234 @@
-# Pocket AIS Real-Device Re-Check Handoff (Run #745: T2 BIOS Case Fix + T1 HEAD Favicon)
+# Pocket AIS Real-Device Acceptance Handoff (Run #755: Batch 1 + Batch 2 Cold-Boot & RK817 Short-Press)
 
-**当前持球方**: 已完成（等待用户确认）
+**当前持球方**: Antigravity（真机验收）
 **发起时间**: 2027-01-02
-**目标设备**: Pocket AIS (`RK3562 / 4×Cortex-A53 / 2GB RAM / Mali-G52 / aarch64`)
-**前置验收记录**: Run #739 + Extensions `v1.1.0`（PR #274，已合并 `f8768e4`）中 T0/T3/T4/T5/T6 全部 `PASS`，仅 T2 命中 vfat `BIOS`/`Bios` 大小写 bug（P1）、T1 附注 `HEAD /favicon.ico` 返回 404（P3）。
+**目标设备**: Pocket AIS (`RK3562 / 4×Cortex-A53 / 2GB RAM / Mali-G52 / RK817 PMIC / aarch64`)
+**前置基线**:
+- 上一轮软件基线：`dengzhan007/FluxOS` `main @ 5f22916`（Run #745，R0–R3 全 `PASS`）。
+- 冷启动性能参考基线（Run #691 / #709）：Pre-Linux `1.28–1.31s`，冷启动至首帧 `2.47s`（`FluxUI` `uptime_start=1170ms`、`uptime_ui=2520ms`、`first_render=14ms`）。
 
-## 1. 目标构建产物与修复基线
+## 1. 目标构建产物与变更清单
 
-| 仓库 | 提交 / PR | 构建 Run | 状态 | 修复内容 |
+| 仓库 | 提交 / PR | 构建 Run | 状态 | 变更摘要 |
 | :--- | :--- | :--- | :--- | :--- |
-| `dengzhan007/FluxUI` | `main @ 9aed48f` (PR #228) | [Run #902](https://github.com/dengzhan007/FluxUI/actions/runs/53265209030) | **已绿 (`success`)** | `resolve_existing_dir_ci` 对 `$FLUXUI_BIOS_DIR` 与默认 BIOS 目录做父目录大小写无关匹配；`build_fxp_roots` 统一复用 `resolve_bios_dir_from_games`；`/favicon.ico` 支持 `GET | HEAD` |
-| `dengzhan007/FluxOS` | `main @ 5f22916` (PR #275) | [Run #745](https://github.com/dengzhan007/FluxOS/actions/runs/53265223607) | **已绿 (`success`)** | `overlay/usr/sbin/frontend-session` 优先复用 TF 卡已有 `BIOS`/`Bios`/`bios` 目录大小写（新建默认 `BIOS`）；产出 `fluxos-pocket-ais-update-745`（`.aisupd` OTA 包，内置 `FluxUI @ 9aed48f`） |
+| `dengzhan007/FluxUI` | `main @ 1ff6507` (PR #229) | [Run #903](https://github.com/dengzhan007/FluxUI/actions/runs/53267338028) | **已绿 (`success`)** | `cycle_wallpaper()` / `apply_hot_reload()` 增加 `needs_static_wallpaper_now()` 守卫，冷启动跳过非静态壁纸模式下的默认静态壁纸加载 |
+| `dengzhan007/FluxOS` | `main @ 8bfce75` (PR #278) | [Run #752](https://github.com/dengzhan007/FluxOS/actions/runs/53269002328) | **已绿 (`success`)** | **Batch 1**：RK817 短按开机（`0xF4` bit 7 = `1`，`100ms`）设为默认（`short_press_power=true`，支持 `fluxos.conf` 或 `/data/short-press-power` 覆盖）；移除 `mount_squashfs_loop()` 冗余 `LOOP_SET_STATUS64`；`usr-lib.sqfs` 改为 `-b 262144`（256 KiB LZ4-HC） |
+| `dengzhan007/FluxOS` | `main @ 3922499` (PR #279) | **[Run #755](https://github.com/dengzhan007/FluxOS/actions/runs/53270394828)**（统一主干构建） | **已绿 (`success`)** | **Batch 2（含全部 Batch 1 + FluxUI `1ff6507`）**：U-Boot 关闭 `CONFIG_SYS_MALLOC_CLEAR_ON_INIT`、8/4 字节对齐 `memmove`、通过 `bootargs` 透传 `fluxos.sd_phase=<deg>`；内核 SD 首轮调优快速复用相位（`±15°/0°` 3 次 CMD19 探针，失败自动回退完整扫描）、`mmc_send_app_op_cond` 4–5ms 轮询、SDIO Wi-Fi 延迟上电（`MMC_CAP2_NO_PRESCAN_POWERUP`） |
+
+**Run #755 产物清单**（`run_id: 53270394828`）：
+- `fluxos-pocket-ais-update-755`（`.aisupd` OTA 包：更新 rootfs + `boot_fit` 内核/DTB + `FluxUI @ 1ff6507`）
+- `fluxos-pocket-ais-uboot-boot-755`（含自编译 Standard `uboot.img` 4 MiB FIT，供 TF 卡 LBA 16384 刷写以激活 U-Boot Batch 2 优化）
+- `fluxos-pocket-ais-image-755`（完整 TF 卡镜像，备用）
+
+> **部署说明**：`.aisupd` OTA 会原子更新 rootfs 与 `boot_fit`（内核 + DTB），但**不覆盖** TF 卡前 16 MiB 的 U-Boot。要完整验证 Batch 2 的 `fluxos.sd_phase=<deg>` 透传与 U-Boot 提速，需在 OTA 完成后将 Run #755 的 `uboot.img` 刷写到 TF 卡 `/dev/mmcblk1` 的 LBA `16384`（见 T0）。
 
 ## 2. 不可违背的安全红线
 
-1. **eMMC 严格零写入**：严禁对 `/dev/mmcblk0*` 执行任何写入、分区或挂载 rw 操作。OTA 前后必须校验 `cat /sys/block/mmcblk0/stat` 第 5–8 列为 `0 0 0 0`。
-2. **保护用户数据与现有配置**：严禁删除或覆写 `/data/audio.conf`、`perf_profile="auto"`、`Roms/`、`Saves/`、现有 `BIOS/` 文件。
-3. **测试文件无痕清理**：临时上传的测试 BIOS 文件与 `.aisupd` 包必须在复检完成后清理干净。
+1. **eMMC 严格零写入**：严禁对 `/dev/mmcblk0*` 执行任何写入、分区、刷写 `uboot.img` 或挂载 rw 操作。刷写 U-Boot **只能**针对 TF 卡 `/dev/mmcblk1`（`seek=16384`），且刷前必须核验 `uboot.img` 精确大小为 `4194304` 字节并先备份旧 4 MiB，刷后必须清缓存回读 SHA-256 校验一致。全程各阶段必须校验 `awk '{print $5,$6,$7,$8}' /sys/block/mmcblk0/stat` 为 `0 0 0 0`。
+2. **保护用户数据与现有配置**：严禁删除或覆写 `/data/audio.conf`、`perf_profile="auto"`、`Roms/`、`Saves/`、`BIOS/`。
+3. **测试文件无痕清理**：临时 `.aisupd`、`/tmp/uboot-755.img`、`/data/short-press-power` 覆盖文件，以及确认新 U-Boot 稳定启动与热重启通过后的 `/mnt/sdcard/uboot-prev-backup.img`，必须在 T5 清理干净。
 
-## 3. 轻量复检脚本清单（R0–R3）
+## 3. 真机验收脚本清单（T0–T5）
 
-### R0: 下载并应用 Run #745 OTA 更新
+### T0: 部署 Run #755 OTA + 刷写 Standard `uboot.img` 到 TF 卡
 
 ```bash
-# 1. 宿主机下载 Run #745 OTA 产物
-mkdir -p /tmp/fluxos-run745
-gh run download 53265223607 -R dengzhan007/FluxOS -n fluxos-pocket-ais-update-745 -D /tmp/fluxos-run745
-ls -lh /tmp/fluxos-run745/*.aisupd
+# 1. 宿主机下载 Run #755 OTA 包与 U-Boot 产物
+mkdir -p /tmp/fluxos-run755/ota /tmp/fluxos-run755/uboot
+gh run download 53270394828 -R dengzhan007/FluxOS -n fluxos-pocket-ais-update-755 -D /tmp/fluxos-run755/ota
+gh run download 53270394828 -R dengzhan007/FluxOS -n fluxos-pocket-ais-uboot-boot-755 -D /tmp/fluxos-run755/uboot
+ls -lh /tmp/fluxos-run755/ota/*.aisupd /tmp/fluxos-run755/uboot/
 
 # 2. 升级前基线检查
 adb shell "fluxos-update status; awk '{print \$5,\$6,\$7,\$8}' /sys/block/mmcblk0/stat"
 
-# 3. 推送到 /mnt/sdcard/ 后无参执行 fluxos-update apply 并重启
-AISUPD=$(ls /tmp/fluxos-run745/*.aisupd | head -n1)
-adb push "$AISUPD" /mnt/sdcard/update-745.aisupd
+# 3. 推送 .aisupd 到 /mnt/sdcard/ 并无参执行 fluxos-update apply（自动重启切槽）
+AISUPD=$(ls /tmp/fluxos-run755/ota/*.aisupd | head -n1)
+adb push "$AISUPD" /mnt/sdcard/update-755.aisupd
 adb shell "fluxos-update apply"
-adb shell "fluxos-reboot"
 
-# 4. 等待设备重连后确认 slot 切换（B -> A）、健康提交、新环境变量与 eMMC 零写入
+# 4. 等待重连后确认槽位切换至 3922499... 且 eMMC 零写入
 adb wait-for-device
 sleep 15
-adb shell "fluxos-update status"
-adb shell "tr '\0' '\n' < /proc/\$(pidof fluxui | awk '{print \$1}')/environ | grep -E 'BIOS_DIR'"
-adb shell "awk '{print \$5,\$6,\$7,\$8}' /sys/block/mmcblk0/stat"
+adb shell "fluxos-update status; awk '{print \$5,\$6,\$7,\$8}' /sys/block/mmcblk0/stat"
+
+# 5. 定位 uboot.img（4194304 B），推送到设备 /tmp/uboot-755.img 并安全刷写到 TF 卡 /dev/mmcblk1 LBA 16384
+UBOOT_IMG=$(find /tmp/fluxos-run755/uboot -name 'uboot.img' | head -n1)
+test "$(wc -c < "$UBOOT_IMG")" -eq 4194304
+adb push "$UBOOT_IMG" /tmp/uboot-755.img
+adb shell '
+  set -e
+  test -b /dev/mmcblk1
+  WANT_SIZE=$(wc -c < /tmp/uboot-755.img)
+  test "$WANT_SIZE" -eq 4194304
+  WANT_SHA=$(sha256sum /tmp/uboot-755.img | awk "{print \$1}")
+  # 备份旧 U-Boot（4 MiB @ TF LBA 16384）
+  dd if=/dev/mmcblk1 of=/mnt/sdcard/uboot-prev-backup.img bs=512 skip=16384 count=8192 status=none
+  sync
+  # 仅写入 TF 卡 /dev/mmcblk1（绝不触碰 /dev/mmcblk0）
+  dd if=/tmp/uboot-755.img of=/dev/mmcblk1 bs=512 seek=16384 conv=notrunc,fsync status=none
+  sync
+  ( echo 3 > /proc/sys/vm/drop_caches ) 2>/dev/null || true
+  GOT_SHA=$(dd if=/dev/mmcblk1 bs=512 skip=16384 count=8192 2>/dev/null | sha256sum | awk "{print \$1}")
+  echo "WANT_SHA=$WANT_SHA"
+  echo "GOT_SHA=$GOT_SHA"
+  test "$WANT_SHA" = "$GOT_SHA"
+  echo "UBOOT_FLASH_VERIFY=OK"
+'
+adb shell "fluxos-reboot"
+adb wait-for-device
+sleep 15
+adb shell "fluxos-update status; awk '{print \$5,\$6,\$7,\$8}' /sys/block/mmcblk0/stat"
 ```
 
 **通过标准**：
-- `fluxos-update status` 显示已切至新槽位（`5f22916...`）且 `trial: none (committed)`；
-- `fluxui` 进程环境变量中 `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS`、`BASEOS_BIOS_DIR=/mnt/sdcard/BIOS`；
-- `/sys/block/mmcblk0/stat` 第 5–8 列为 `0 0 0 0`。
+- `fluxos-update status` 显示已切换至 `3922499...` 且 `trial: none (committed)`；
+- `UBOOT_FLASH_VERIFY=OK` 且刷写新 U-Boot 后设备正常重启进入 FluxUI；
+- 升级前后及刷 U-Boot 后 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 0 0 0`。
 
-### R1: T1 复检（`HEAD /favicon.ico` + `GET /favicon.ico`）
+### T1: Batch 2 `fluxos.sd_phase` 透传、内核相位复用与 256K SquashFS 校验
 
 ```bash
 adb shell '
-  set -e
-  echo "=== HEAD /favicon.ico ==="
-  curl -fsSI http://127.0.0.1:8080/favicon.ico | grep -iE "HTTP/|Content-Type:"
-  echo "=== GET /favicon.ico ==="
-  curl -fsS http://127.0.0.1:8080/favicon.ico | grep -q "<svg" && echo "FAVICON_SVG=OK"
+  echo "=== /proc/cmdline ==="
+  cat /proc/cmdline
+  echo "=== dmesg SD phase reuse & mmc1 ==="
+  dmesg | grep -iE "FluxOS: reused U-Boot SD tuned phase|FluxOS: U-Boot SD phase|mmc1|sdr104|tuning"
+  echo "=== usr-lib.sqfs mount ==="
+  mount | grep -E "/usr|squashfs|loop"
+  echo "=== boot log check ==="
+  for f in /data/fluxos-boot.log /tmp/fluxos-boot.log /mnt/sdcard/fluxos-boot.log; do
+    [ -f "$f" ] && echo "--- $f ---" && tail -n 40 "$f"
+  done
 '
 ```
 
 **通过标准**：
-- `HEAD /favicon.ico` 返回 `HTTP/1.1 200 OK` 且 `Content-Type: image/svg+xml`；
-- `GET /favicon.ico` 正文包含 `<svg`。
+- `/proc/cmdline` 包含 `fluxos.uboot_sd_uhs=sdr104,...` 且包含 `fluxos.sd_phase=<deg>`（0–359 整数）；
+- `dmesg` 出现 `FluxOS: reused U-Boot SD tuned phase <deg> (verified +/-15)`，无 SDR104 降速、CRC 或 I/O 报错；
+- `usr-lib.sqfs` 正常挂载，无 `LOOP_SET_STATUS64` 相关告警。
 
-### R2: T2 复检（`/api/bios/scan` + `/api/bios/upload?subdir=auto` + 回读 + 删除）
+### T2: 冷启动耗时实测（对比基线 `2.47s`）
 
 ```bash
+# 在干净冷启动后采集各阶段时间戳（建议采集 2 次取对比）
 adb shell '
-  set -e
-  echo "=== GET /api/bios/scan ==="
-  curl -fsS http://127.0.0.1:8080/api/bios/scan | head -c 500; echo ""
-
-  echo "=== POST /api/bios/upload (subdir=auto, dummy file) ==="
-  printf "FLUX_ACCEPT_DUMMY_BIOS" | curl -fsS -X POST \
-    "http://127.0.0.1:8080/api/bios/upload?filename=flux_accept_dummy_bios.bin&subdir=auto" \
-    --data-binary @-
-  echo ""
-
-  echo "=== Verify file on /mnt/sdcard/BIOS and via /api/bios ==="
-  ls -la /mnt/sdcard/BIOS/flux_accept_dummy_bios.bin
-  curl -fsS http://127.0.0.1:8080/api/bios | grep -q "flux_accept_dummy_bios.bin" && echo "BIOS_UPLOAD_VISIBLE=OK"
-
-  echo "=== DELETE /api/bios?rel_path=flux_accept_dummy_bios.bin ==="
-  curl -fsS -X DELETE "http://127.0.0.1:8080/api/bios?rel_path=flux_accept_dummy_bios.bin"
-  echo ""
-  test ! -e /mnt/sdcard/BIOS/flux_accept_dummy_bios.bin && echo "BIOS_CLEANUP=OK"
+  echo "=== cmdline uboot timestamps ==="
+  tr " " "\n" < /proc/cmdline | grep -E "^fluxos\."
+  echo "=== dmesg key milestones ==="
+  dmesg | grep -iE "Linux version|mmc1:|reused U-Boot SD|Freeing unused|EXT4-fs.*mounted|aic8800"
+  echo "=== FluxUI startup timing ==="
+  grep -iE "uptime_start|uptime_ui|first_render|wallpaper" /tmp/fluxui*.log /data/fluxos-boot.log /tmp/fluxos-boot.log 2>/dev/null | tail -n 30
+  echo "=== /proc/uptime ==="
+  cat /proc/uptime
 '
 ```
 
 **通过标准**：
-- `GET /api/bios/scan` 返回 HTTP 200 且 `bios_dir` 为 `"/mnt/sdcard/BIOS"`；
-- `POST /api/bios/upload?filename=flux_accept_dummy_bios.bin&subdir=auto` 返回 HTTP 200、`"ok":true` 及 `rel_path`；
-- 文件实际写入 `/mnt/sdcard/BIOS/flux_accept_dummy_bios.bin` 且在 `GET /api/bios` 中可见；
-- `DELETE /api/bios?rel_path=flux_accept_dummy_bios.bin` 返回 HTTP 200 且文件清理干净。
+- 完整记录 U-Boot 时间戳、内核 `mmc1` 识别与挂载时间、`FluxUI` `uptime_start` / `uptime_ui` / `first_render`；
+- 与基线（Pre-Linux `1.28–1.31s`、总冷启动 `2.47s`、`FluxUI` `uptime_ui=2520ms`）横向对比，确认无退化并量化收益。
 
-### R3: 最终清理与 eMMC 零写入收口
+### T3: Batch 1 RK817 短按开机（默认 `100ms`）与开关覆盖验证
+
+```bash
+# 1. 验证默认开启 short_press_power=true（100ms）
+adb shell '
+  echo "=== Default RK817 status ==="
+  fluxos-rk817-poweroff-prep --status
+  echo "=== /run/fluxos.conf ==="
+  grep -i "short_press" /run/fluxos.conf 2>/dev/null || true
+'
+
+# 2. 验证 /data/short-press-power=0 覆盖回 500ms
+adb shell 'printf "0\n" > /data/short-press-power && sync'
+adb shell "fluxos-reboot"
+adb wait-for-device
+sleep 15
+adb shell '
+  echo "=== Overridden (0 -> 500ms) RK817 status ==="
+  fluxos-rk817-poweroff-prep --status
+  grep -i "short_press" /run/fluxos.conf 2>/dev/null || true
+'
+
+# 3. 删除覆盖文件并重启，验证自动恢复 100ms
+adb shell 'rm -f /data/short-press-power && sync'
+adb shell "fluxos-reboot"
+adb wait-for-device
+sleep 15
+adb shell '
+  echo "=== Restored default (100ms) RK817 status ==="
+  fluxos-rk817-poweroff-prep --status
+'
+```
+
+**物理按键实测（需人工配合）**：
+- 在默认 `pwron_on_time=100ms` 状态下执行 `adb shell fluxos-poweroff` 关机，静待 3 秒后**短按电源键（约 0.1–0.2 秒即松手）**，确认机器直接点亮并冷启动进入 FluxUI（同时顺便记录本次冷启动的 T2 日志）。
+- 若本次验收为纯远端无人值守，无法物理按键，则将物理按键子项标为 `BLOCKED（待人工短按电源键确认）`，软件寄存器与开关切换子项照常记录 `PASS`/`FAIL`。
+
+**通过标准**：
+- 默认 `fluxos-rk817-poweroff-prep --status` 输出 `pwron_on_time=100ms`；
+- 写入 `/data/short-press-power` = `0` 重启后变为 `pwron_on_time=500ms`；删除后重启恢复 `pwron_on_time=100ms`；
+- （人工按键后）短按电源键 `~0.1–0.2s` 可正常冷启动开机。
+
+### T4: 回归校验（SDIO Wi-Fi 异步上电 + 连续热重启 + FluxUI 运行态）
 
 ```bash
 adb shell '
-  rm -f /mnt/sdcard/update-745.aisupd
+  set -e
+  echo "=== Wi-Fi / SDIO check ==="
+  lsmod | grep -iE "aic8800|bsp" || true
+  ip link show wlan0
+  dmesg | grep -iE "mmc2|aic8800|sdio|pwrseq" | tail -n 25
+  echo "=== FluxUI process & WebUI check ==="
+  pidof fluxui
+  curl -fsSI http://127.0.0.1:8080/ | head -n 5
+'
+
+# 连续 2 次热重启，确认不回退 eMMC 且每次均复用 sd_phase
+for i in 1 2; do
+  echo "=== Warm reboot #$i ==="
+  adb shell "fluxos-reboot"
+  adb wait-for-device
+  sleep 15
+  adb shell '
+    echo "root=$(findmnt -no SOURCE /)"
+    dmesg | grep -i "FluxOS: reused U-Boot SD tuned phase"
+    ip link show wlan0 >/dev/null && echo "WLAN0=OK"
+    awk "{print \$5,\$6,\$7,\$8}" /sys/block/mmcblk0/stat
+  '
+done
+```
+
+**通过标准**：
+- `wlan0` 正常就绪、`aic8800` 驱动加载无超时或错误；
+- 连续 2 次热重启均稳定从 TF 卡 `/dev/mmcblk1p*` 启动（无意外回退 eMMC），每次均命中 `FluxOS: reused U-Boot SD tuned phase`；
+- `fluxui` 正常运行、WebUI 返回 HTTP 200。
+
+### T5: 临时文件清理与最终 eMMC 零写入收口
+
+```bash
+adb shell '
+  rm -f /mnt/sdcard/update-755.aisupd /mnt/sdcard/uboot-prev-backup.img /tmp/uboot-755.img /data/short-press-power
+  sync
   echo "=== Final eMMC stat (must be 0 0 0 0) ==="
   awk "{print \$5,\$6,\$7,\$8}" /sys/block/mmcblk0/stat
   echo "=== Final FluxOS status ==="
   fluxos-update status
 '
+rm -rf /tmp/fluxos-run755
 ```
 
-## 4. Antigravity 复检回执模板（完成后回填并提 PR）
+## 4. Antigravity 验收回执模板（完成后回填并提 PR）
 
-| 复检项 | 结果 (`PASS`/`FAIL`/`BLOCKED`) | 关键实测证据（摘要） |
+| 验收项 | 结果 (`PASS`/`FAIL`/`BLOCKED`) | 关键实测证据（摘要） |
 | :--- | :--- | :--- |
-| R0: Run #745 OTA 升级 + slot 切换 + `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS` + eMMC `0 0 0 0` | `PASS` | 下载 `fluxos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（139,898,880 B，SHA256 `E72DC585BC9DBF0450F1BF8E1F19850CED00A2DFD94817A990867ECD076A494D`）推送至 `/mnt/sdcard/update-745.aisupd`（21.0 MB/s）；无参执行 `fluxos-update apply`（53s，exit 0，自动触发重启）后重连：`uptime` `up 0 min`，槽位由 `B`（`1c6b98118c0e0d5bf27a30b617c7f2ddc21f094d`）切至 `A`（`5f229163fd365f4dd2aaff8307350d6348204b9d`，`trial: none (committed)`）；`fluxui` PID `253` 环境变量 `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS`、`BASEOS_BIOS_DIR=/mnt/sdcard/BIOS`；OTA 前后 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 0 0 0`。 |
-| R1: `HEAD /favicon.ico` 200 OK (`image/svg+xml`) + `GET /favicon.ico` | `PASS` | `HEAD /favicon.ico` 返回 `HTTP/1.1 200 OK` 与 `Content-Type: image/svg+xml`；`GET /favicon.ico` 返回 978 字节 SVG（含 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">...`），`FAVICON_SVG=OK`。 |
-| R2: `/api/bios/scan` (`bios_dir="/mnt/sdcard/BIOS"`) + `/api/bios/upload?subdir=auto` + `DELETE` | `PASS` | `GET /api/bios/scan` HTTP 200，`"bios_dir":"/mnt/sdcard/BIOS"`、`builtin_cores_count: 131`、`extension_cores_count: 0`、`invalid_count: 0`；`POST /api/bios/upload?filename=flux_accept_dummy_bios.bin&subdir=auto` HTTP 200，`{"auto_routed":false,"bios_dir":"/mnt/sdcard/BIOS","ok":true,"rel_path":"flux_accept_dummy_bios.bin","size_bytes":22}`；实体落盘 `/mnt/sdcard/BIOS/flux_accept_dummy_bios.bin`（22 B）且 `GET /api/bios` HTTP 200 可见（`BIOS_UPLOAD_VISIBLE=OK`）；`DELETE /api/bios?rel_path=flux_accept_dummy_bios.bin` HTTP 200，`{"deleted":"flux_accept_dummy_bios.bin","ok":true}`（`BIOS_CLEANUP=OK`）。 |
-| R3: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PASS` | `/mnt/sdcard/*.aisupd` 不存在（`fluxos-update status` 显示 `payload: none on the card`），`/mnt/sdcard/BIOS` 已恢复为空目录（仅 `.` / `..`）；宿主机临时下载目录已删除；最终 `awk '{print $5,$6,$7,$8}' /sys/block/mmcblk0/stat` 输出 `0 0 0 0`，槽位保持 `A`（`5f229163fd365f4dd2aaff8307350d6348204b9d`，`trial: none (committed)`）。 |
-
-### 实测摘要（2027-01-02）
-
-- **复检结论**：R0–R3 全部 `PASS`，Run #739 验收发现的 T2（P1：BIOS 大小写路径与上传）与 T1（P3：`HEAD /favicon.ico`）已全部修复通过。
-- **补充说明**：无参 `fluxos-update apply` 执行完成后（53s，exit 0）设备已自动重启并切换至槽位 `A` 完成提交，无需额外手动执行 `fluxos-reboot`。
-- **安全校验**：升级前、升级后及最终收口三次读取 `/sys/block/mmcblk0/stat`，第 5–8 列均为 `0 0 0 0`；未触碰任何用户配置、ROM 或存档。
-- **基线记录**：`dengzhan007/FluxOS` `main @ 5f22916`（Run #745 / `53265223607`），内置 `FluxUI @ 9aed48f`（Run #902）。
+| T0: Run #755 OTA 升级 + TF 卡 `uboot.img` 刷写与校验 + eMMC `0 0 0 0` | `PENDING` | |
+| T1: `fluxos.sd_phase` 透传 + 内核快速复用（`verified +/-15`）+ 256K `usr-lib.sqfs` | `PENDING` | |
+| T2: 冷启动耗时实测（对比基线 `2.47s` / `uptime_ui=2520ms`） | `PENDING` | |
+| T3: RK817 默认 `100ms` + `/data/short-press-power` 切换 `500ms`/恢复 + 短按实测 | `PENDING` | |
+| T4: SDIO Wi-Fi (`wlan0`) + 连续 2 次热重启 + FluxUI 运行态 | `PENDING` | |
+| T5: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PENDING` | |
 
 **回传要求**：
-- 若 R0–R3 全部 `PASS`，将本文件顶部的 `当前持球方` 改为 `已完成（等待用户确认）`，并附上简短实测摘要；
-- 若出现任何 `FAIL` 或 `BLOCKED`，请保留完整错误响应与日志片段，将 `当前持球方` 改回 `Gemini`，不要自行修改源码。
+- 若全部 `PASS`（或仅人工物理按键待用户自测），将本文件顶部的 `当前持球方` 改为 `已完成（等待用户确认）`，并附上简短实测摘要（含冷启动耗时前后对比）；
+- 若出现任何 `FAIL` 或 `BLOCKED`，请保留完整 `dmesg`、`/proc/cmdline` 与命令输出片段，将 `当前持球方` 改回 `Gemini`，不要自行修改源码。
