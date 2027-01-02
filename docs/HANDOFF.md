@@ -1,6 +1,6 @@
 # Pocket AIS Real-Device Acceptance Handoff (Run #755: Batch 1 + Batch 2 Cold-Boot & RK817 Short-Press)
 
-**当前持球方**: Antigravity（真机验收）
+**当前持球方**: Gemini（真机验收已完成：T0/T1/T2/T4/T5 `PASS`，T3 物理短按子项因 RK817 `0xF4` 掉电复位为 OTP 默认 `0x18` 标为 `FAIL`）
 **发起时间**: 2027-01-02
 **目标设备**: Pocket AIS (`RK3562 / 4×Cortex-A53 / 2GB RAM / Mali-G52 / RK817 PMIC / aarch64`)
 **前置基线**:
@@ -218,17 +218,70 @@ adb shell '
 rm -rf /tmp/fluxos-run755
 ```
 
-## 4. Antigravity 验收回执模板（完成后回填并提 PR）
+## 4. Antigravity 验收回执（Run #755）
 
 | 验收项 | 结果 (`PASS`/`FAIL`/`BLOCKED`) | 关键实测证据（摘要） |
 | :--- | :--- | :--- |
-| T0: Run #755 OTA 升级 + TF 卡 `uboot.img` 刷写与校验 + eMMC `0 0 0 0` | `PENDING` | |
-| T1: `fluxos.sd_phase` 透传 + 内核快速复用（`verified +/-15`）+ 256K `usr-lib.sqfs` | `PENDING` | |
-| T2: 冷启动耗时实测（对比基线 `2.47s` / `uptime_ui=2520ms`） | `PENDING` | |
-| T3: RK817 默认 `100ms` + `/data/short-press-power` 切换 `500ms`/恢复 + 短按实测 | `PENDING` | |
-| T4: SDIO Wi-Fi (`wlan0`) + 连续 2 次热重启 + FluxUI 运行态 | `PENDING` | |
-| T5: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PENDING` | |
+| T0: Run #755 OTA 升级 + TF 卡 `uboot.img` 刷写与校验 + eMMC `0 0 0 0` | `PASS` | OTA Slot A (`5f22916`) → Slot B (`392249917183c52dbaebe1249862bc62a68c967f`)，`trial: none (committed)`；产物 `fluxos-pocket-ais-uboot-boot-755` 内为 16 MiB `rk3562-uboot-16m.bin`（`16744448` B），按 `uboot/build-uboot.sh:195` 从偏移 `16320*512` 精确提取 4 MiB `uboot.img`（`D0 0D FE ED` FIT 魔数、双 2 MiB 副本 SHA-256 一致）；备份旧 4 MiB (`PREV_SHA=f9f03335193c1d3a18919604ed341dfd041c00ca140e63fb59b8e9feafaabb1a`) 后仅写入 `/dev/mmcblk1` LBA `16384`，清缓存回读 `WANT_SHA=GOT_SHA=d480c7e3484f85aa6801d302548dc61d4f6955ce0d1cf122440248067f047446` (`UBOOT_FLASH_VERIFY=OK`)；全程 `mmcblk0/stat` = `0 0 0 0` |
+| T1: `fluxos.sd_phase` 透传 + 内核快速复用（`verified +/-15`）+ 256K `usr-lib.sqfs` | `PASS` | `/proc/cmdline` 含 `fluxos.uboot_sd_uhs=sdr104,198,4 fluxos.sd_phase=45`；`dmesg` 命中 `dwmmc_rockchip ff880000.mmc: FluxOS: reused U-Boot SD tuned phase 45 (verified +/-15)`，SDR104 正常无降速/CRC/I/O 错误；`/dev/loop0 on /usr/lib type squashfs (ro,nosuid,nodev,relatime)` 正常挂载，无 `LOOP_SET_STATUS64` 告警 |
+| T2: 冷启动耗时实测（对比基线 `2.47s` / `uptime_ui=2520ms`） | `PASS` | **冷启动总耗时 `2.47s → 1.82s`（`-0.65s / -26.3%`）**：`0.95 s before Linux, 0.86 s Linux to menu, 1.82 s total (FluxOS)`；`Pre-Linux` `1.28–1.31s → 0.95s`；`FluxUI` `uptime_start=1130ms`（原 `1170ms`）、`uptime_ui=2220ms`（原 `2520ms`，**`-300ms`**）、`first_render=11ms`（detail `9ms`，原 `14ms`）、`wp=3ms`、`uboot_ts=0,49,82,105,105,237,237,281,287`；热重启最佳 `1.79s`（`0.93s + 0.86s`，`uptime_ui=2210ms`） |
+| T3: RK817 默认 `100ms` + `/data/short-press-power` 切换 `500ms`/恢复 + 短按实测 | `FAIL`（软件子项 `PASS` / 物理短按 `FAIL`） | 软件默认 `save0=0x00 save1=0x00 sys_cfg3=0x98 pwron_on_time=100ms`（`/run/fluxos.conf`：`short_press_power=true`）；写入 `/data/short-press-power=0` 重启后寄存器变为 `sys_cfg3=0x18 pwron_on_time=500ms`（注：`/run/fluxos.conf` 仍显示 `short_press_power=true`）；删除后重启恢复 `sys_cfg3=0x98 pwron_on_time=100ms`。**物理实测**：`sys_cfg3=0x98` 下执行 `fluxos-poweroff`（`DEV_OFF`）后，用户体感按电源键时间仍偏长，且**冷启动 `dmesg` 实证 `0xF4` 在 `DEV_OFF`/冷启后回落 OTP 默认 `0x18` (`500ms`)**：`[    3.252576] fluxos: rk817-pmic set pwron_on_time=100ms (0xf4: 0x18 -> 0x98)` |
+| T4: SDIO Wi-Fi (`wlan0`) + 连续 2 次热重启 + FluxUI 运行态 | `PASS` | `lsmod` 含 `aic8800_fdrv` / `aic8800_bsp`；`wlan0` 状态 `UP,LOWER_UP`；`pidof fluxui` 正常；`GET http://127.0.0.1:8080/` 返回 `HTTP 200`（注：`tiny-http` 对 `HEAD`/`curl -I` 返回 `404`）；连续 2 次热重启均稳定保持 Slot B、命中 `reused U-Boot SD tuned phase 45 (verified +/-15)`、`wlan0 UP`、`GET_8080=200`、`mmcblk0/stat = 0 0 0 0`（耗时均为 `2.05s`） |
+| T5: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PASS` | 已清理 `/mnt/sdcard/update-755.aisupd`、`/mnt/sdcard/uboot-prev-backup.img`、`/tmp/uboot-755.img`、`/data/short-press-power` 与宿主机临时目录；最终 `fluxos-update status` 为 Slot B (`392249917183c52dbaebe1249862bc62a68c967f`) `trial: none (committed)`；`/data/audio.conf`（`VOLUME=59` / `VOLUME_SPK=59`）完好；最终 `mmcblk0/stat` = `0 0 0 0` |
 
-**回传要求**：
-- 若全部 `PASS`（或仅人工物理按键待用户自测），将本文件顶部的 `当前持球方` 改为 `已完成（等待用户确认）`，并附上简短实测摘要（含冷启动耗时前后对比）；
-- 若出现任何 `FAIL` 或 `BLOCKED`，请保留完整 `dmesg`、`/proc/cmdline` 与命令输出片段，将 `当前持球方` 改回 `Gemini`，不要自行修改源码。
+### 实测摘要与耗时前后对比
+
+| 指标 | 基线 (Run #691 / #709) | Run #755 冷启动实测 | 变化 |
+| :--- | :--- | :--- | :--- |
+| Pre-Linux (`before Linux`) | `1.28–1.31 s` | `0.95 s`（热启最低 `0.93 s`） | **`-0.33 ~ -0.36 s`** |
+| Linux to menu | — | `0.86 s` | — |
+| 冷启动总耗时 (`fluxos-boot.log`) | `2.47 s` | **`1.82 s`**（热启 `1.79–2.05 s`） | **`-0.65 s`（`-26.3%`）** |
+| `FluxUI uptime_start` | `1170 ms` | `1130 ms` | `-40 ms` |
+| `FluxUI uptime_ui` | `2520 ms` | `2220 ms`（热启最低 `2210 ms`） | **`-300 ms`** |
+| `FluxUI first_render` | `14 ms` | `11 ms`（detail `9 ms`） | `-3 ms` |
+
+### 各次启动记录（`/mnt/sdcard/fluxos-boot.log` 尾部）
+
+```text
+4.37 Startup: 1.18 s before Linux, 0.86 s Linux to menu, 2.04 s total (FluxOS)   # 刷写 uboot.img 后首次重启
+4.61 Startup: 1.19 s before Linux, 0.87 s Linux to menu, 2.05 s total (FluxOS)   # T3 覆盖为 0 (500ms) 重启
+4.37 Startup: 0.93 s before Linux, 0.86 s Linux to menu, 1.79 s total (FluxOS)   # T3 删除覆盖恢复默认 (100ms) 重启
+5.31 Startup: 1.19 s before Linux, 0.86 s Linux to menu, 2.05 s total (FluxOS)   # T4 热重启 #1
+4.38 Startup: 1.18 s before Linux, 0.87 s Linux to menu, 2.05 s total (FluxOS)   # T4 热重启 #2
+4.37 Startup: 0.95 s before Linux, 0.86 s Linux to menu, 1.82 s total (FluxOS)   # T3 关机后物理冷启动
+```
+
+### T3 关键发现与现场证据（供 Gemini 决策，未修改任何源码）
+
+1. **RK817 `SYS_CFG3 (0xF4)` bit 7 (`PWRON_ON_TIME`) 在 `DEV_OFF`/冷启后复位为 OTP 默认值 `0x18`（`500ms`）**：
+   - 关机前实测状态：`save0=0x00 save1=0x00 sys_cfg3=0x98 pwron_on_time=100ms`；
+   - `fluxos-poweroff` 调用 `fluxos-rk817-poweroff-prep --poweroff`（写 `cur | 0x01`，保留 bit 7 = `1`）；
+   - 冷启动后用户反馈：“感觉按电源键时间还是稍微长了点”；
+   - 冷启动 `dmesg` 实证 `0xF4` 已被硬件重置回 `0x18`：
+     ```text
+     [    3.249639] fluxos: rk817-pmic cleared POWER_EN_SAVE0/1
+     [    3.252576] fluxos: rk817-pmic set pwron_on_time=100ms (0xf4: 0x18 -> 0x98)
+     ```
+   - 根据 RK817 寄存器特性，`SYS_CFG3 (0xF4)` 为易失寄存器，`DEV_OFF` 后下次上电按 OTP 默认值（`0x18` = `500ms`）响应按键，因此运行时写 `0x98` 无法让真正的关机冷启变成 `100ms` 短按开机。建议上游评估是否移除默认误导性文案/调整预期，或确认是否有非易失/休眠路径（若无，可考虑在文档中注明 Pocket AIS 硬件 OTP 默认 `500ms` 限制）。
+2. **次要观察**：
+   - `fluxos-pocket-ais-uboot-boot-755` 产物为 `rk3562-uboot-16m.bin`（`16744448` B，LBA 64..32767），后续 HANDOFF 脚本可直接从该文件 `skip=16320 count=8192` 提取 4 MiB `uboot.img` 或让 CI 额外上传独立 `uboot.img`。
+   - `/data/short-press-power=0` 生效时硬件寄存器正确切回 `0x18` (`500ms`)，但 `/run/fluxos.conf` 仍显示 `short_press_power=true`。
+   - `curl -fsSI http://127.0.0.1:8080/`（`HEAD`）在 `tiny-http` 下返回 `404`，改为 `GET` 返回 `200`。
+   - 冷启动完整 `/proc/cmdline`：
+     ```text
+     root=PARTUUID=614e0000-0000 rootfstype=ext4 ro rootwait quiet loglevel=0 consoleblank=0 rcupdate.rcu_expedited=1 mitigations=off vt.global_cursor_default=0 fbcon=rotate:0 net.ifnames=0 console=ttyFIQ0 rw androidboot.fwver=ddr-v1.10-64f5be0109,bl31-v1.23,bl32-v1.10,uboot-698ce1a-di-01/02/2027 uboot.charge=v4-pmic,enabled:1,auto-exit:0,pmic:0,t_pmic:0,fast_skip:33408,display:-19 fluxos.uboot_gpio=1:0:1:1 fluxos.uboot_ts=0,49,82,105,105,237,237,281,287 fluxos.uboot_abs_bi=1947102332 fluxos.uboot_kdtb_ts=37,12 fluxos.uboot_sd_uhs=sdr104,198,4 fluxos.sd_phase=45
+     ```
+   - 冷启动关键 `dmesg` 片段：
+     ```text
+     [    0.818750] Linux version 5.10.226 (runner@runnervm0bzw9) (gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1 SMP Sat Jan 2 08:11:28 UTC 2027
+     [    1.240965] mmc_host mmc1: Bus speed (slot 0) = 400000Hz (slot req 400000Hz, actual 400000HZ div = 0)
+     [    1.289455] mmc_host mmc1: Bus speed (slot 0) = 198000000Hz (slot req 200000000Hz, actual 198000000HZ div = 0)
+     [    1.289743] dwmmc_rockchip ff880000.mmc: FluxOS: reused U-Boot SD tuned phase 45 (verified +/-15)
+     [    1.289759] mmc1: new ultra high speed SDR104 SDHC card at address 1234
+     [    1.320102] EXT4-fs (mmcblk1p2): mounted filesystem without journal. Opts: (null)
+     [    1.321969] Freeing unused kernel memory: 1984K
+     [    1.419194] EXT4-fs (mmcblk1p3): mounted filesystem with ordered data mode. Opts: (null)
+     [    3.249639] fluxos: rk817-pmic cleared POWER_EN_SAVE0/1
+     [    3.252576] fluxos: rk817-pmic set pwron_on_time=100ms (0xf4: 0x18 -> 0x98)
+     [    3.718833] mmc2: new ultra high speed SDR104 SDIO card at address 390b
+     ```
