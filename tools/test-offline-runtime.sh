@@ -78,15 +78,15 @@ echo "$out_tc" | grep -qx "RETROHANDLE_DEVICE=pocket-ais"
 
 echo "=== ALL OFFLINE RUNTIME TESTS PASSED ==="
 
-echo "=== 4. Verify FLUXOS-AIS label consistency & strict matching ==="
-grep -q '"FLUXOS-AIS"' "$HERE/tools/mkgpt.py"
-grep -q 'mkfs.vfat -F 32 -n FLUXOS-AIS ' "$HERE/build-image.sh"
-grep -q 'FLUXOS_LABEL="FLUXOS-AIS"' "$HERE/tools/emmc-rocknix-autostart.sh"
+echo "=== 4. Verify FLUXOS label consistency & strict matching ==="
+grep -q '"FLUXOS"' "$HERE/tools/mkgpt.py"
+grep -q 'mkfs.vfat -F 32 -n FLUXOS ' "$HERE/build-image.sh"
+grep -q 'FLUXOS_LABEL="FLUXOS"' "$HERE/tools/emmc-rocknix-autostart.sh"
 if grep -q '/dev/mmcblk1p4' "$HERE/tools/emmc-rocknix-autostart.sh"; then
   echo "emmc-rocknix-autostart.sh must not fall back to generic /dev/mmcblk1p4" >&2
   exit 1
 fi
-echo "FLUXOS-AIS label consistency OK"
+echo "FLUXOS label consistency OK"
 
 echo "=== 5. Verify baseos-emmc-roms-hook lifecycle (prompt / install / idempotent / uninstall) ==="
 HOOK="$HERE/overlay/usr/sbin/baseos-emmc-roms-hook"
