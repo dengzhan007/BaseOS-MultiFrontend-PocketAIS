@@ -1,6 +1,6 @@
 --- a/drivers/power/charge_animation.c
 +++ b/drivers/power/charge_animation.c
-@@ -1172,6 +1172,31 @@
+@@ -1172,6 +1172,32 @@
  		return ret;
  	}
  
