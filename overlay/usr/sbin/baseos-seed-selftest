@@ -18,7 +18,7 @@ if mount -t vfat -o rw,utf8,noatime,shortname=mixed "$DATA_DEV" "$TMPMNT" 2>/dev
 	mkdir -p "$TMPMNT/Frontends" 2>/dev/null || :
 	if [ -d "$TMPMNT/Frontends" ] && [ -z "$(ls -A "$TMPMNT/Frontends" 2>/dev/null)" ]; then
 		if cp -r "$SRC" "$TMPMNT/Frontends/BaseOS-SelfTest" 2>/dev/null; then
-			echo 'baseos: seeded built-in BaseOS-SelfTest frontend'
+			echo 'fluxos: seeded built-in BaseOS-SelfTest frontend'
 		fi
 	fi
 	if [ ! -e "$TMPMNT/wifi.conf" ] && [ ! -e "$TMPMNT/wifi.conf.example" ]; then
