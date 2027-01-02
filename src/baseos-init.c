@@ -554,7 +554,7 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	if (cfg_path) {
 		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0 ||
 		    strcmp(cfg_path, "/mnt/system/fluxos.conf") == 0)
-			target = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+			target = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						 part_buf, sizeof(part_buf));
 		else
 			target = cfg_path;
@@ -602,8 +602,8 @@ static const char *resolve_tf_part_in(const char *sys_block,
 					while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
 						line[--l] = '\0';
 					if (strcmp(line + 9, partname) == 0 ||
-					    ((strcmp(partname, "FLUXOS-AIS") == 0 || strcmp(partname, "BASEOS-AIS") == 0) &&
-					     (strcmp(line + 9, "FLUXOS-AIS") == 0 || strcmp(line + 9, "BASEOS-AIS") == 0)) ||
+					    ((strcmp(partname, "FLUXOS") == 0 || strcmp(partname, "FLUXOS-AIS") == 0 || strcmp(partname, "BASEOS-AIS") == 0) &&
+					     (strcmp(line + 9, "FLUXOS") == 0 || strcmp(line + 9, "FLUXOS-AIS") == 0 || strcmp(line + 9, "BASEOS-AIS") == 0)) ||
 					    ((strcmp(partname, "FLUXOS_BOOT") == 0 || strcmp(partname, "BASEOS_BOOT") == 0) &&
 					     (strcmp(line + 9, "FLUXOS_BOOT") == 0 || strcmp(line + 9, "BASEOS_BOOT") == 0))) {
 						matched = true;
@@ -663,10 +663,11 @@ static void mount_tf_p4(void)
 	ensure_dir("/mnt/sdcard", 0755);
 	if (!is_mountpoint("/mnt/sdcard")) {
 		char data_part[64];
-		const char *resolved = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+		const char *resolved = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						       data_part, sizeof(data_part));
 		const char *candidates[] = {
 			resolved,
+			"/dev/disk/by-label/FLUXOS",
 			"/dev/disk/by-label/FLUXOS-AIS",
 			"/dev/disk/by-label/BASEOS-AIS",
 			"/dev/mmcblk1p4",
@@ -1125,7 +1126,7 @@ int main(int argc, char **argv)
 	if (ums_enter) {
 		char ums_part[64];
 		char ums_line[80];
-		const char *ums_dev = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+		const char *ums_dev = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						      ums_part, sizeof(ums_part));
 		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
 		if (mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL) != 0)
