@@ -1,6 +1,6 @@
 # Pocket AIS Real-Device Re-Check Handoff (Run #745: T2 BIOS Case Fix + T1 HEAD Favicon)
 
-**当前持球方**: Antigravity（轻量复检：仅复测 Run #739 验收发现的 T2 P1 与 T1 P3 两项，其余 T3/T4/T5 均已 PASS 无需重跑）
+**当前持球方**: 已完成（等待用户确认）
 **发起时间**: 2027-01-02
 **目标设备**: Pocket AIS (`RK3562 / 4×Cortex-A53 / 2GB RAM / Mali-G52 / aarch64`)
 **前置验收记录**: Run #739 + Extensions `v1.1.0`（PR #274，已合并 `f8768e4`）中 T0/T3/T4/T5/T6 全部 `PASS`，仅 T2 命中 vfat `BIOS`/`Bios` 大小写 bug（P1）、T1 附注 `HEAD /favicon.ico` 返回 404（P3）。
@@ -113,10 +113,17 @@ adb shell '
 
 | 复检项 | 结果 (`PASS`/`FAIL`/`BLOCKED`) | 关键实测证据（摘要） |
 | :--- | :--- | :--- |
-| R0: Run #745 OTA 升级 + slot 切换 + `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS` + eMMC `0 0 0 0` | `PENDING` | |
-| R1: `HEAD /favicon.ico` 200 OK (`image/svg+xml`) + `GET /favicon.ico` | `PENDING` | |
-| R2: `/api/bios/scan` (`bios_dir="/mnt/sdcard/BIOS"`) + `/api/bios/upload?subdir=auto` + `DELETE` | `PENDING` | |
-| R3: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PENDING` | |
+| R0: Run #745 OTA 升级 + slot 切换 + `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS` + eMMC `0 0 0 0` | `PASS` | 下载 `fluxos-pocket-ais-0.1.0-rk3562-alpha.aisupd`（139,898,880 B，SHA256 `E72DC585BC9DBF0450F1BF8E1F19850CED00A2DFD94817A990867ECD076A494D`）推送至 `/mnt/sdcard/update-745.aisupd`（21.0 MB/s）；无参执行 `fluxos-update apply`（53s，exit 0，自动触发重启）后重连：`uptime` `up 0 min`，槽位由 `B`（`1c6b98118c0e0d5bf27a30b617c7f2ddc21f094d`）切至 `A`（`5f229163fd365f4dd2aaff8307350d6348204b9d`，`trial: none (committed)`）；`fluxui` PID `253` 环境变量 `FLUXUI_BIOS_DIR=/mnt/sdcard/BIOS`、`BASEOS_BIOS_DIR=/mnt/sdcard/BIOS`；OTA 前后 `/sys/block/mmcblk0/stat` 第 5–8 列均为 `0 0 0 0`。 |
+| R1: `HEAD /favicon.ico` 200 OK (`image/svg+xml`) + `GET /favicon.ico` | `PASS` | `HEAD /favicon.ico` 返回 `HTTP/1.1 200 OK` 与 `Content-Type: image/svg+xml`；`GET /favicon.ico` 返回 978 字节 SVG（含 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">...`），`FAVICON_SVG=OK`。 |
+| R2: `/api/bios/scan` (`bios_dir="/mnt/sdcard/BIOS"`) + `/api/bios/upload?subdir=auto` + `DELETE` | `PASS` | `GET /api/bios/scan` HTTP 200，`"bios_dir":"/mnt/sdcard/BIOS"`、`builtin_cores_count: 131`、`extension_cores_count: 0`、`invalid_count: 0`；`POST /api/bios/upload?filename=flux_accept_dummy_bios.bin&subdir=auto` HTTP 200，`{"auto_routed":false,"bios_dir":"/mnt/sdcard/BIOS","ok":true,"rel_path":"flux_accept_dummy_bios.bin","size_bytes":22}`；实体落盘 `/mnt/sdcard/BIOS/flux_accept_dummy_bios.bin`（22 B）且 `GET /api/bios` HTTP 200 可见（`BIOS_UPLOAD_VISIBLE=OK`）；`DELETE /api/bios?rel_path=flux_accept_dummy_bios.bin` HTTP 200，`{"deleted":"flux_accept_dummy_bios.bin","ok":true}`（`BIOS_CLEANUP=OK`）。 |
+| R3: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PASS` | `/mnt/sdcard/*.aisupd` 不存在（`fluxos-update status` 显示 `payload: none on the card`），`/mnt/sdcard/BIOS` 已恢复为空目录（仅 `.` / `..`）；宿主机临时下载目录已删除；最终 `awk '{print $5,$6,$7,$8}' /sys/block/mmcblk0/stat` 输出 `0 0 0 0`，槽位保持 `A`（`5f229163fd365f4dd2aaff8307350d6348204b9d`，`trial: none (committed)`）。 |
+
+### 实测摘要（2027-01-02）
+
+- **复检结论**：R0–R3 全部 `PASS`，Run #739 验收发现的 T2（P1：BIOS 大小写路径与上传）与 T1（P3：`HEAD /favicon.ico`）已全部修复通过。
+- **补充说明**：无参 `fluxos-update apply` 执行完成后（53s，exit 0）设备已自动重启并切换至槽位 `A` 完成提交，无需额外手动执行 `fluxos-reboot`。
+- **安全校验**：升级前、升级后及最终收口三次读取 `/sys/block/mmcblk0/stat`，第 5–8 列均为 `0 0 0 0`；未触碰任何用户配置、ROM 或存档。
+- **基线记录**：`dengzhan007/FluxOS` `main @ 5f22916`（Run #745 / `53265223607`），内置 `FluxUI @ 9aed48f`（Run #902）。
 
 **回传要求**：
 - 若 R0–R3 全部 `PASS`，将本文件顶部的 `当前持球方` 改为 `已完成（等待用户确认）`，并附上简短实测摘要；
