@@ -16,11 +16,11 @@
 #   baseos-usb-storage --watch              # powered-on HOME + USB-C hot-plug watcher
 set -eu
 
-DEFAULT_DEV="$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+DEFAULT_DEV="$(/usr/sbin/fluxos-partdev FLUXOS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
 NEXT_BOOT_FLAG="${BASEOS_USB_NEXT_BOOT_FLAG:-/data/usb-storage-next-boot}"
 CMDLINE_FILE="${BASEOS_CMDLINE_FILE:-/proc/cmdline}"
 RUN_DIR="${BASEOS_RUN_DIR:-/run}"
-GADGET="/sys/kernel/config/usb_gadget/baseos_ums"
+GADGET="/sys/kernel/config/usb_gadget/fluxos_ums"
 
 refuse_emmc() {
   cand="$1"
@@ -74,7 +74,7 @@ is_dev_mounted() {
 home_key_held_sysfs() {
   # Prefer evdev EVIOCGKEY (BTN_MODE) because gpio-keys owns GPIO1_D4 and
   # blocks /sys/class/gpio/gpio60 export on Linux 5.10.
-  if [ -x /usr/sbin/fluxos-control-center ] && /usr/sbin/fluxos-control-center --home-held; then
+  if [ -x /usr/sbin/fluxos-input-wait ] && /usr/sbin/fluxos-input-wait --home-held; then
     return 0
   fi
   for g in /sys/class/gpio/gpio60/value; do
