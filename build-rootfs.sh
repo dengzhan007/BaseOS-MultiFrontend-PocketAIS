@@ -12,7 +12,7 @@ eval "$(python3 "$HERE/tools/device_profile.py" shell "$TARGET")"
 
 TOOLS="$HERE/work/tools"
 for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd baseos-rk817-pmic \
-           baseos-init baseos-udevd fbsplash baseos-control-center dropbearmulti curl sftp-server \
+           baseos-init baseos-udevd fbsplash fluxos-input-wait dropbearmulti curl sftp-server \
            ewdbd avahi-daemon; do
   [ -x "$TOOLS/$bin" ] || {
     echo "build-rootfs: missing $TOOLS/$bin — run ./build-tools.sh first" >&2
@@ -117,7 +117,7 @@ install -m 0755 "$TOOLS/baseos-ledd" "$STAGE/usr/sbin/baseos-ledd"
 install -m 0755 "$TOOLS/baseos-rk817-pmic" "$STAGE/usr/sbin/baseos-rk817-pmic"
 install -m 0755 "$TOOLS/baseos-init" "$STAGE/usr/sbin/baseos-init"
 install -m 0755 "$TOOLS/baseos-udevd" "$STAGE/usr/sbin/baseos-udevd"
-install -m 0755 "$TOOLS/baseos-control-center" "$STAGE/usr/sbin/baseos-control-center"
+install -m 0755 "$TOOLS/fluxos-input-wait" "$STAGE/usr/sbin/fluxos-input-wait"
 install -m 0755 "$TOOLS/dropbearmulti" "$STAGE/usr/sbin/dropbearmulti"
 for n in dropbear dropbearkey dbclient scp; do
   ln -sf dropbearmulti "$STAGE/usr/sbin/$n"
