@@ -1055,7 +1055,11 @@ int main(int argc, char **argv)
 	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
 	    !is_mountpoint("/usr/lib")) {
 		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
+			/* Warm both compressed squashfs backing blocks and decompressed VFS
+			 * pages for libmali + libSDL2 in background before FluxUI dlopen(). */
 			spawn_readahead(usr_lib_image, 24u * 1024u * 1024u);
+			spawn_readahead("/usr/lib/libmali.so.1", 20u * 1024u * 1024u);
+			spawn_readahead("/usr/lib/libSDL2-2.0.so.0", 4u * 1024u * 1024u);
 		} else {
 			kmsg_log("fluxos: failed to mount usr-lib.sqfs");
 		}
@@ -1106,9 +1110,11 @@ int main(int argc, char **argv)
 
 	if (access("/data/usb-storage-next-boot", F_OK) == 0) {
 		ums_enter = true;
-	} else if (cmdline_has_token(cmdline, "baseos.usb_storage=1")) {
+	} else if (cmdline_has_token(cmdline, "fluxos.usb_storage=1") ||
+		   cmdline_has_token(cmdline, "baseos.usb_storage=1")) {
 		ums_enter = true;
-	} else if (!cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
+	} else if (!cmdline_has_prefix(cmdline, "fluxos.uboot_gpio=") &&
+		   !cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
 		const char *const should_argv[] = {
 			"/usr/sbin/fluxos-usb-storage", "--should-enter", NULL
 		};
@@ -1203,13 +1209,6 @@ int main(int argc, char **argv)
 			}
 		}
 
-		if (access("/data/fluxos/selftest-seeded", F_OK) != 0 &&
-		    access("/data/baseos/selftest-seeded", F_OK) != 0 &&
-		    access("/usr/sbin/fluxos-seed-selftest", X_OK) == 0) {
-			mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
-			const char *const st_argv[] = { "/usr/sbin/fluxos-seed-selftest", NULL };
-			run_cmd(st_argv, true, true);
-		}
 
 		const char *cfg_src = "/dev/null";
 		if (is_mountpoint("/mnt/sdcard")) {
