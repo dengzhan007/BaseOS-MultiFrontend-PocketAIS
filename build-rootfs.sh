@@ -224,9 +224,6 @@ EOF
   if [ -s "$USR_LIB_DIR/usr-sbin-wifi.tar" ]; then
     tar -xf "$USR_LIB_DIR/usr-sbin-wifi.tar" -C "$STAGE/usr"
   fi
-  if [ -x "$USR_LIB_DIR/baseos-hwtest" ]; then
-    install -m 0755 "$USR_LIB_DIR/baseos-hwtest" "$STAGE/usr/sbin/baseos-hwtest"
-  fi
 fi
 
 # Populate BusyBox applet symlinks without clobbering overlay scripts.
@@ -278,6 +275,14 @@ FLUXOS_FAN=$PROFILE_FAN
 FLUXOS_HDMI=$PROFILE_HDMI
 FLUXOS_UNIFIED_FLUXUI=$BASEOS_UNIFIED_FLUXUI
 EOF
+
+# Drop obsolete bring-up self-test scripts/frontend from release rootfs.
+rm -rf "$STAGE/usr/share/fluxos/selftest-frontend" \
+       "$STAGE/usr/share/baseos/selftest-frontend" \
+       "$STAGE/usr/sbin/baseos-selftest" \
+       "$STAGE/usr/sbin/baseos-seed-selftest" \
+       "$STAGE/usr/sbin/fluxos-selftest" \
+       "$STAGE/usr/sbin/fluxos-seed-selftest"
 
 # Unify runtime tool naming: promote /usr/sbin/baseos-* and /usr/bin/baseos-*
 # to canonical fluxos-* filenames and keep baseos-* symlinks for compatibility.
