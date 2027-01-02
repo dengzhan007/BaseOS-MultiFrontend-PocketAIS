@@ -77,7 +77,7 @@ write_kv_file() {
 }
 
 RUN=${BASEOS_RUN_ROOT:-/run}
-TARGET_FILE=$RUN/baseos-config-target
+TARGET_FILE=$RUN/fluxos-config-target
 [ -r "$TARGET_FILE" ] || { echo "no persistent BaseOS configuration source" >&2; exit 1; }
 IFS= read -r target < "$TARGET_FILE" || target=
 case "$target" in
