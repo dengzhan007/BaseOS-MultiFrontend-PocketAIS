@@ -85,15 +85,15 @@ static int open_rk817(void) {
 	int fd = open(dev, O_RDWR);
 	if (fd < 0) {
 		int err = errno;
-		fprintf(stderr, "baseos-rk817-pmic: open %s failed: %s\n", dev, strerror(err));
-		log_kmsg("baseos: rk817-pmic open %s failed: %s\n", dev, strerror(err));
+		fprintf(stderr, "fluxos-rk817-pmic: open %s failed: %s\n", dev, strerror(err));
+		log_kmsg("fluxos: rk817-pmic open %s failed: %s\n", dev, strerror(err));
 		return -1;
 	}
 	if (ioctl(fd, I2C_SLAVE_FORCE, RK817_I2C_ADDR) < 0) {
 		int err = errno;
-		fprintf(stderr, "baseos-rk817-pmic: I2C_SLAVE_FORCE 0x%02x failed: %s\n",
+		fprintf(stderr, "fluxos-rk817-pmic: I2C_SLAVE_FORCE 0x%02x failed: %s\n",
 		        RK817_I2C_ADDR, strerror(err));
-		log_kmsg("baseos: rk817-pmic I2C_SLAVE_FORCE 0x%02x failed: %s\n",
+		log_kmsg("fluxos: rk817-pmic I2C_SLAVE_FORCE 0x%02x failed: %s\n",
 		         RK817_I2C_ADDR, strerror(err));
 		close(fd);
 		return -1;
@@ -142,20 +142,20 @@ int main(int argc, char **argv) {
 	int rc = 0;
 	if (smbus_write_byte_data(fd, RK817_REG_SAVE0, 0x00) < 0) {
 		int err = errno;
-		fprintf(stderr, "baseos-rk817-pmic: write 0x99 failed: %s\n", strerror(err));
-		log_kmsg("baseos: rk817-pmic write 0x99 failed: %s\n", strerror(err));
+		fprintf(stderr, "fluxos-rk817-pmic: write 0x99 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic write 0x99 failed: %s\n", strerror(err));
 		rc = 1;
 	}
 	if (smbus_write_byte_data(fd, RK817_REG_SAVE1, 0x00) < 0) {
 		int err = errno;
-		fprintf(stderr, "baseos-rk817-pmic: write 0xa4 failed: %s\n", strerror(err));
-		log_kmsg("baseos: rk817-pmic write 0xa4 failed: %s\n", strerror(err));
+		fprintf(stderr, "fluxos-rk817-pmic: write 0xa4 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic write 0xa4 failed: %s\n", strerror(err));
 		rc = 1;
 	}
 
 	if (!do_poweroff) {
 		if (rc == 0) {
-			log_kmsg("baseos: rk817-pmic cleared POWER_EN_SAVE0/1\n");
+			log_kmsg("fluxos: rk817-pmic cleared POWER_EN_SAVE0/1\n");
 		}
 		close(fd);
 		return rc;
@@ -168,11 +168,11 @@ int main(int argc, char **argv) {
 	if (smbus_read_byte_data(fd, RK817_REG_SYS_CFG3, &cur) == 0) {
 		next = (uint8_t)(cur | RK817_DEV_OFF_BIT);
 	}
-	log_kmsg("baseos: rk817-pmic asserting DEV_OFF (0xf4: 0x%02x -> 0x%02x)\n", cur, next);
+	log_kmsg("fluxos: rk817-pmic asserting DEV_OFF (0xf4: 0x%02x -> 0x%02x)\n", cur, next);
 	if (smbus_write_byte_data(fd, RK817_REG_SYS_CFG3, next) < 0) {
 		int err = errno;
-		fprintf(stderr, "baseos-rk817-pmic: write 0xf4 failed: %s\n", strerror(err));
-		log_kmsg("baseos: rk817-pmic write 0xf4 failed: %s\n", strerror(err));
+		fprintf(stderr, "fluxos-rk817-pmic: write 0xf4 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic write 0xf4 failed: %s\n", strerror(err));
 		rc = 1;
 	}
 	sync();
