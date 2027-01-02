@@ -1,5 +1,7 @@
 # Pocket AIS · FluxOS 完整使用手册
 
+> **适用范围说明**：本系统目前**仅在内置 eMMC 为原厂 AISOS / AisRock 双系统的前提下**，完成过 eMMC 核心直连以及 TF 卡 ROM、存档、遮罩等共享功能的实机测试；若内置 eMMC 已刷入其他第三方系统，相关桥接与共享功能不保证兼容。
+>
 > 适用机型：**Pocket AIS（Rockchip RK3562 / 4.5" 1024×768 4:3 / 2GB RAM）**
 > 相关仓库：[FluxOS（系统底座）](https://github.com/dengzhan007/FluxOS) · [FluxUI（掌机前端与 Web 管理台）](https://github.com/dengzhan007/FluxUI) · [FluxOS-Extensions（46 核心与同步扩展商店）](https://github.com/dengzhan007/FluxOS-Extensions)
 
