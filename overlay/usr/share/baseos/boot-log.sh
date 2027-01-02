@@ -1,16 +1,16 @@
 # Shared by BaseOS boot scripts. Append across boots, without forcing a sync.
 # Never touch the frontend card while the USB host owns it.
 select_early_boot_log() {
-	LOG=/data/baseos-boot.log
-	( : >> "$LOG" ) 2>/dev/null || LOG=/tmp/baseos-boot.log
+	LOG=/data/fluxos-boot.log
+	( : >> "$LOG" ) 2>/dev/null || LOG=/tmp/fluxos-boot.log
 }
 
 select_boot_log() {
-	LOG=/tmp/baseos-boot.log
+	LOG=/tmp/fluxos-boot.log
 	if [ ! -s /run/usb-storage-device ] \
 		&& { [ -e /run/sdcard-mounted ] || mountpoint -q /mnt/sdcard 2>/dev/null; } \
-		&& ( : >> /mnt/sdcard/baseos-boot.log ) 2>/dev/null; then
-		LOG=/mnt/sdcard/baseos-boot.log
+		&& ( : >> /mnt/sdcard/fluxos-boot.log ) 2>/dev/null; then
+		LOG=/mnt/sdcard/fluxos-boot.log
 	fi
 }
 
@@ -22,9 +22,9 @@ log() {
 # Pre-card update checks and expansion run synchronously in rcS. Preserve their
 # diagnostics until rcS (or a later session mount retry) can append to the card.
 flush_early_boot_log() {
-	[ "$LOG" = /mnt/sdcard/baseos-boot.log ] || return 0
-	if [ -f /data/baseos-boot.log ]; then
-		{ cat /data/baseos-boot.log >> "$LOG" \
-			&& rm -f /data/baseos-boot.log; } 2>/dev/null || :
+	[ "$LOG" = /mnt/sdcard/fluxos-boot.log ] || return 0
+	if [ -f /data/fluxos-boot.log ]; then
+		{ cat /data/fluxos-boot.log >> "$LOG" \
+			&& rm -f /data/fluxos-boot.log; } 2>/dev/null || :
 	fi
 }
