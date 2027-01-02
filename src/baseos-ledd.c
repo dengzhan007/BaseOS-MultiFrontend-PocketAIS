@@ -82,8 +82,8 @@ typedef enum {
 	BOOT_FX_FADE_IN_TARGET
 } boot_fx_state_t;
 #define BRI_MAX          4
-#define DEFAULT_MODE_ID  4
-#define DEFAULT_BRI      3
+#define DEFAULT_MODE_ID  20
+#define DEFAULT_BRI      4
 
 /* Adjacent RGB color wheel: only 1 RGB channel toggles per step */
 static const int k_wheel_modes[6] = {
