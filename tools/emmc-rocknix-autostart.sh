@@ -17,14 +17,16 @@ if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' 
   exit 0
 fi
 
-BASEOS_LABEL="BASEOS-AIS"
+FLUXOS_LABEL="FLUXOS-AIS"
 BASEOS_DEV=""
 _tries=0
 while [ "$_tries" -lt 6 ]; do
-  if [ -b "/dev/disk/by-label/$BASEOS_LABEL" ]; then
-    BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$BASEOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$BASEOS_LABEL")"
+  if [ -b "/dev/disk/by-label/$FLUXOS_LABEL" ]; then
+    BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$FLUXOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$FLUXOS_LABEL")"
+  elif [ -b "/dev/disk/by-label/BASEOS-AIS" ]; then
+    BASEOS_DEV="$(readlink -f "/dev/disk/by-label/BASEOS-AIS" 2>/dev/null || echo "/dev/disk/by-label/BASEOS-AIS")"
   elif command -v blkid >/dev/null 2>&1; then
-    BASEOS_DEV="$(blkid -L "$BASEOS_LABEL" 2>/dev/null || true)"
+    BASEOS_DEV="$(blkid -L "$FLUXOS_LABEL" 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
   fi
   [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] && break
   _tries=$((_tries + 1))
@@ -37,7 +39,7 @@ done
 # Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
 BASEOS_MNT="$(awk -v dev="$BASEOS_DEV" '$1 == dev && $2 != "/storage/roms" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
 if [ -z "$BASEOS_MNT" ]; then
-  BASEOS_MNT="/var/media/$BASEOS_LABEL"
+  BASEOS_MNT="/var/media/$FLUXOS_LABEL"
   mkdir -p "$BASEOS_MNT"
   mount -o rw,utf8 "$BASEOS_DEV" "$BASEOS_MNT" 2>/dev/null \
     || mount "$BASEOS_DEV" "$BASEOS_MNT" 2>/dev/null \
