@@ -62,7 +62,7 @@ if [ "${1:-apply}" = boot-check ]; then
 	select_early_boot_log
 else
 	select_boot_log
-	if [ "$LOG" = /tmp/baseos-boot.log ] && [ ! -s /run/usb-storage-device ]; then
+	if [ "$LOG" = /tmp/fluxos-boot.log ] && [ ! -s /run/usb-storage-device ]; then
 		select_early_boot_log
 	fi
 fi
