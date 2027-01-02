@@ -21,7 +21,7 @@ export BASEOS_BUILD="$FLUXOS_BUILD"
 # Build shared static aarch64 tools if missing or stale.
 TOOLS="$HERE/work/tools"
 NEED_TOOLS=0
-for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim fbsplash baseos-control-center; do
+for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim fbsplash fluxos-input-wait; do
   [ -x "$TOOLS/$bin" ] || NEED_TOOLS=1
 done
 if [ "$NEED_TOOLS" -eq 1 ] || [ ! -f "$TOOLS/.stamp" ] || ! "$HERE/tools/tools-stamp.sh" | cmp -s - "$TOOLS/.stamp"; then

@@ -28,7 +28,7 @@
 +		}
 +		raw_val = (readl((void *)0xff620070UL) & BIT(28)) ? 1 : 0;
 +		snprintf(dbg, sizeof(dbg), "1:%d:%d:%d", ret, dm_val, raw_val);
-+		env_set("baseos_uboot_gpio", dbg);
++		env_set("fluxos_uboot_gpio", dbg);
 +
 +		if (dm_val == 0 || raw_val == 0) {
 +			udelay(1000);
@@ -37,8 +37,8 @@
 +			raw_val = (readl((void *)0xff620070UL) & BIT(28)) ? 1 : 0;
 +			if (dm_val == 0 || raw_val == 0) {
 +				pocket_ais_home_held = 1;
-+				env_set("baseos_usb_storage", "1");
-+				printf("[BaseOS] HOME key held (GPIO1_D4=0): skipping charge display -> USB storage\n");
++				env_set("fluxos_usb_storage", "1");
++				printf("[FluxOS] HOME key held (GPIO1_D4=0): skipping charge display -> USB storage\n");
 +			}
 +		}
  #ifdef CONFIG_DM_CHARGE_DISPLAY
@@ -54,11 +54,11 @@
  	/* Add after extlinux has replaced bootargs, so diagnostics reach Linux. */
  	charge_display_add_bootargs();
  #endif
-+	if (env_get("baseos_usb_storage"))
-+		env_update("bootargs", "baseos.usb_storage=1");
-+	if (env_get("baseos_uboot_gpio")) {
++	if (env_get("fluxos_usb_storage"))
++		env_update("bootargs", "fluxos.usb_storage=1");
++	if (env_get("fluxos_uboot_gpio")) {
 +		char arg[80];
-+		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
++		snprintf(arg, sizeof(arg), "fluxos.uboot_gpio=%s", env_get("fluxos_uboot_gpio"));
 +		env_update("bootargs", arg);
 +	}
  	/* WARNING: Must be the last one to handle all "androidboot.xxx" property */

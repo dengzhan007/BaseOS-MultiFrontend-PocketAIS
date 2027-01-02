@@ -11,7 +11,7 @@ index 638e25c..1e0fe3f 100644
 +		extern char baseos_sd_uhs_status[64];
 +		char uhs_arg[96];
 +
-+		snprintf(uhs_arg, sizeof(uhs_arg), "baseos.uboot_sd_uhs=%s",
++		snprintf(uhs_arg, sizeof(uhs_arg), "fluxos.uboot_sd_uhs=%s",
 +			 baseos_sd_uhs_status);
 +		env_update("bootargs", uhs_arg);
 +	}

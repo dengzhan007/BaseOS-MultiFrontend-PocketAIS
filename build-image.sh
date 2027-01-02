@@ -171,7 +171,7 @@ PY
 # 3. Populate p1: FAT32 boot partition ("BASEOS_BOOT", 4 KiB clusters for faster U-Boot fatload).
 BOOT_IMG="$TMP/boot.vfat"
 truncate -s $((BOOT_SECTORS * 512)) "$BOOT_IMG"
-mkfs.vfat -F 32 -s 8 -n BASEOS_BOOT "$BOOT_IMG" >/dev/null
+mkfs.vfat -F 32 -s 8 -n FLUXOS_BOOT "$BOOT_IMG" >/dev/null
 export MTOOLS_SKIP_CHECK=1
 mmd -i "$BOOT_IMG" ::/extlinux
 mcopy -i "$BOOT_IMG" "$UIMAGE_LZ4" ::/uImage.lz4
@@ -205,18 +205,17 @@ dd if="$ROOTFS_IMG" of="$OUT" bs=512 seek="$SLOT_A_START" conv=notrunc status=no
 
 # 5. Populate p3: ext4 userdata (/data).
 DATA_DIR="$TMP/userdata"
-mkdir -p "$DATA_DIR/baseos"
-: > "$DATA_DIR/baseos/selftest-seeded"
+mkdir -p "$DATA_DIR/fluxos"
 USERDATA_IMG="$TMP/userdata.ext4"
 mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
   -O ^metadata_csum_seed,^orphan_file \
   "$USERDATA_IMG" "${USERDATA_SECTORS}s"
 dd if="$USERDATA_IMG" of="$OUT" bs=512 seek="$USERDATA_START" conv=notrunc status=none
 
-# 6. Populate p4: FAT32 BASEOS-AIS (desktop-visible storage, expanded on first boot).
+# 6. Populate p4: FAT32 FLUXOS (desktop-visible storage, expanded on first boot).
 STORAGE_IMG="$TMP/fluxos-storage.vfat"
 truncate -s $((STORAGE_SECTORS * 512)) "$STORAGE_IMG"
-mkfs.vfat -F 32 -n BASEOS-AIS "$STORAGE_IMG" >/dev/null
+mkfs.vfat -F 32 -n FLUXOS "$STORAGE_IMG" >/dev/null
 for d in Roms Roms/PORTS BIOS Saves Frontends Themes; do
   mmd -i "$STORAGE_IMG" "::/$d"
 done
@@ -231,17 +230,11 @@ FluxOS for AISLPC Pocket AIS (RK3562)
 EOF
 mcopy -i "$STORAGE_IMG" "$TMP/README.txt" ::/README.txt
 cat > "$TMP/wifi.conf.example" <<'EOF'
-# Rename this file to wifi.conf on the root of BASEOS-AIS to auto-connect Wi-Fi.
+# Rename this file to wifi.conf on the root of FLUXOS to auto-connect Wi-Fi.
 SSID=YourWiFiName
 PSK=YourWiFiPassword
 EOF
 mcopy -i "$STORAGE_IMG" "$TMP/wifi.conf.example" ::/wifi.conf.example
-if [ -d "$HERE/overlay/usr/share/baseos/selftest-frontend" ]; then
-  mmd -i "$STORAGE_IMG" ::/Frontends/BaseOS-SelfTest ::/Frontends/BaseOS-SelfTest/profiles
-  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/baseos-frontend.conf" ::/Frontends/BaseOS-SelfTest/baseos-frontend.conf
-  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/launch.sh" ::/Frontends/BaseOS-SelfTest/launch.sh
-  mcopy -i "$STORAGE_IMG" "$HERE/overlay/usr/share/baseos/selftest-frontend/profiles/default.conf" ::/Frontends/BaseOS-SelfTest/profiles/default.conf
-fi
 clear_fat32_dirty_bit "$STORAGE_IMG"
 dd if="$STORAGE_IMG" of="$OUT" bs=512 seek="$STORAGE_START" conv=notrunc status=none
 

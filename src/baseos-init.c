@@ -554,12 +554,12 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	if (cfg_path) {
 		if (strcmp(cfg_path, "/mnt/system/baseos.conf") == 0 ||
 		    strcmp(cfg_path, "/mnt/system/fluxos.conf") == 0)
-			target = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+			target = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						 part_buf, sizeof(part_buf));
 		else
 			target = cfg_path;
 	}
-	snprintf(path, sizeof(path), "%s/baseos-config-target", run_dir);
+	snprintf(path, sizeof(path), "%s/fluxos-config-target", run_dir);
 	snprintf(content, sizeof(content), "%s\n", target);
 	write_new_file(path, content, 0644);
 
@@ -602,8 +602,8 @@ static const char *resolve_tf_part_in(const char *sys_block,
 					while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r'))
 						line[--l] = '\0';
 					if (strcmp(line + 9, partname) == 0 ||
-					    ((strcmp(partname, "FLUXOS-AIS") == 0 || strcmp(partname, "BASEOS-AIS") == 0) &&
-					     (strcmp(line + 9, "FLUXOS-AIS") == 0 || strcmp(line + 9, "BASEOS-AIS") == 0)) ||
+					    ((strcmp(partname, "FLUXOS") == 0 || strcmp(partname, "FLUXOS-AIS") == 0 || strcmp(partname, "BASEOS-AIS") == 0) &&
+					     (strcmp(line + 9, "FLUXOS") == 0 || strcmp(line + 9, "FLUXOS-AIS") == 0 || strcmp(line + 9, "BASEOS-AIS") == 0)) ||
 					    ((strcmp(partname, "FLUXOS_BOOT") == 0 || strcmp(partname, "BASEOS_BOOT") == 0) &&
 					     (strcmp(line + 9, "FLUXOS_BOOT") == 0 || strcmp(line + 9, "BASEOS_BOOT") == 0))) {
 						matched = true;
@@ -663,10 +663,11 @@ static void mount_tf_p4(void)
 	ensure_dir("/mnt/sdcard", 0755);
 	if (!is_mountpoint("/mnt/sdcard")) {
 		char data_part[64];
-		const char *resolved = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+		const char *resolved = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						       data_part, sizeof(data_part));
 		const char *candidates[] = {
 			resolved,
+			"/dev/disk/by-label/FLUXOS",
 			"/dev/disk/by-label/FLUXOS-AIS",
 			"/dev/disk/by-label/BASEOS-AIS",
 			"/dev/mmcblk1p4",
@@ -964,7 +965,7 @@ static int run_self_test(void)
 	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/hosts", run_dir);
 	unlink(out_path);
-	snprintf(out_path, sizeof(out_path), "%s/baseos-config-target", run_dir);
+	snprintf(out_path, sizeof(out_path), "%s/fluxos-config-target", run_dir);
 	unlink(out_path);
 	rmdir(run_dir);
 	unlink(rel_path);
@@ -1055,7 +1056,11 @@ int main(int argc, char **argv)
 	if (stat(usr_lib_image, &img_st) == 0 && S_ISREG(img_st.st_mode) &&
 	    !is_mountpoint("/usr/lib")) {
 		if (mount_squashfs_loop(usr_lib_image, "/usr/lib")) {
+			/* Warm both compressed squashfs backing blocks and decompressed VFS
+			 * pages for libmali + libSDL2 in background before FluxUI dlopen(). */
 			spawn_readahead(usr_lib_image, 24u * 1024u * 1024u);
+			spawn_readahead("/usr/lib/libmali.so.1", 20u * 1024u * 1024u);
+			spawn_readahead("/usr/lib/libSDL2-2.0.so.0", 4u * 1024u * 1024u);
 		} else {
 			kmsg_log("fluxos: failed to mount usr-lib.sqfs");
 		}
@@ -1106,9 +1111,11 @@ int main(int argc, char **argv)
 
 	if (access("/data/usb-storage-next-boot", F_OK) == 0) {
 		ums_enter = true;
-	} else if (cmdline_has_token(cmdline, "baseos.usb_storage=1")) {
+	} else if (cmdline_has_token(cmdline, "fluxos.usb_storage=1") ||
+		   cmdline_has_token(cmdline, "baseos.usb_storage=1")) {
 		ums_enter = true;
-	} else if (!cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
+	} else if (!cmdline_has_prefix(cmdline, "fluxos.uboot_gpio=") &&
+		   !cmdline_has_prefix(cmdline, "baseos.uboot_gpio=")) {
 		const char *const should_argv[] = {
 			"/usr/sbin/fluxos-usb-storage", "--should-enter", NULL
 		};
@@ -1119,7 +1126,7 @@ int main(int argc, char **argv)
 	if (ums_enter) {
 		char ums_part[64];
 		char ums_line[80];
-		const char *ums_dev = resolve_tf_part("FLUXOS-AIS", "/dev/mmcblk1p4",
+		const char *ums_dev = resolve_tf_part("FLUXOS", "/dev/mmcblk1p4",
 						      ums_part, sizeof(ums_part));
 		snprintf(ums_line, sizeof(ums_line), "%s\n", ums_dev);
 		if (mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL) != 0)
@@ -1195,7 +1202,7 @@ int main(int argc, char **argv)
 					};
 					run_cmd(ap_argv, true, true);
 				}
-				if (access("/run/baseos-shutting-down", F_OK) == 0) {
+				if (access("/run/fluxos-shutting-down", F_OK) == 0) {
 					kmsg_log("fluxos-init: reboot in progress after fluxos-update; holding boot");
 					for (;;)
 						sleep(30);
@@ -1203,13 +1210,6 @@ int main(int argc, char **argv)
 			}
 		}
 
-		if (access("/data/fluxos/selftest-seeded", F_OK) != 0 &&
-		    access("/data/baseos/selftest-seeded", F_OK) != 0 &&
-		    access("/usr/sbin/fluxos-seed-selftest", X_OK) == 0) {
-			mount(NULL, "/data", NULL, MS_REMOUNT | MS_NOATIME, NULL);
-			const char *const st_argv[] = { "/usr/sbin/fluxos-seed-selftest", NULL };
-			run_cmd(st_argv, true, true);
-		}
 
 		const char *cfg_src = "/dev/null";
 		if (is_mountpoint("/mnt/sdcard")) {

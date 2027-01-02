@@ -20,8 +20,8 @@
 #   fluxos-emmc-roms-hook prompt-first-boot [--choice yes|no]
 set -eu
 
-MARK_BEGIN="# >>> BASEOS-AIS-TF-ROMS >>>"
-MARK_END="# <<< BASEOS-AIS-TF-ROMS <<<"
+MARK_BEGIN="# >>> FLUXOS-TF-ROMS >>>"
+MARK_END="# <<< FLUXOS-TF-ROMS <<<"
 DATA_DIR="${FLUXOS_DATA_DIR:-${BASEOS_DATA_DIR:-/data/fluxos}}"
 PROMPT_FLAG="$DATA_DIR/emmc-roms-hook.prompted"
 PENDING_FLAG="${FLUXOS_PROMPT_PENDING_FLAG:-${BASEOS_PROMPT_PENDING_FLAG:-/run/fluxos-emmc-roms-prompt-pending}}"
@@ -35,8 +35,8 @@ print_explanation() {
 是否安装「TF 卡游戏库共用脚本」到原系统的 /storage/.config/autostart/？
 
   [安装]
-    - 仅向原系统可写分区的 /storage/.config/autostart/00-baseos-roms.sh（并兼
-      容旧版 autostart.sh）写入只认 LABEL=BASEOS-AIS 的挂载脚本（不触碰引导区、
+    - 仅向原系统可写分区的 /storage/.config/autostart/00-fluxos-roms.sh（并兼
+      容旧版 autostart.sh）写入只认 LABEL=FLUXOS 的挂载脚本（不触碰引导区、
       分区表和只读 SYSTEM）。
     - 开机按住 Back 键切回原系统时，通过内存 tmpfs 视图将本卡 Roms/ 目录自动
       转为小写并映射标准平台别名（FC→nes、SFC→snes、MD→megadrive、PS→psx 等），
@@ -45,22 +45,22 @@ print_explanation() {
 
   [不安装]
     - 保持对内置 eMMC 零写入。
-    - 按住 Back 键仍可正常进入原系统，但原系统不会自动挂载本卡 BASEOS-AIS 分区
+    - 按住 Back 键仍可正常进入原系统，但原系统不会自动挂载本卡 FLUXOS 分区
       中的游戏（之后仍可随时通过系统设置或 fluxos-emmc-roms-hook install 开启）。
 EOF
 }
 
 emit_hook_block() {
   cat <<'EOF'
-# >>> BASEOS-AIS-TF-ROMS >>>
-# Auto-bind Pocket AIS BaseOS TF card (LABEL=BASEOS-AIS) into /storage/roms
+# >>> FLUXOS-TF-ROMS >>>
+# Auto-bind FluxOS TF card (LABEL=FLUXOS) into /storage/roms
 # via a clean tmpfs lowercase + ROCKNIX-alias view (zero pollution on TF card).
-# Strictly skips if LABEL=BASEOS-AIS is not inserted; safe when swapping TF cards.
+# Strictly skips if LABEL=FLUXOS is not inserted; safe when swapping TF cards.
 # Run asynchronously detached from autostart stdio so slow mounts or stock OS
 # differences (e.g. AISOS vs AisRock) can NEVER block or abort eMMC boot.
 (
   # Atomic single-run guard if a distro invokes both autostart/* and autostart.sh.
-  mkdir /run/baseos-roms-hook.lock 2>/dev/null || exit 0
+  mkdir /run/fluxos-roms-hook.lock 2>/dev/null || exit 0
   if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
     exit 0
   fi
@@ -69,12 +69,14 @@ emit_hook_block() {
   _dev=""
   _tries=0
   while [ "$_tries" -lt 6 ]; do
-    if [ -b /dev/disk/by-label/FLUXOS-AIS ]; then
+    if [ -b /dev/disk/by-label/FLUXOS ]; then
+      _dev="$(readlink -f /dev/disk/by-label/FLUXOS 2>/dev/null || echo /dev/disk/by-label/FLUXOS)"
+    elif [ -b /dev/disk/by-label/FLUXOS-AIS ]; then
       _dev="$(readlink -f /dev/disk/by-label/FLUXOS-AIS 2>/dev/null || echo /dev/disk/by-label/FLUXOS-AIS)"
     elif [ -b /dev/disk/by-label/BASEOS-AIS ]; then
       _dev="$(readlink -f /dev/disk/by-label/BASEOS-AIS 2>/dev/null || echo /dev/disk/by-label/BASEOS-AIS)"
     elif command -v blkid >/dev/null 2>&1; then
-      _dev="$(blkid -L FLUXOS-AIS 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
+      _dev="$(blkid -L FLUXOS 2>/dev/null || blkid -L FLUXOS-AIS 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
     fi
     [ -n "$_dev" ] && [ -b "$_dev" ] && break
     _tries=$((_tries + 1))
@@ -85,7 +87,7 @@ emit_hook_block() {
   # Reuse existing mount point (e.g. /storage/games-external from AISOS automount) or mount it.
   _mnt="$(awk -v d="$_dev" '$1 == d && $2 != "/storage/roms" { print $2; exit }' /proc/mounts 2>/dev/null || true)"
   if [ -z "$_mnt" ]; then
-    _mnt="/var/media/BASEOS-AIS"
+    _mnt="/var/media/FLUXOS"
     mkdir -p "$_mnt"
     mount -o rw,utf8 "$_dev" "$_mnt" 2>/dev/null || mount "$_dev" "$_mnt" 2>/dev/null || exit 0
   fi
@@ -225,8 +227,8 @@ emit_hook_block() {
       break
     fi
   done
-) </dev/null >/tmp/baseos-roms-hook.log 2>&1 &
-# <<< BASEOS-AIS-TF-ROMS <<<
+) </dev/null >/tmp/fluxos-roms-hook.log 2>&1 &
+# <<< FLUXOS-TF-ROMS <<<
 EOF
 }
 
@@ -327,7 +329,7 @@ do_status() {
     return 0
   fi
   mount_emmc_storage ro || { echo "storage-unavailable"; return 1; }
-  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-fluxos-roms.sh"
   if [ -f "$dropin" ] && grep -qxF "$MARK_BEGIN" "$dropin"; then
     echo "installed"
   else
@@ -344,8 +346,8 @@ do_install() {
   mkdir -p "$ACTIVE_STORAGE/.config/autostart"
 
   # 1. Primary hook for AISOS / ROCKNIX (/usr/bin/autostart runs .config/autostart/*).
-  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
-  dropin_tmp="$dropin.baseos-tmp"
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-fluxos-roms.sh"
+  dropin_tmp="$dropin.fluxos-tmp"
   printf '#!/bin/sh\n' > "$dropin_tmp"
   emit_hook_block >> "$dropin_tmp"
   chmod 0755 "$dropin_tmp"
@@ -353,9 +355,9 @@ do_install() {
 
   # 2. Legacy hook for older JELOS / LibreELEC images (.config/autostart.sh).
   cfg="$ACTIVE_STORAGE/.config/autostart.sh"
-  tmp="$cfg.baseos-tmp"
+  tmp="$cfg.fluxos-tmp"
   if [ -f "$cfg" ]; then
-    [ -f "$cfg.baseos-bak" ] || cp "$cfg" "$cfg.baseos-bak"
+    [ -f "$cfg.fluxos-bak" ] || cp "$cfg" "$cfg.fluxos-bak"
     strip_hook_block "$cfg" "$tmp"
   else
     printf '#!/bin/sh\n' > "$tmp"
@@ -368,7 +370,7 @@ do_install() {
   mkdir -p "$DATA_DIR"
   echo "installed" > "$PROMPT_FLAG"
   rm -f "$PENDING_FLAG" 2>/dev/null || true
-  echo "fluxos-emmc-roms-hook: installed into eMMC .config/autostart/00-baseos-roms.sh (LABEL=BASEOS-AIS)"
+  echo "fluxos-emmc-roms-hook: installed into eMMC .config/autostart/00-fluxos-roms.sh (LABEL=FLUXOS)"
 }
 
 do_uninstall() {
@@ -378,14 +380,14 @@ do_uninstall() {
   fi
   mount_emmc_storage || { echo "fluxos-emmc-roms-hook: failed to mount eMMC STORAGE partition" >&2; return 1; }
   removed=0
-  dropin="$ACTIVE_STORAGE/.config/autostart/00-baseos-roms.sh"
+  dropin="$ACTIVE_STORAGE/.config/autostart/00-fluxos-roms.sh"
   if [ -f "$dropin" ]; then
     rm -f "$dropin"
     removed=1
   fi
   cfg="$ACTIVE_STORAGE/.config/autostart.sh"
   if [ -f "$cfg" ] && grep -qxF "$MARK_BEGIN" "$cfg"; then
-    tmp="$cfg.baseos-tmp"
+    tmp="$cfg.fluxos-tmp"
     strip_hook_block "$cfg" "$tmp"
     chmod 0755 "$tmp"
     mv "$tmp" "$cfg"

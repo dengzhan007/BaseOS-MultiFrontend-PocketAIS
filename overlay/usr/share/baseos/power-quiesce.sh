@@ -101,7 +101,7 @@ power_quiesce() {
 		*) sleep "$POWER_DELAY" 2>/dev/null || : ;;
 	esac
 
-	: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
+	: > "${FLUXOS_SHUTDOWN_GUARD:-/run/fluxos-shutting-down}" 2>/dev/null || :
 	echo 'fluxos: power_quiesce start' > /dev/kmsg 2>/dev/null || :
 
 	# Hard 8s failsafe watchdog: guarantees reboot/poweroff can never wedge forever.
@@ -178,7 +178,7 @@ power_quiesce() {
 	echo 'fluxos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
 	udc_unbound=0
-	ums_udc=/sys/kernel/config/usb_gadget/baseos_ums/UDC
+	ums_udc=/sys/kernel/config/usb_gadget/fluxos_ums/UDC
 	if [ -w "$ums_udc" ]; then
 		cur_udc=""
 		IFS= read -r cur_udc < "$ums_udc" 2>/dev/null || cur_udc=""

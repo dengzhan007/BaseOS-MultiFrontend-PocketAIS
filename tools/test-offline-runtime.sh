@@ -78,15 +78,15 @@ echo "$out_tc" | grep -qx "RETROHANDLE_DEVICE=pocket-ais"
 
 echo "=== ALL OFFLINE RUNTIME TESTS PASSED ==="
 
-echo "=== 4. Verify BASEOS-AIS label consistency & strict matching ==="
-grep -q '"BASEOS-AIS"' "$HERE/tools/mkgpt.py"
-grep -q 'mkfs.vfat -F 32 -n BASEOS-AIS ' "$HERE/build-image.sh"
-grep -q 'BASEOS_LABEL="BASEOS-AIS"' "$HERE/tools/emmc-rocknix-autostart.sh"
+echo "=== 4. Verify FLUXOS label consistency & strict matching ==="
+grep -q '"FLUXOS"' "$HERE/tools/mkgpt.py"
+grep -q 'mkfs.vfat -F 32 -n FLUXOS ' "$HERE/build-image.sh"
+grep -q 'FLUXOS_LABEL="FLUXOS"' "$HERE/tools/emmc-rocknix-autostart.sh"
 if grep -q '/dev/mmcblk1p4' "$HERE/tools/emmc-rocknix-autostart.sh"; then
   echo "emmc-rocknix-autostart.sh must not fall back to generic /dev/mmcblk1p4" >&2
   exit 1
 fi
-echo "BASEOS-AIS label consistency OK"
+echo "FLUXOS label consistency OK"
 
 echo "=== 5. Verify baseos-emmc-roms-hook lifecycle (prompt / install / idempotent / uninstall) ==="
 HOOK="$HERE/overlay/usr/sbin/baseos-emmc-roms-hook"
@@ -113,26 +113,26 @@ grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
 # Install from diagnostics toggle
 "$HOOK" install >/dev/null
 test "$("$HOOK" status)" = "installed"
-test -f "$MOCK_STORAGE/.config/autostart.sh.baseos-bak"
+test -f "$MOCK_STORAGE/.config/autostart.sh.fluxos-bak"
 grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
-grep -q 'BASEOS-AIS' "$MOCK_STORAGE/.config/autostart.sh"
-grep -q '/storage/overlays/flux-bezels-ra' "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
-grep -q 'overlay0_overlay' "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
+grep -q 'LABEL=FLUXOS' "$MOCK_STORAGE/.config/autostart.sh"
+grep -q '/storage/overlays/flux-bezels-ra' "$MOCK_STORAGE/.config/autostart/00-fluxos-roms.sh"
+grep -q 'overlay0_overlay' "$MOCK_STORAGE/.config/autostart/00-fluxos-roms.sh"
 grep -q '/storage/overlays/flux-bezels-ra' "$HERE/tools/emmc-rocknix-autostart.sh"
 grep -q 'overlay0_overlay' "$HERE/tools/emmc-rocknix-autostart.sh"
-sh -n "$MOCK_STORAGE/.config/autostart/00-baseos-roms.sh"
+sh -n "$MOCK_STORAGE/.config/autostart/00-fluxos-roms.sh"
 sh -n "$HERE/tools/emmc-rocknix-autostart.sh"
 
 # Idempotent second install must not duplicate block
 "$HOOK" install >/dev/null
-count="$(grep -c '# >>> BASEOS-AIS-TF-ROMS >>>' "$MOCK_STORAGE/.config/autostart.sh")"
+count="$(grep -c '# >>> FLUXOS-TF-ROMS >>>' "$MOCK_STORAGE/.config/autostart.sh")"
 test "$count" -eq 1
 
 # Uninstall must remove only the tagged block and keep original user lines
 "$HOOK" uninstall >/dev/null
 test "$("$HOOK" status)" = "not-installed"
 grep -qx 'echo user-custom-line' "$MOCK_STORAGE/.config/autostart.sh"
-if grep -q 'BASEOS-AIS-TF-ROMS' "$MOCK_STORAGE/.config/autostart.sh"; then
+if grep -q 'FLUXOS-TF-ROMS' "$MOCK_STORAGE/.config/autostart.sh"; then
   echo "uninstall left stale hook lines behind" >&2
   exit 1
 fi
@@ -147,8 +147,8 @@ chmod +x "$UMS"
 # Must accept TF card BASEOS-AIS partition
 out_ums="$("$UMS" --start --dry-run /dev/mmcblk1p4)"
 echo "$out_ums" | grep -qx "DEVICE=/dev/mmcblk1p4"
-# Must detect baseos.usb_storage=1 from cmdline
-printf 'root=/dev/mmcblk1p2 baseos.usb_storage=1 quiet\n' > "$TMP/fake-cmdline"
+# Must detect fluxos.usb_storage=1 (and legacy baseos.usb_storage=1) from cmdline
+printf 'root=/dev/mmcblk1p2 fluxos.usb_storage=1 quiet\n' > "$TMP/fake-cmdline"
 BASEOS_CMDLINE_FILE="$TMP/fake-cmdline" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
 # Must detect /data/usb-storage-next-boot flag
 printf 'root=/dev/mmcblk1p2 quiet\n' > "$TMP/fake-cmdline-normal"

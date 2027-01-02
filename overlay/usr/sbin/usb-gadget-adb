@@ -93,7 +93,7 @@ bind_udc() {
 
 rebind_adb_after_replug() {
 	udc_name="$1"
-	if [ -e /run/baseos-shutting-down ] || [ -s "$STORAGE_DEVICE_FILE" ] || [ -e /data/no-adb ]; then
+	if [ -e /run/fluxos-shutting-down ] || [ -s "$STORAGE_DEVICE_FILE" ] || [ -e /data/no-adb ]; then
 		return 0
 	fi
 	# 1. If the UDC binding was cleared on disconnect, simply ensure ewdbd + ep1 and rebind.
@@ -146,7 +146,7 @@ do_watch() {
 	saw_disconnect=0
 	while :; do
 		sleep 1
-		[ -e /run/baseos-shutting-down ] && break
+		[ -e /run/fluxos-shutting-down ] && break
 		[ -s "$STORAGE_DEVICE_FILE" ] && break
 		[ -e /data/no-adb ] && break
 		any_other_gadget_bound && continue
@@ -170,7 +170,7 @@ do_watch() {
 			elif [ "$st" != "configured" ]; then
 				# Give the host 2 seconds to enumerate naturally before bouncing DWC3.
 				sleep 2
-				if [ -e /run/baseos-shutting-down ] || [ -s "$STORAGE_DEVICE_FILE" ] || [ -e /data/no-adb ]; then
+				if [ -e /run/fluxos-shutting-down ] || [ -s "$STORAGE_DEVICE_FILE" ] || [ -e /data/no-adb ]; then
 					break
 				fi
 				if [ "$(read_usb_online)" = "1" ] && [ "$(read_udc_state "$udc")" != "configured" ]; then

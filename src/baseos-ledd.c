@@ -43,7 +43,7 @@
 #define VCC_LED_PATH     "/sys/kernel/debug/regulator/vcc-led/enable"
 #define SOCK_PATH           "/run/fluxos-led.sock"
 #define CFG_PATH            "/data/led.conf"
-#define SHUTDOWN_GUARD_PATH "/run/baseos-shutting-down"
+#define SHUTDOWN_GUARD_PATH "/run/fluxos-shutting-down"
 #define BOOT_FX_DONE_PATH   "/run/baseos-ledd-boot-done"
 
 #define CMD_INIT_12      0x22

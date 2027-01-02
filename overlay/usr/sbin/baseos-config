@@ -122,8 +122,8 @@ printf 'hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n' \
 	"$name" "$mdns" "$headphone_pop_fix" > "$RUN/baseos.conf"
 # Remember where persistent settings must be written back.
 case "$CONFIG" in
-	/dev/null) printf '%s\n' /dev/null > "$RUN/baseos-config-target" ;;
-	/mnt/system/baseos.conf) printf '%s\n' "$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')" > "$RUN/baseos-config-target" ;;
-	*) printf '%s\n' "$CONFIG" > "$RUN/baseos-config-target" ;;
+	/dev/null) printf '%s\n' /dev/null > "$RUN/fluxos-config-target" ;;
+	/mnt/system/baseos.conf) printf '%s\n' "$(/usr/sbin/fluxos-partdev FLUXOS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')" > "$RUN/fluxos-config-target" ;;
+	*) printf '%s\n' "$CONFIG" > "$RUN/fluxos-config-target" ;;
 esac
 "$HOSTNAME_BIN" "$name"

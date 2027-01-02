@@ -23,8 +23,9 @@ dev_dir="${FLUXOS_DEV_DIR:-${BASEOS_DEV_DIR:-/dev}}"
 
 alt_want=""
 case "$want" in
-	FLUXOS-AIS)  alt_want="BASEOS-AIS" ;;
-	BASEOS-AIS)  alt_want="FLUXOS-AIS" ;;
+	FLUXOS)      alt_want="FLUXOS-AIS BASEOS-AIS" ;;
+	FLUXOS-AIS)  alt_want="FLUXOS BASEOS-AIS" ;;
+	BASEOS-AIS)  alt_want="FLUXOS FLUXOS-AIS" ;;
 	FLUXOS_BOOT) alt_want="BASEOS_BOOT" ;;
 	BASEOS_BOOT) alt_want="FLUXOS_BOOT" ;;
 esac
@@ -39,7 +40,7 @@ for uevent in "$sys_block"/mmcblk1p*/uevent; do
 			DEVNAME)  devname="$v" ;;
 		esac
 	done < "$uevent"
-	if [ "$partname" = "$want" ] || { [ -n "$alt_want" ] && [ "$partname" = "$alt_want" ]; }; then
+	if [ "$partname" = "$want" ] || { [ -n "$alt_want" ] && case " $alt_want " in *" $partname "*) true ;; *) false ;; esac; }; then
 		if [ -z "$devname" ]; then
 			parent="${uevent%/uevent}"
 			devname="${parent##*/}"
