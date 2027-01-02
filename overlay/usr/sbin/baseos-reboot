@@ -11,7 +11,7 @@ QUIESCE="${BASEOS_POWER_QUIESCE:-/usr/share/fluxos/power-quiesce.sh}"
 . "$QUIESCE"
 power_parse_args "$@"
 rm -f "$MARKER"
-: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
+: > "${FLUXOS_SHUTDOWN_GUARD:-/run/fluxos-shutting-down}" 2>/dev/null || :
 
 # Detach into a fresh session/process group so USB ADB disconnect (ewdbd SIGKILL)
 # or frontend teardown can never terminate the reboot sequence or its watchdog.
