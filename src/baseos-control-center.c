@@ -1490,8 +1490,8 @@ static void render_emmc_hook_prompt(void)
     fill_rect(s_px(24), s_px(166), s_px(6), s_px(108), colour(54,220,185));
     draw_text(s_px(42), s_px(192), ui_chinese ? "安装（按 A）" : "INSTALL (Press A)", s_font(17), colour(255,255,255));
     draw_line(s_px(42), s_px(218), ui_chinese ?
-              "仅向原系统可写区 autostart.sh 追加只认 LABEL=BASEOS-AIS 的挂载脚本（不改引导和只读系统）。" :
-              "Appends a LABEL=BASEOS-AIS mount hook to writable autostart.sh (never touches boot/SYSTEM).",
+              "仅向原系统可写区 autostart.sh 追加只认 LABEL=FLUXOS 的挂载脚本（不改引导和只读系统）。" :
+              "Appends a LABEL=FLUXOS mount hook to writable autostart.sh (never touches boot/SYSTEM).",
               s_font(14), colour(205,220,230), w - s_px(84));
     draw_line(s_px(42), s_px(244), ui_chinese ?
               "按住返回键进原系统可直接玩本卡游戏与 BIOS；换其他 TF 卡或拔卡零影响，诊断页随时可卸载。" :
@@ -1502,12 +1502,12 @@ static void render_emmc_hook_prompt(void)
     fill_rect(s_px(24), s_px(288), s_px(6), s_px(96), colour(140,160,180));
     draw_text(s_px(42), s_px(314), ui_chinese ? "不安装（按 B）" : "SKIP (Press B)", s_font(17), colour(255,255,255));
     draw_line(s_px(42), s_px(340), ui_chinese ?
-              "保持对内置 eMMC 零写入；按住返回键仍可正常进原系统，但不会自动挂载 BASEOS-AIS 游戏。" :
+              "保持对内置 eMMC 零写入；按住返回键仍可正常进原系统，但不会自动挂载 FLUXOS 游戏。" :
               "Keeps zero writes to internal eMMC; stock eMMC still boots via Back key without auto-mounting ROMs.",
               s_font(14), colour(185,202,216), w - s_px(84));
     draw_line(s_px(42), s_px(364), ui_chinese ?
-              "之后随时可在「BaseOS 诊断」页面一键安装或卸载。" :
-              "You can install or uninstall anytime later from BaseOS Diagnostics.",
+              "之后随时可在「FluxOS 诊断」页面一键安装或卸载。" :
+              "You can install or uninstall anytime later from FluxOS Diagnostics.",
               s_font(14), colour(185,202,216), w - s_px(84));
 
     draw_footer(ui_chinese ?
@@ -1602,11 +1602,11 @@ static void render_diagnostics(void)
         (ui_chinese ? "安装 eMMC 共用脚本" : "INSTALL EMMC HOOK") :
         (ui_chinese ? "eMMC 共用脚本(不可用)" : "EMMC HOOK (N/A)");
     const char *hook_detail = emmc_hook_state == 1 ?
-        (ui_chinese ? "已安装：原系统可识别 BASEOS-AIS 游戏，按 A 卸载" :
-                      "Installed: stock eMMC reads BASEOS-AIS ROMs (A to remove)") :
+        (ui_chinese ? "已安装：原系统可识别 FLUXOS 游戏，按 A 卸载" :
+                      "Installed: stock eMMC reads FLUXOS ROMs (A to remove)") :
         emmc_hook_state == 0 ?
-        (ui_chinese ? "未安装：按 A 安装至原系统 autostart.sh（仅认 BASEOS-AIS）" :
-                      "Not installed: A to install for stock eMMC (BASEOS-AIS only)") :
+        (ui_chinese ? "未安装：按 A 安装至原系统 autostart.sh（仅认 FLUXOS）" :
+                      "Not installed: A to install for stock eMMC (FLUXOS only)") :
         (ui_chinese ? "未检测到 ROCKNIX 系 eMMC 原系统（仅支持 AISOS/AisRock/AURKNIX）" :
                       "No ROCKNIX-lineage stock eMMC OS detected");
     const char *actions[3] = {
@@ -2302,7 +2302,7 @@ static void handle_diagnostics_key(int key)
                     int rc = run_emmc_roms_hook("install", NULL, NULL);
                     refresh_emmc_hook_state();
                     set_status(rc == 0 ?
-                        (ui_chinese ? "已安装 eMMC 共用脚本（LABEL=BASEOS-AIS）" : "Installed eMMC TF-card ROMs hook") :
+                        (ui_chinese ? "已安装 eMMC 共用脚本（LABEL=FLUXOS）" : "Installed eMMC TF-card ROMs hook") :
                         (ui_chinese ? "安装 eMMC 共用脚本失败" : "Failed to install eMMC hook"));
                 } else if (emmc_hook_state == 1) {
                     int rc = run_emmc_roms_hook("uninstall", NULL, NULL);
