@@ -1,0 +1,135 @@
+From: FluxOS Pocket AIS <noreply@fluxos.local>
+Subject: [PATCH 4/4] mmc: fast SD tuning phase reuse, 4-5ms ACMD41 poll, and deferred SDIO pwrseq
+
+Three low-risk MMC cold-boot optimizations for Pocket AIS (RK3562):
+1. Reuse U-Boot's freshly tuned SDR104 phase (fluxos.sd_phase=<deg>) on
+   first SD tuning after verifying center and +/-15 deg (3 CMD19 probes,
+   ~1-2 ms instead of ~150-250 ms full sweep; instant fallback on failure).
+2. Poll SD ACMD41 at 4-5 ms instead of 10 ms (400 iterations, same ~2 s
+   timeout) to cut card-ready oversleep latency.
+3. Set MMC_CAP2_NO_PRESCAN_POWERUP on hosts with mmc->pwrseq (SDIO Wi-Fi)
+   so pwrseq delays run in async mmc_rescan() rather than blocking
+   wait_for_device_probe() before rootfs mount.
+
+diff --git a/drivers/mmc/core/sd_ops.c b/drivers/mmc/core/sd_ops.c
+index 1632ae7..e262a28 100644
+--- a/drivers/mmc/core/sd_ops.c
++++ b/drivers/mmc/core/sd_ops.c
+@@ -5,6 +5,7 @@
+  *  Copyright 2006-2007 Pierre Ossman
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/slab.h>
+ #include <linux/types.h>
+ #include <linux/export.h>
+@@ -126,7 +127,7 @@ int mmc_send_app_op_cond(struct mmc_host *host, u32 ocr, u32 *rocr)
+ 		cmd.arg = ocr;
+ 	cmd.flags = MMC_RSP_SPI_R1 | MMC_RSP_R3 | MMC_CMD_BCR;
+ 
+-	for (i = 200; i; i--) {
++	for (i = 400; i; i--) {
+ 		err = mmc_wait_for_app_cmd(host, NULL, &cmd);
+ 		if (err)
+ 			break;
+@@ -146,7 +147,7 @@ int mmc_send_app_op_cond(struct mmc_host *host, u32 ocr, u32 *rocr)
+ 
+ 		err = -ETIMEDOUT;
+ 
+-		mmc_delay(10);
++		usleep_range(4000, 5000);
+ 	}
+ 
+ 	if (!i)
+diff --git a/drivers/mmc/host/dw_mmc-rockchip.c b/drivers/mmc/host/dw_mmc-rockchip.c
+index 4f2fec4..f442545 100644
+--- a/drivers/mmc/host/dw_mmc-rockchip.c
++++ b/drivers/mmc/host/dw_mmc-rockchip.c
+@@ -7,6 +7,7 @@
+ #include <linux/platform_device.h>
+ #include <linux/clk.h>
+ #include <linux/mmc/host.h>
++#include <linux/mmc/mmc.h>
+ #include <linux/of_address.h>
+ #include <linux/mmc/slot-gpio.h>
+ #include <linux/pm_runtime.h>
+@@ -329,6 +330,17 @@ done:
+ 	return 0;
+ }
+ 
++static int fluxos_sd_phase = -1;
++static int __init fluxos_sd_phase_setup(char *str)
++{
++	int val;
++
++	if (kstrtoint(str, 10, &val) == 0 && val >= 0 && val < 360)
++		fluxos_sd_phase = val;
++	return 1;
++}
++__setup("fluxos.sd_phase=", fluxos_sd_phase_setup);
++
+ static int dw_mci_rk3288_execute_tuning(struct dw_mci_slot *slot, u32 opcode)
+ {
+ 	struct dw_mci *host = slot->host;
+@@ -358,6 +370,42 @@ static int dw_mci_rk3288_execute_tuning(struct dw_mci_slot *slot, u32 opcode)
+ 		/* Otherwise we continue using fine tuning */
+ 	}
+ 
++	/*
++	 * FluxOS Pocket AIS: U-Boot already tuned this exact TF card at SDR104
++	 * and passed its center phase via fluxos.sd_phase=<deg>. On first boot
++	 * SD tuning, verify center and +/-15 deg (3 probes, ~1-2 ms) and skip
++	 * the full 0..270 deg sweep (~150-250 ms). Fall back on any mismatch.
++	 */
++	if (opcode == MMC_SEND_TUNING_BLOCK && !priv->use_v2_tuning &&
++	    fluxos_sd_phase >= 0 && fluxos_sd_phase < 360) {
++		int p = fluxos_sd_phase;
++		int offsets[3] = { 15, -15, 0 };
++		bool fast_ok = true;
++
++		fluxos_sd_phase = -1; /* one-shot: runtime retunes always full-scan */
++		for (i = 0; i < 3; i++) {
++			int deg = (p + offsets[i] + 360) % 360;
++
++			if (priv->usrid == USRID_INTER_PHASE)
++				rockchip_mmc_set_phase(host, true, deg);
++			else
++				clk_set_phase(priv->sample_clk, deg);
++			if (mmc_send_tuning(mmc, opcode, NULL)) {
++				fast_ok = false;
++				break;
++			}
++		}
++		if (fast_ok) {
++			dev_info(host->dev,
++				 "FluxOS: reused U-Boot SD tuned phase %d (verified +/-15)\n",
++				 p);
++			return 0;
++		}
++		dev_info(host->dev,
++			 "FluxOS: U-Boot SD phase %d probe failed; falling back to full scan\n",
++			 p);
++	}
++
+ 	ranges = kmalloc_array(priv->num_phases / 2 + 1,
+ 			       sizeof(*ranges), GFP_KERNEL);
+ 	if (!ranges)
+diff --git a/drivers/mmc/host/dw_mmc.c b/drivers/mmc/host/dw_mmc.c
+index 944a08e..9541fe3 100644
+--- a/drivers/mmc/host/dw_mmc.c
++++ b/drivers/mmc/host/dw_mmc.c
+@@ -3000,6 +3000,14 @@ static int dw_mci_init_slot(struct dw_mci *host)
+ 	if (ret)
+ 		goto err_host_allocated;
+ 
++	/*
++	 * FluxOS Pocket AIS: defer SDIO Wi-Fi pwrseq power-up to async
++	 * mmc_rescan() so wait_for_device_probe() does not stall root mount.
++	 * Hosts without pwrseq (TF card / eMMC) are unaffected.
++	 */
++	if (mmc->pwrseq)
++		mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
++
+ 	ret = dw_mci_init_slot_caps(slot);
+ 	if (ret)
+ 		goto err_host_allocated;
