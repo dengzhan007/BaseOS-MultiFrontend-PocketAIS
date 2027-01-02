@@ -2,8 +2,8 @@
 # Development conveniences (SSH, SFTP, ADB), started by rcS in the background.
 
 # Apply any deferred ssh_password hash before dropbear accepts logins.
-if [ -x /usr/sbin/fluxos-config ] && [ -r /run/baseos-config-target ]; then
-	read -r _cfg_target < /run/baseos-config-target 2>/dev/null || _cfg_target=
+if [ -x /usr/sbin/fluxos-config ] && [ -r /run/fluxos-config-target ]; then
+	read -r _cfg_target < /run/fluxos-config-target 2>/dev/null || _cfg_target=
 	if [ -f "$_cfg_target" ]; then
 		/usr/sbin/fluxos-config --shadow-only "$_cfg_target" 2>/dev/null || :
 	elif [ -b "$_cfg_target" ]; then
