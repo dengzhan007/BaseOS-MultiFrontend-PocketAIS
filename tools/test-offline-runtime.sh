@@ -25,7 +25,7 @@ print(f"Catalog OK: {len(systems)} systems covering {sorted(runtimes)}")
 EOF
 
 echo "=== 2. Verify eMMC Rocknix whitelist regex (accept vs reject) ==="
-REGEX="$(sed -n "s/.*grep -qiE '\([^']*\)'.*/\1/p" "$HERE/overlay/usr/sbin/baseos-emmc-bridge" | head -n 1)"
+REGEX="$(sed -n "s/.*grep -qiE '\([^']*\)'.*/\1/p" "$HERE/overlay/usr/sbin/fluxos-emmc-bridge" | head -n 1)"
 [ -n "$REGEX" ] || { echo "failed to extract whitelist regex" >&2; exit 1; }
 for good in "NAME=\"AISOS\"" "ID=aisrock" "NAME=AURKNIX" "ID=rocknix" "NAME=JELOS"; do
   printf '%s\n' "$good" | grep -qiE "$REGEX" || { echo "whitelist wrongly rejected: $good" >&2; exit 1; }
@@ -46,7 +46,7 @@ printf '#!/bin/sh\necho app\n' > "$TMP/Roms/apps/demo.sh"
 chmod +x "$TMP/Roms/PORTS/Celeste.sh" "$TMP/Roms/apps/demo.sh"
 
 export BASEOS_TF_ROOT="$TMP"
-export BASEOS_EMMC_BRIDGE="$HERE/overlay/usr/sbin/baseos-emmc-bridge"
+export BASEOS_EMMC_BRIDGE="$HERE/overlay/usr/sbin/fluxos-emmc-bridge"
 
 out_pm="$(BASEOS_MOCK_EMMC_BRIDGE=1 "$HERE/overlay/usr/sbin/baseos-launch-portmaster" --dry-run Celeste.sh)"
 echo "$out_pm" | grep -qx "MODE=emmc-bridge"
@@ -232,7 +232,7 @@ fi
 echo "baseos-partdev tests OK"
 
 echo "=== 9. Verify eMMC zero-write blkid/noload guard & BT removal ==="
-for s in "$HERE/overlay/usr/sbin/baseos-emmc-roms-hook" "$HERE/overlay/usr/sbin/baseos-wifi-load" "$HERE/overlay/usr/sbin/baseos-emmc-bridge"; do
+for s in "$HERE/overlay/usr/sbin/baseos-emmc-roms-hook" "$HERE/overlay/usr/sbin/baseos-wifi-load" "$HERE/overlay/usr/sbin/fluxos-emmc-bridge"; do
   if grep -q 'blkid -s TYPE -o value' "$s"; then
     echo "$s must not use BusyBox-incompatible 'blkid -s TYPE -o value'" >&2
     exit 1
