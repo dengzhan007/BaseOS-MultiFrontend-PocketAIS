@@ -45,7 +45,7 @@ PART_GUIDS = {
     "boot": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a01-000000000001")),
     "rootfs": (LINUX_FS_GUID, uuid.UUID("614e0000-0000-4b53-8000-1d28000054a9")),
     "userdata": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a03-000000000003")),
-    "FLUXOS-AIS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
+    "FLUXOS": (MS_BASIC_DATA_GUID, uuid.UUID("9f356200-a150-4b05-8a04-000000000004")),
     "boot_fit": (LINUX_FS_GUID, uuid.UUID("9f356200-a150-4b05-8a05-000000000005")),
 }
 
@@ -146,7 +146,7 @@ def main() -> int:
         ("boot", boot_start, boot_end, HIDDEN_ATTRIBUTES | LEGACY_BOOT_ATTRIBUTE),
         ("rootfs", slot_a_start, slot_a_end, HIDDEN_ATTRIBUTES),
         ("userdata", userdata_start, userdata_end, HIDDEN_ATTRIBUTES),
-        ("FLUXOS-AIS", baseos_start, baseos_end, 0),
+        ("FLUXOS", baseos_start, baseos_end, 0),
     ]
     if boot_fit_sectors > 0:
         partitions.append(("boot_fit", boot_fit_a_start, boot_fit_a_end, HIDDEN_ATTRIBUTES))
