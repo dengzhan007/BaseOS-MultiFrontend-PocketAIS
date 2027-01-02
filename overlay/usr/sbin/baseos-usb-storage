@@ -235,7 +235,7 @@ do_watch() {
   prev="$(read_usb_online)"
   while :; do
     sleep 1
-    [ -e /run/baseos-shutting-down ] && break
+    [ -e /run/fluxos-shutting-down ] && break
     cur="$(read_usb_online)"
     if [ "$prev" = "0" ] && [ "$cur" = "1" ]; then
       if home_key_held_sysfs; then
