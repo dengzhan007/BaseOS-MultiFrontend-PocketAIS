@@ -168,7 +168,15 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 	BASEOS_PACKAGE_DIR=/opt/fluxui
 	BASEOS_GAMES_DIR=$SD/Games
 	BASEOS_SAVES_DIR=$SD/Saves
-	BASEOS_BIOS_DIR=$SD/Bios
+	if [ -d "$SD/BIOS" ]; then
+		BASEOS_BIOS_DIR=$SD/BIOS
+	elif [ -d "$SD/Bios" ]; then
+		BASEOS_BIOS_DIR=$SD/Bios
+	elif [ -d "$SD/bios" ]; then
+		BASEOS_BIOS_DIR=$SD/bios
+	else
+		BASEOS_BIOS_DIR=$SD/BIOS
+	fi
 	BASEOS_CHEATS_DIR=$SD/Cheats
 	BASEOS_OVERLAYS_DIR=$SD/Overlays
 	BASEOS_SHADERS_DIR=$SD/Shaders
@@ -177,7 +185,7 @@ if [ "$CARD_MISSING" -eq 0 ] && [ -x "$FLUXUI_BIN" ] && [ -r "$FLUXUI_PLATFORMS"
 
 	# Fast-skip directory creation on steady-state cards.
 	if [ ! -d "$BASEOS_USERDATA_DIR" ] || [ ! -d "$BASEOS_CONFIG_DIR" ] || [ ! -d "$SD/Games/Ports" ] || [ ! -d "$SD/Shaders" ]; then
-		mkdir -p "$SD/Games" "$SD/Games/Ports" "$SD/Saves" "$SD/Bios" \
+		mkdir -p "$SD/Games" "$SD/Games/Ports" "$SD/Saves" "$BASEOS_BIOS_DIR" \
 			"$SD/Cheats" "$SD/Overlays" "$SD/Shaders" \
 			"$BASEOS_CONFIG_DIR" "$BASEOS_INSTANCE_DIR/cache" \
 			"$BASEOS_INSTANCE_DIR/states" "$BASEOS_INSTANCE_DIR/database" \
