@@ -15,8 +15,8 @@
 #   work/tools/baseos-rk817-pmic      (direct RK817 PMIC I2C helper, static)
 #   work/tools/baseos-udevd           (minimal static input udev daemon + hotplug)
 #   work/tools/fbsplash               (framebuffer splash, static + freetype)
-#   work/tools/baseos-control-center  (native framebuffer control center, static + freetype)
-#   work/tools/boot.ttf               (Lexend primary UI font for fbsplash & control center)
+#   work/tools/fluxos-input-wait      (minimal evdev/GPIO USB-exit & home-key helper, static)
+#   work/tools/boot.ttf               (Lexend primary UI font for fbsplash)
 #   work/tools/boot-cjk.ttc           (WenQuanYi Zen Hei CJK UI font)
 #   work/tools/dropbearmulti          (dropbear 2024.85 SSH/SCP server & client, static)
 #   work/tools/sftp-server            (OpenSSH 10.4p1 SFTP subsystem, static)
@@ -51,7 +51,7 @@ docker run --rm --platform linux/arm64 \
 
   cp /bin/busybox.static /out/busybox
 
-  # Stage UI fonts required by fbsplash and baseos-control-center.
+  # Stage UI fonts required by fbsplash.
   if [ ! -s /out/boot.ttf ]; then
     BOOT_TTF_SHA256=07f7a337f7114bbf001dbe89d884f6e0661390c8dccebc1fe76ab5a5039a2a31
     curl -fsSL --retry 3 --retry-delay 2 \
@@ -75,10 +75,10 @@ docker run --rm --platform linux/arm64 \
   gcc -std=c11 $CFLAGS -Werror -o /out/baseos-init /repo/src/baseos-init.c
   gcc -std=c11 $CFLAGS -Werror -o /out/baseos-udevd /repo/src/baseos-udevd.c
   gcc $CFLAGS -o /out/fbsplash /repo/src/fbsplash.c $FT_FLAGS -lm
-  gcc $CFLAGS -o /out/baseos-control-center /repo/src/baseos-control-center.c $FT_FLAGS -lm
+  gcc -std=c11 $CFLAGS -Werror -o /out/fluxos-input-wait /repo/src/fluxos-input-wait.c
 
   strip /out/gptgrow /out/gptslot /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd /out/baseos-rk817-pmic \
-        /out/baseos-init /out/baseos-udevd /out/fbsplash /out/baseos-control-center
+        /out/baseos-init /out/baseos-udevd /out/fbsplash /out/fluxos-input-wait
 
   # Build static e2fsck (same pinned version & SHA-256 as upstream BaseOS-MultiFrontend).
   if [ ! -x /out/e2fsck ]; then
@@ -115,7 +115,7 @@ docker run --rm --platform linux/arm64 \
 
   chmod 0755 /out/busybox /out/e2fsck /out/gptgrow /out/gptslot \
              /out/boot-clock /out/baseos-boot-anim /out/baseos-ledd /out/baseos-rk817-pmic /out/baseos-init /out/baseos-udevd \
-             /out/fbsplash /out/baseos-control-center /out/dropbearmulti
+             /out/fbsplash /out/fluxos-input-wait /out/dropbearmulti
 '
 
 # 2. Static curl + CA bundle (RetroAchievements / HTTPS).
@@ -241,7 +241,7 @@ fi
 
 # Verify all binaries are statically linked executables and UI fonts are present.
 for bin in busybox e2fsck gptgrow gptslot boot-clock baseos-boot-anim baseos-ledd baseos-rk817-pmic \
-           baseos-init baseos-udevd fbsplash baseos-control-center dropbearmulti curl sftp-server \
+           baseos-init baseos-udevd fbsplash fluxos-input-wait dropbearmulti curl sftp-server \
            ewdbd avahi-daemon; do
   [ -x "$OUT/$bin" ] || { echo "build-tools: missing executable $OUT/$bin" >&2; exit 1; }
   if command -v file >/dev/null 2>&1; then
