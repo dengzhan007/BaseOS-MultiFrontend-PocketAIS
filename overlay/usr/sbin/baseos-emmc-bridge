@@ -147,6 +147,10 @@ bind_runtime_dirs() {
 		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
 		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
 	done
+	# Expose read-only eMMC boot partition at /flash so /etc/os-release -> /flash/os-release resolves.
+	if is_mounted "$EMMC_BOOT_MNT" && [ -d "$SYS_ROOT/flash" ]; then
+		is_mounted "$SYS_ROOT/flash" || mount --bind "$EMMC_BOOT_MNT" "$SYS_ROOT/flash" 2>/dev/null || :
+	fi
 	# Redirect writable storage, ROMs, BIOS, Ports, Saves, Cheats, and Bezels to TF card (never eMMC).
 	roms_src="$SD_ROOT/Roms"
 	[ -d "$roms_src" ] || [ ! -d "$SD_ROOT/Games" ] || roms_src="$SD_ROOT/Games"
@@ -185,7 +189,7 @@ do_unmount() {
 	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage/roms/bios" \
 	         "$SYS_ROOT/storage/roms" "$SYS_ROOT/storage/saves" \
 	         "$SYS_ROOT/storage/cheats" "$SYS_ROOT/storage/bezels" "$SYS_ROOT/storage" \
-	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
+	         "$SYS_ROOT/flash" "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
 	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
 		is_mounted "$m" && umount -l "$m" 2>/dev/null || :
 	done
