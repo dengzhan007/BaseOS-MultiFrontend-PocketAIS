@@ -212,10 +212,10 @@ mke2fs -q -t ext4 -L userdata -d "$DATA_DIR" \
   "$USERDATA_IMG" "${USERDATA_SECTORS}s"
 dd if="$USERDATA_IMG" of="$OUT" bs=512 seek="$USERDATA_START" conv=notrunc status=none
 
-# 6. Populate p4: FAT32 FLUXOS-AIS (desktop-visible storage, expanded on first boot).
+# 6. Populate p4: FAT32 FLUXOS (desktop-visible storage, expanded on first boot).
 STORAGE_IMG="$TMP/fluxos-storage.vfat"
 truncate -s $((STORAGE_SECTORS * 512)) "$STORAGE_IMG"
-mkfs.vfat -F 32 -n FLUXOS-AIS "$STORAGE_IMG" >/dev/null
+mkfs.vfat -F 32 -n FLUXOS "$STORAGE_IMG" >/dev/null
 for d in Roms Roms/PORTS BIOS Saves Frontends Themes; do
   mmd -i "$STORAGE_IMG" "::/$d"
 done
@@ -230,7 +230,7 @@ FluxOS for AISLPC Pocket AIS (RK3562)
 EOF
 mcopy -i "$STORAGE_IMG" "$TMP/README.txt" ::/README.txt
 cat > "$TMP/wifi.conf.example" <<'EOF'
-# Rename this file to wifi.conf on the root of FLUXOS-AIS to auto-connect Wi-Fi.
+# Rename this file to wifi.conf on the root of FLUXOS to auto-connect Wi-Fi.
 SSID=YourWiFiName
 PSK=YourWiFiPassword
 EOF
