@@ -96,8 +96,8 @@ if [ -s /run/usb-storage-device ]; then
 		log "USB storage gadget did not become ready"
 		important_splash -1 "USB STORAGE FAILED: UNPLUG OR HOLD BACK 2S TO REBOOT"
 	fi
-	if [ -x /usr/sbin/fluxos-control-center ]; then
-		/usr/sbin/fluxos-control-center --wait-usb-exit || true
+	if [ -x /usr/sbin/fluxos-input-wait ]; then
+		/usr/sbin/fluxos-input-wait --wait-usb-exit || true
 	else
 		while :; do sleep 3600; done
 	fi
@@ -129,8 +129,8 @@ if [ ! -e /run/sdcard-mounted ]; then
 			CARD_MISSING=1
 			break
 		fi
-		data_dev="$(/usr/sbin/fluxos-partdev FLUXOS-AIS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
-		for dev in "$data_dev" /dev/disk/by-label/FLUXOS-AIS /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
+		data_dev="$(/usr/sbin/fluxos-partdev FLUXOS /dev/mmcblk1p4 2>/dev/null || printf '/dev/mmcblk1p4')"
+		for dev in "$data_dev" /dev/disk/by-label/FLUXOS /dev/disk/by-label/FLUXOS-AIS /dev/disk/by-label/BASEOS-AIS /dev/mmcblk1p4; do
 			[ -b "$dev" ] || continue
 			mount -t vfat -o rw,utf8,noatime,shortname=mixed "$dev" "$SD" 2>/dev/null && break
 			mount -t exfat -o rw,noatime "$dev" "$SD" 2>/dev/null && break
