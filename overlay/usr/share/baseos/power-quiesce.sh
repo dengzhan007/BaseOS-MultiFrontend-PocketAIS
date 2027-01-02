@@ -172,10 +172,25 @@ power_quiesce() {
 		/sbin/ip link set wlan0 down 2>/dev/null || :
 	fi
 
-	# Unbind UMS USB gadget only before flushing. Never unbind the ADB FunctionFS
-	# gadget (g1/UDC) while ewdbd holds /dev/usb-ffs/adb endpoints: RK3562 DWC3/FFS
-	# can deadlock inside sysfs UDC store and wedge subsequent reboot -f in kernel.
+	# Quiesce ADB FunctionFS (ewdbd) cleanly before kernel reboot -f: baseos-reboot
+	# is already detached via setsid, and /run/fluxos-shutting-down stops the ADB
+	# replug watcher. Killing ewdbd releases /dev/usb-ffs/adb/ep* so DWC3 cannot
+	# deadlock on active FunctionFS transfers during device_shutdown(), and
+	# soft_connect cleanly signals disconnect to the USB host without touching g1/UDC.
 	echo 'fluxos: power_quiesce usb_unbind' > /dev/kmsg 2>/dev/null || :
+	if [ -z "${BASEOS_POWER_TEST_MODE:-}" ]; then
+		if pidof ewdbd >/dev/null 2>&1; then
+			killall -KILL ewdbd 2>/dev/null || :
+			ewdb_wait=0
+			while [ "$ewdb_wait" -lt 3 ] && pidof ewdbd >/dev/null 2>&1; do
+				sleep 0.1 2>/dev/null || break
+				ewdb_wait=$((ewdb_wait + 1))
+			done
+		fi
+		for _sc in /sys/class/udc/*/soft_connect; do
+			[ -w "$_sc" ] && printf 'disconnect\n' > "$_sc" 2>/dev/null || :
+		done
+	fi
 	storage_file="${BASEOS_STORAGE_DEVICE_FILE:-/run/usb-storage-device}"
 	udc_unbound=0
 	ums_udc=/sys/kernel/config/usb_gadget/fluxos_ums/UDC

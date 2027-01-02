@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FluxOS Pocket AIS <fluxos@pocket-ais>
+Date: Sat, 2 Jan 2027 05:35:00 -0800
+Subject: [PATCH] usb: dwc3: of-simple: skip of_platform_depopulate in shutdown
+
+On RK3562 (rockchip,rk3399-dwc3), dwc3_of_simple_shutdown() invokes
+__dwc3_of_simple_teardown() -> of_platform_depopulate() during
+kernel_restart() / device_shutdown(). When USB ADB FunctionFS (ewdbd)
+is active on the DWC3 gadget, tearing down the child dwc3 platform device
+inside device_shutdown() can deadlock inside usb_del_gadget_udc() /
+ffs_func_unbind() and wedge reboot -f with red LED on and black screen.
+
+Skip __dwc3_of_simple_teardown() in dwc3_of_simple_shutdown(); the SoC
+CRU global reset or PMIC poweroff immediately resets the controller.
+---
+ drivers/usb/dwc3/dwc3-of-simple.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/dwc3/dwc3-of-simple.c b/drivers/usb/dwc3/dwc3-of-simple.c
+index 1111111..2222222 100644
+--- a/drivers/usb/dwc3/dwc3-of-simple.c
++++ b/drivers/usb/dwc3/dwc3-of-simple.c
+@@ -123,9 +123,13 @@ static int dwc3_of_simple_remove(struct platform_device *pdev)
+ 
+ static void dwc3_of_simple_shutdown(struct platform_device *pdev)
+ {
+-	struct dwc3_of_simple	*simple = platform_get_drvdata(pdev);
+-
+-	__dwc3_of_simple_teardown(simple);
++	/*
++	 * Do not call __dwc3_of_simple_teardown() / of_platform_depopulate()
++	 * during device_shutdown(): tearing down DWC3 gadget + FunctionFS
++	 * (ADB) inside sys_reboot() deadlocks on RK3562. The imminent CRU
++	 * reset or PMIC poweroff resets the USB controller cleanly.
++	 */
++	(void)pdev;
+ }
+ 
+ static int __maybe_unused dwc3_of_simple_runtime_suspend(struct device *dev)
+-- 
+2.43.0

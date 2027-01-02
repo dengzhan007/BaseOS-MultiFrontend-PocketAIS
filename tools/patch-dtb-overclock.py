@@ -43,17 +43,23 @@ OC_OPP_BLOCK = """
 
 
 def enable_dw_wdt(text: str) -> tuple[str, bool]:
-    """Flip status = "disabled" -> "okay" inside watchdog@ffa60000 (snps,dw-wdt)."""
+    """Enable watchdog@ffa60000 (snps,dw-wdt) with a 5s (~5.59s HW TOP @ 24MHz) timeout."""
     pat = re.compile(r"(watchdog@ffa60000\s*\{[^}]*\};)", re.MULTILINE)
     match = pat.search(text)
     if not match:
         return text, False
     block = match.group(1)
-    if 'status = "okay";' in block:
-        return text, True
-    new_block = block.replace('status = "disabled";', 'status = "okay";', 1)
-    if new_block == block:
-        return text, False
+    new_block = block
+    if 'status = "okay";' not in new_block:
+        new_block = new_block.replace('status = "disabled";', 'status = "okay";', 1)
+        if new_block == block:
+            return text, False
+    if "timeout-sec" not in new_block:
+        new_block = new_block.replace(
+            'status = "okay";',
+            'timeout-sec = <5>;\n\t\tstatus = "okay";',
+            1,
+        )
     return text[: match.start()] + new_block + text[match.end() :], True
 
 
@@ -123,8 +129,12 @@ def main() -> int:
                 print(f"patch-dtb-overclock: verification failed, missing {node}", file=sys.stderr)
                 return 1
         wdt_verify = re.search(r"watchdog@ffa60000\s*\{[^}]*\};", verify, re.MULTILINE)
-        if not wdt_verify or 'status = "okay";' not in wdt_verify.group(0):
-            print("patch-dtb-overclock: verification failed, watchdog@ffa60000 not okay", file=sys.stderr)
+        if (
+            not wdt_verify
+            or 'status = "okay";' not in wdt_verify.group(0)
+            or "timeout-sec" not in wdt_verify.group(0)
+        ):
+            print("patch-dtb-overclock: verification failed, watchdog@ffa60000 not okay/timeout-sec missing", file=sys.stderr)
             return 1
 
         dst.parent.mkdir(parents=True, exist_ok=True)
