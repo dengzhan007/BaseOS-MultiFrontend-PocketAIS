@@ -559,7 +559,7 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 		else
 			target = cfg_path;
 	}
-	snprintf(path, sizeof(path), "%s/baseos-config-target", run_dir);
+	snprintf(path, sizeof(path), "%s/fluxos-config-target", run_dir);
 	snprintf(content, sizeof(content), "%s\n", target);
 	write_new_file(path, content, 0644);
 
@@ -965,7 +965,7 @@ static int run_self_test(void)
 	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/hosts", run_dir);
 	unlink(out_path);
-	snprintf(out_path, sizeof(out_path), "%s/baseos-config-target", run_dir);
+	snprintf(out_path, sizeof(out_path), "%s/fluxos-config-target", run_dir);
 	unlink(out_path);
 	rmdir(run_dir);
 	unlink(rel_path);
@@ -1202,7 +1202,7 @@ int main(int argc, char **argv)
 					};
 					run_cmd(ap_argv, true, true);
 				}
-				if (access("/run/baseos-shutting-down", F_OK) == 0) {
+				if (access("/run/fluxos-shutting-down", F_OK) == 0) {
 					kmsg_log("fluxos-init: reboot in progress after fluxos-update; holding boot");
 					for (;;)
 						sleep(30);
