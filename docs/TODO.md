@@ -15,6 +15,7 @@
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
+- [ ] **Run #755 观察小项收口（PR 待合入）**：CI 产物 `fluxos-pocket-ais-uboot-boot` 已附带独立 4 MiB `uboot.img` 与 `SHA256SUMS`；`FluxUI` Web 根路径 `/` 已支持 `HEAD /` 返回 `200 OK` 并补充单元测试。
 
 ---
 
@@ -23,7 +24,6 @@
 > **当前状态**：原定 P0 / P1 主线功能与 Batch 1–5 扩展生态已全部开发合入并完成真机闭环，当前无阻塞主线项，仅余少量工程小打磨与中远期可选探索。
 
 ### P2 · 工程小项收口与可选底层增强
-- [ ] **Run #755 观察小项收口**：CI 产物 `fluxos-pocket-ais-uboot-boot` 附带独立 4 MiB `uboot.img`（免手工从 16 MiB blob 提取）；`FluxUI` Web 根路径 `/` 补齐 `HEAD` 响应（`tiny-http` 目前对 `HEAD /` 返回 `404`）。
 - [ ] **可选底层增强：`CONFIG_WATCHDOG_SYSFS` 与 SPL Falcon Mode**：如需在用户态读取 `/sys/class/watchdog/watchdog0/{identity,timeout}` 可在下次内核改动时顺带打开 `CONFIG_WATCHDOG_SYSFS=y`；SPL Falcon Mode 按需评估。
 
 ### P3 · 中远期探索 / 硬件受限项
