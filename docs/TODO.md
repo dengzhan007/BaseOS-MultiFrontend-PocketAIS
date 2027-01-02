@@ -5,10 +5,10 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #709（`d6b2223e` slot `B` `committed`，5 分区裸 `boot_fit` + `dw_wdt` + 全仓 `fluxos` 命名重构完结）+ `dengzhan007/FluxUI` PR #219（`b78ebe0a`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
-- **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
+- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #755（`39224991` slot `B` `committed`，Batch 1+2 冷启动优化 `2.47s → 1.82s`）+ `dengzhan007/FluxUI` PR #229（`1ff6507f`）+ `dengzhan007/FluxOS-Extensions` PR #7（Batch 1–5 共 46 核心 + SaveDeck/GBAStation 同步扩展）
+- **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（最新 Run #755 验收交接单与回执）、[`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
-- **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
+- **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已全量移除）、**RK817 关机态（`DEV_OFF`）100ms 短按开机**（Run #755 真机实证 `SYS_CFG3 (0xF4)` bit 7 在 `DEV_OFF` 后由硬件复位回出厂不可改写 OTP 默认 `0x18` = `500ms`，仅 S3 待机支持短按唤醒）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
 
 ---
 
@@ -20,23 +20,35 @@
 
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
-### P1 · 下一步主线（已拍板启动）
-- [x] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（已完成归档，见下方 Run #709 验收批次）**
-- [ ] **可选增强：`CONFIG_WATCHDOG_SYSFS` 与 SPL Falcon Mode**：如需在用户态读取 `/sys/class/watchdog/watchdog0/{identity,timeout}` 可在下次内核改动时顺带打开 `CONFIG_WATCHDOG_SYSFS=y`；SPL Falcon Mode 按需评估。
+> **当前状态**：原定 P0 / P1 主线功能与 Batch 1–5 扩展生态已全部开发合入并完成真机闭环，当前无阻塞主线项，仅余少量工程小打磨与中远期可选探索。
 
-### P2 · 核心扩展生态按需维护
-- [ ] **按需手动构建上游更新核心**：`mgba`、`dosbox_pure`、`fake08`、`scummvm`（eMMC 已自带较新 64 位且已直连默认）已在 `FluxOS-Extensions` 保留构建配方，通过 `workflow_dispatch` 按需触发；`desmume`（eMMC 为 32 位）按需决定是否补 64 位。
-- [ ] **按需安装工具类 `.fxp` 扩展体系（SaveDeck / LinkSlot 等同步适配器）**：后续各类第三方存档同步桥接工具均设计为可按需安装的 `.fxp` 扩展包，避免持续膨胀 `FluxUI` 核心二进制。
-- [ ] **Batch 2 · Web 端多平台 `.zip` 整合包直传导入**：重构天马 G / ES-DE 整合包导入，支持电脑端直接上传 `.zip`、自动识别包内多平台目录并支持一键勾选多个或全部平台批量导入（替代手动输入掌机目录路径）。
+### P2 · 工程小项收口与可选底层增强
+- [ ] **Run #755 观察小项收口**：CI 产物 `fluxos-pocket-ais-uboot-boot` 附带独立 4 MiB `uboot.img`（免手工从 16 MiB blob 提取）；`FluxUI` Web 根路径 `/` 补齐 `HEAD` 响应（`tiny-http` 目前对 `HEAD /` 返回 `404`）。
+- [ ] **可选底层增强：`CONFIG_WATCHDOG_SYSFS` 与 SPL Falcon Mode**：如需在用户态读取 `/sys/class/watchdog/watchdog0/{identity,timeout}` 可在下次内核改动时顺带打开 `CONFIG_WATCHDOG_SYSFS=y`；SPL Falcon Mode 按需评估。
 
-### P3 · 中远期加分项
-- [ ] **（硬件/BL31 阻塞）RK3562 `2.16 / 2.21 GHz` 超频解锁**：`FluxUI` PR #210 已隐藏超频入口并保持 `2.016 GHz`（满频）上限（底层代码保留），待未来出现支持 `>2.016 GHz` 的 RK3562 BL31 固件或内核直写 CRU 时钟驱动后再开放。
+### P3 · 中远期探索 / 硬件受限项
+- [ ] **冷启动下一阶段深挖（可选）**：Batch 1+2 已将冷启动从 `2.47s` 压至 **`1.82s`**（Pre-Linux `0.95s`、`FluxUI uptime_ui=2220ms`、`wp=3ms`）；若需进一步冲击 `1.5s`，剩余可挖空间在 `sdl_open`（`dlopen`）与 SPL Falcon Mode。
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
-- [ ] **冷启动 U-Boot / 内核 / FluxUI 深挖（进行中）**：5 分区裸 `boot_fit` 稳态冷启已达 `1.28–1.31s` / 整机进菜单 `2.47s`；Run #709 日志进一步定位到 `FluxUI` 启动态默认动态着色器开启时仍同步解码未用静态壁纸（`wp=1192ms`，并与 `preupload=1452ms` 争抢 4 核 A53），先由 `FluxUI` PR 跟进按需延迟壁纸解码，后续可继续压榨 `sdl_open`（`dlopen=560ms`）、`scan=327ms` 与内核挂载抖动。
+- [ ] **（硬件/BL31 阻塞）RK3562 `2.16 / 2.21 GHz` 超频解锁**：`FluxUI` PR #210 已隐藏超频入口并保持 `2.016 GHz`（满频）上限（底层代码保留），待未来出现支持 `>2.016 GHz` 的 RK3562 BL31 固件或内核直写 CRU 时钟驱动后再开放。
 
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #755（`39224991`）Batch 1 + Batch 2 冷启动提速（`2.47s → 1.82s`）与 RK817 实证批次（2027-01-02，T0/T1/T2/T4/T5 PASS，eMMC `0 0 0 0`）
+- [x] **Batch 1 + Batch 2 全链路冷启动优化实机验收 PASS（`-0.65s / -26.3%`）**（`FluxUI` PR #229 `1ff6507f` + `FluxOS` PR #278 `8bfce75c` + PR #279 `39224991` + PR #281 回执）：
+  - `FluxUI` 跳过非静态壁纸模式下的默认静态壁纸解码（`wp=3ms`），`uptime_ui` `2520ms → 2220ms`（`-300ms`），`first_render` `14ms → 11ms`；
+  - `usr-lib.sqfs` 改为 `-b 262144`（256 KiB LZ4-HC），`baseos-init` 移除 `mount_squashfs_loop()` 冗余 `LOOP_SET_STATUS64`；
+  - U-Boot 关闭 `CONFIG_SYS_MALLOC_CLEAR_ON_INIT`、优化 8/4 字节对齐 `memmove` 并透传 `fluxos.sd_phase=45`，Pre-Linux 降至 **`0.95s`**（原 `1.28–1.31s`）；
+  - 内核命中 `FluxOS: reused U-Boot SD tuned phase 45 (verified +/-15)`（SD 调优仅 `0.29ms`），`mmc_send_app_op_cond` 改为 4–5ms 轮询，SDIO Wi-Fi 延迟上电至 `3.72s`（`wlan0 UP,LOWER_UP`）；整机冷启 **`2.47s → 1.82s`**（热启最佳 `1.79s`），连续热重启稳定，eMMC 全程 `0 0 0 0`。
+- [x] **RK817 `SYS_CFG3 (0xF4)` 关机复位实证与清理**：Run #755 实机证实 `DEV_OFF` 关机后 RK817 硬件将 `0xF4` 复位回出厂 OTP 默认 `0x18`（`500ms`），已清理开机无效的 `short_press_power` 写入并转入 Out of Scope。
+
+### Run #739 / #745 + `FluxOS-Extensions` Batch 3–5 生态与 Web 管理台完结批次（2027-01-02，全项 PASS，eMMC `0 0 0 0`）
+- [x] **Web 端多平台 `.zip` & TF 卡目录整合包导入**（`FluxUI` PR #224 + `FluxOS` PR #274 回执）：统一多平台 `.zip` 直传与目录包导入，自动识别多平台并支持批量勾选导入，Run #739 实机验收 PASS。
+- [x] **按需安装工具类 `.fxp` 存档同步扩展体系（SaveDeck & GBAStation）**（`FluxUI` PR #226 + `FluxOS-Extensions` PR #4 + `FluxOS` PR #274 回执）：第三方存档同步适配器以 `.fxp` 按需安装运行，不膨胀 `FluxUI` 核心二进制，Run #739 实机验收 PASS。
+- [x] **Web BIOS 缺失扫描、统一上传与批量安装核心 + URL 安装器 / GitHub 镜像前缀**（`FluxUI` PR #222/#223/#227/#228 + `FluxOS` PR #275/#277 回执）：支持内置 + 扩展核心 BIOS 扫描、vfat `BIOS`/`Bios` 大小写无关匹配、统一上传与删除、批量核心安装、URL 直装与持久化 GitHub 镜像前缀、`HEAD /favicon.ico` 返回 `200 OK`，Run #739 / #745 实机全过。
+- [x] **`FluxOS-Extensions` Batch 3–5 全量核心扩展库与增量 `catalog.json` 发布**（`FluxOS-Extensions` PR #5/#6/#7）：主流与扩展经典核心扩充至 **46 个**（含增量 `catalog.json` 合并与 GitHub Release 自动发布）。
+- [x] **默认视觉/LED 体验定型与冷启前期优化**（`FluxUI` PR #220/#221/#223 + `FluxOS` PR #271/#272）：默认 Silk Waves 动态壁纸、摇杆 LED 默认最亮（4 级）+ 硬件呼吸、清除全新刷机/U-Boot 残留 `baseos` 字符串、ROM 库冷启快照缓存与后台刷新、`libmali`/`libSDL2` 预热。
 
 ### Run #709（`d6b2223e`）全仓 `baseos` → `fluxos` 命名重构 + U-Boot `boot_fit` 真解验收批次（2027-01-01，T1–T5 5/5 PASS，eMMC `0 0 0 0`）
 - [x] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（Pure OTA #2 零历史兼容软链）+ `bootm` 3 参数真解实机验收 PASS**（`FluxOS` PR #265–#269 `d6b2223e` + `FluxUI` PR #219 `b78ebe0a`）：
