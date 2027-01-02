@@ -16,6 +16,11 @@ EMMC_BOOT_MNT=/run/emmc-boot
 SYS_ROOT=/run/emmc-sys
 STATE_FILE=/run/emmc-bridge.state
 SD_ROOT=/mnt/sdcard
+PM_RUNTIME_SQFS="$SD_ROOT/Mods/portmaster-runtime/runtime.sqfs"
+if [ "${FLUXOS_PM_RUNTIME:-0}" = "1" ] && [ -f "$PM_RUNTIME_SQFS" ]; then
+	SYS_ROOT=/run/pm-runtime
+	STATE_FILE=/run/pm-runtime.state
+fi
 LOCK_DIR=/run/emmc-bridge.lock
 LOCK_HELD=0
 
@@ -104,6 +109,15 @@ check_whitelist() {
 do_mount() {
 	if is_mounted "$SYS_ROOT"; then
 		return 0
+	fi
+	if [ "${FLUXOS_PM_RUNTIME:-0}" = "1" ] && [ -f "$PM_RUNTIME_SQFS" ]; then
+		mkdir -p "$SYS_ROOT"
+		if mount -t squashfs -o loop,ro,nodev,nosuid "$PM_RUNTIME_SQFS" "$SYS_ROOT" 2>/dev/null; then
+			echo "ready:$PM_RUNTIME_SQFS" > "$STATE_FILE"
+			return 0
+		fi
+		echo "mount_failed" > "$STATE_FILE"
+		return 1
 	fi
 	attempt=0
 	while [ "$attempt" -lt 6 ]; do
