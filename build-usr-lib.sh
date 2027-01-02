@@ -571,7 +571,7 @@ for _lib in \
 done
 echo "Packing $OUT_SQFS (uncompressed $(du -sh "$STAGE" | cut -f1), $(wc -l < "$SORT_FILE") boot-sorted libs)..."
 mksquashfs "$STAGE" "$OUT_SQFS.tmp" \
-  -comp lz4 -Xhc -sort "$SORT_FILE" -noappend -all-root -no-progress >/dev/null
+  -comp lz4 -Xhc -b 262144 -sort "$SORT_FILE" -noappend -all-root -no-progress >/dev/null
 mv "$OUT_SQFS.tmp" "$OUT_SQFS"
 
 SQFS_MB="$(du -m "$OUT_SQFS" | cut -f1)"
