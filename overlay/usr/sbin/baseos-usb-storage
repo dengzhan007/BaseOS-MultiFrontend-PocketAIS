@@ -89,7 +89,7 @@ do_should_enter() {
   if [ -f "$NEXT_BOOT_FLAG" ]; then
     return 0
   fi
-  if [ -r "$CMDLINE_FILE" ] && grep -qw 'baseos.usb_storage=1' "$CMDLINE_FILE" 2>/dev/null; then
+  if [ -r "$CMDLINE_FILE" ] && grep -Eq '(^|[[:space:]])(fluxos|baseos)\.usb_storage=1([[:space:]]|$)' "$CMDLINE_FILE" 2>/dev/null; then
     return 0
   fi
   if home_key_held_sysfs; then
