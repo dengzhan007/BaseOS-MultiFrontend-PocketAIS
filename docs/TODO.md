@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #783（`5e28c8b5` slot `A` `committed`，DWC3/FFS 关机死锁根治 + `dw_wdt` 5.6s 实机 5/5 PASS）+ `dengzhan007/FluxUI` PR #235（`24c0f8b5`，512M 流式 OTA + Web `.aisupd` 上传 + 边缘贴边翻页/循环瞬跳光标）+ `dengzhan007/FluxOS-Extensions` PR #7（Batch 1–5 共 46 核心 + SaveDeck/GBAStation 同步扩展）
+- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #786（`5f8a7b34`，含 Run #783 内核/脚本 5/5 PASS + U-Boot Run #148 插线看门狗 `fast_skip:49168` 3/3 PASS）+ `dengzhan007/FluxUI` PR #235（`24c0f8b5`，512M 流式 OTA + Web `.aisupd` 上传 + 边缘贴边翻页/循环瞬跳光标）+ `dengzhan007/FluxOS-Extensions` PR #7（Batch 1–5 共 46 核心 + SaveDeck/GBAStation 同步扩展）
 - **汇总报告与交接**：详见 [`docs/HANDOFF.md`](HANDOFF.md)（最新 Run #755 验收交接单与回执）、[`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已全量移除）、**RK817 关机态（`DEV_OFF`）100ms 短按开机**（Run #755 真机实证 `SYS_CFG3 (0xF4)` bit 7 在 `DEV_OFF` 后由硬件复位回出厂不可改写 OTP 默认 `0x18` = `500ms`，仅 S3 待机支持短按唤醒）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -14,7 +14,6 @@
 
 ## 🟡 已做但未验收（已合入或 PR 待合入，待下一轮刷机联合复验）
 
-- [ ] **U-Boot 插线 `dw_wdt` 复位自动跳过关机充电（已合入，待下次刷 `uboot.img` 复验）**：`0011-pocket-ais-fast-charge-skip.patch` 将 RK817 `on_src=0x10`（硬件/看门狗复位）纳入 `fast_skip`（保留 `0x40` 关机插线充电），刷入新版 `uboot.img` 后插线触发看门狗复位将直接拉起 FluxOS 而不再停留充电屏。
 - [ ] **按住 Back 键进 eMMC 双系统复核（人工，可选）**：软重启 10/10 自动化压测（含 #7 相位重调恢复）与物理断电冷开机均已通过（见 `docs/HANDOFF.md` 11.3–11.4），仅保留按住 Back 键主动进 eMMC 双系统抽测。
 
 ---
@@ -35,11 +34,12 @@
 
 ## ✅ 已做且已实机验收（已完成归档）
 
-### Run #783（`5e28c8b5`）RK3562 `adb reboot` 红灯黑屏根治 + `dw_wdt` 5.6s 实机验收批次（2027-01-02，T0–T4 5/5 PASS，eMMC `0 0 0 0`）
+### Run #783 / #786 + U-Boot #148（`5f8a7b34`）RK3562 `adb reboot` 红灯黑屏根治 + `dw_wdt` 5.6s 免按键自愈验收批次（2027-01-02，全项 PASS，eMMC `0 0 0 0`）
 - [x] **插线 `adb reboot` DWC3/FunctionFS 关机死锁根治与 `dw_wdt` 5.6s 硬件复位实机验收 PASS**（`FluxOS` PR #286 `5e28c8b5`，T0–T4 5/5 PASS）：
   - 根因定位：`dwc3_of_simple_shutdown()` 在 `ewdbd` 仍持 `/dev/usb-ffs/adb/ep*` 时强拆 DWC3 触发死锁，且 `dw_wdt` 默认 30s 在 24 MHz 下实际超时 44.74s。
   - 修复落地：内核 `0013-pocket-ais-dwc3-no-shutdown-depopulate.patch` 跳过关机 `of_platform_depopulate()`、`power-quiesce.sh` 在 `reboot -f` 前先 `killall -KILL ewdbd` + `soft_connect` 断开、DTB `watchdog@ffa60000` 写入 `timeout-sec = <5>;`（24 MHz 实测 **5.599s** 精准触发 CRU 全局复位）。
   - 实机数据：OTA `B → A` 一次通过；**10/10 连续插线 `adb reboot` 全过**（断连 `1.76–2.20s` 均值 `1.94s`，重连 `9.83–12.06s` 均值 `10.63s`，0 次红灯黑屏，`fluxos-boot.log` 启动 `2.03–3.09s`）；eMMC `/sys/block/mmcblk0/stat` 全程严格 `0 0 0 0`。
+- [x] **U-Boot 插线 `dw_wdt` 复位免按键自动越过关机充电实机验收 PASS**（`FluxOS` PR #287 `5f8a7b34`，U-Boot Run #148，T0–T2 3/3 PASS）：`0011-pocket-ais-fast-charge-skip.patch` 将 RK817 `on_src=0x10`（硬件/看门狗复位）纳入 `fast_skip`（保留 `0x40` 关机插线充电）；实机刷入 `/dev/mmcblk1`（`seek=64`，回读 SHA-256 `3d967de0...35eb` 100% 一致）后，插线 `printf '1' > /dev/watchdog0` **5.63s** 硬件复位、免按键 **8.29s** 自动重连进 FluxUI，cmdline 命中 `fast_skip:49168`（`0xC010`、`display:-19`），四检查点 eMMC 写计数严格 `0 0 0 0`。
 
 ### Run #755（`39224991`）Batch 1 + Batch 2 冷启动提速（`2.47s → 1.82s`）与 RK817 实证批次（2027-01-02，T0/T1/T2/T4/T5 PASS，eMMC `0 0 0 0`）
 - [x] **Batch 1 + Batch 2 全链路冷启动优化实机验收 PASS（`-0.65s / -26.3%`）**（`FluxUI` PR #229 `1ff6507f` + `FluxOS` PR #278 `8bfce75c` + PR #279 `39224991` + PR #281 回执）：
