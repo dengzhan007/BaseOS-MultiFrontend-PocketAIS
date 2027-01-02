@@ -8,11 +8,14 @@
  * Registers (Rockchip RK817):
  *   0x99  POWER_EN_SAVE0  (clear to 0x00 so reboot notifier does not auto-boot)
  *   0xa4  POWER_EN_SAVE1  (clear to 0x00)
- *   0xf4  SYS_CFG3        (bit 0 = DEV_OFF; setting bit 0 cuts power cleanly)
+ *   0xf4  SYS_CFG3        (bit 7 = PWRON_ON_TIME: 0=500ms, 1=100ms;
+ *                          bit 0 = DEV_OFF: setting bit 0 cuts power cleanly)
  *
  * Usage:
  *   baseos-rk817-pmic [--clear-only]   Clear POWER_EN_SAVE0/1
  *   baseos-rk817-pmic --poweroff       Clear POWER_EN_SAVE0/1, sync, assert DEV_OFF
+ *   baseos-rk817-pmic --short-press    Set PWRON_ON_TIME=1 (100 ms power-on hold)
+ *   baseos-rk817-pmic --long-press     Set PWRON_ON_TIME=0 (500 ms power-on hold)
  *   baseos-rk817-pmic --status         Print current 0x99, 0xa4, 0xf4 values
  */
 
@@ -34,7 +37,8 @@
 #define RK817_REG_SAVE0       0x99
 #define RK817_REG_SAVE1       0xa4
 #define RK817_REG_SYS_CFG3    0xf4
-#define RK817_DEV_OFF_BIT     0x01
+#define RK817_DEV_OFF_BIT        0x01
+#define RK817_PWRON_ON_TIME_BIT  0x80
 
 static void log_kmsg(const char *fmt, ...) {
 	char buf[256];
@@ -101,19 +105,75 @@ static int open_rk817(void) {
 	return fd;
 }
 
+static int set_pwron_on_time(int fd, int short_press) {
+	uint8_t cur = 0;
+	if (smbus_read_byte_data(fd, RK817_REG_SYS_CFG3, &cur) < 0) {
+		int err = errno;
+		fprintf(stderr, "fluxos-rk817-pmic: read 0xf4 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic read 0xf4 failed: %s\n", strerror(err));
+		return 1;
+	}
+
+	/* Never assert DEV_OFF (bit 0) during PWRON_ON_TIME updates, and skip
+	 * writing 0xF4 when bit 7 already matches (RK817B forbids consecutive
+	 * writes to SYS_CFG3). */
+	uint8_t safe_cur = (uint8_t)(cur & ~RK817_DEV_OFF_BIT);
+	uint8_t next = short_press
+		? (uint8_t)(safe_cur | RK817_PWRON_ON_TIME_BIT)
+		: (uint8_t)(safe_cur & ~RK817_PWRON_ON_TIME_BIT);
+
+	const char *mode_str = short_press ? "100ms" : "500ms";
+	if (next == safe_cur) {
+		log_kmsg("fluxos: rk817-pmic pwron_on_time already %s (0xf4=0x%02x)\n",
+		         mode_str, cur);
+		return 0;
+	}
+
+	if (smbus_write_byte_data(fd, RK817_REG_SYS_CFG3, next) < 0) {
+		int err = errno;
+		fprintf(stderr, "fluxos-rk817-pmic: write 0xf4 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic write 0xf4 failed: %s\n", strerror(err));
+		return 1;
+	}
+
+	uint8_t rb = 0;
+	if (smbus_read_byte_data(fd, RK817_REG_SYS_CFG3, &rb) < 0) {
+		int err = errno;
+		fprintf(stderr, "fluxos-rk817-pmic: verify 0xf4 failed: %s\n", strerror(err));
+		log_kmsg("fluxos: rk817-pmic verify 0xf4 failed: %s\n", strerror(err));
+		return 1;
+	}
+	if ((rb & RK817_PWRON_ON_TIME_BIT) != (next & RK817_PWRON_ON_TIME_BIT)) {
+		fprintf(stderr, "fluxos-rk817-pmic: 0xf4 mismatch (wrote 0x%02x, read 0x%02x)\n",
+		        next, rb);
+		log_kmsg("fluxos: rk817-pmic 0xf4 mismatch (wrote 0x%02x, read 0x%02x)\n",
+		         next, rb);
+		return 1;
+	}
+	log_kmsg("fluxos: rk817-pmic set pwron_on_time=%s (0xf4: 0x%02x -> 0x%02x)\n",
+	         mode_str, cur, rb);
+	return 0;
+}
+
 int main(int argc, char **argv) {
 	int do_poweroff = 0;
 	int do_status = 0;
+	int do_pwron_time = -1; /* 1 = 100ms (--short-press), 0 = 500ms (--long-press) */
 
 	if (argc >= 2) {
 		if (strcmp(argv[1], "--poweroff") == 0) {
 			do_poweroff = 1;
 		} else if (strcmp(argv[1], "--clear-only") == 0) {
 			do_poweroff = 0;
+		} else if (strcmp(argv[1], "--short-press") == 0) {
+			do_pwron_time = 1;
+		} else if (strcmp(argv[1], "--long-press") == 0) {
+			do_pwron_time = 0;
 		} else if (strcmp(argv[1], "--status") == 0) {
 			do_status = 1;
 		} else if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0) {
-			fprintf(stderr, "usage: baseos-rk817-pmic [--clear-only|--poweroff|--status]\n");
+			fprintf(stderr,
+			        "usage: baseos-rk817-pmic [--clear-only|--poweroff|--short-press|--long-press|--status]\n");
 			return 0;
 		} else {
 			fprintf(stderr, "baseos-rk817-pmic: unknown option: %s\n", argv[1]);
@@ -134,9 +194,16 @@ int main(int argc, char **argv) {
 			close(fd);
 			return 1;
 		}
-		printf("save0=0x%02x save1=0x%02x sys_cfg3=0x%02x\n", s0, s1, cfg3);
+		printf("save0=0x%02x save1=0x%02x sys_cfg3=0x%02x pwron_on_time=%s\n",
+		       s0, s1, cfg3, (cfg3 & RK817_PWRON_ON_TIME_BIT) ? "100ms" : "500ms");
 		close(fd);
 		return 0;
+	}
+
+	if (do_pwron_time >= 0) {
+		int rc = set_pwron_on_time(fd, do_pwron_time);
+		close(fd);
+		return rc;
 	}
 
 	int rc = 0;

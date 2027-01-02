@@ -301,12 +301,9 @@ static bool mount_squashfs_loop(const char *img_path, const char *target)
 			int loop_fd = open(loop_dev, O_RDONLY | O_CLOEXEC);
 			if (loop_fd >= 0) {
 				if (ioctl(loop_fd, LOOP_SET_FD, img_fd) == 0) {
-					struct loop_info64 li;
-					memset(&li, 0, sizeof(li));
-					li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
-					strncpy((char *)li.lo_file_name, img_path, LO_NAME_SIZE - 1);
-					if (ioctl(loop_fd, LOOP_SET_STATUS64, &li) == 0 &&
-					    mount(loop_dev, target, "squashfs",
+					/* Skip redundant LOOP_SET_STATUS64: img_fd is O_RDONLY and
+					 * /usr/lib stays mounted until poweroff (saves ~50-60 ms). */
+					if (mount(loop_dev, target, "squashfs",
 						  MS_RDONLY | MS_NODEV | MS_NOSUID, NULL) == 0) {
 						ok = true;
 					} else {
@@ -450,6 +447,36 @@ static char *trim_ws_inplace(char *s)
 	return s;
 }
 
+static bool resolve_short_press_power(const char *flag_path, const char *run_conf_path)
+{
+	char buf[64];
+	if (flag_path && read_trimmed_file(flag_path, buf, sizeof(buf)) > 0) {
+		if (strcmp(buf, "1") == 0 || strcmp(buf, "true") == 0)
+			return true;
+		if (strcmp(buf, "0") == 0 || strcmp(buf, "false") == 0)
+			return false;
+	}
+	if (run_conf_path) {
+		FILE *f = fopen(run_conf_path, "r");
+		if (f) {
+			char line[256];
+			while (fgets(line, sizeof(line), f)) {
+				char *p = trim_ws_inplace(line);
+				if (strcmp(p, "short_press_power=false") == 0) {
+					fclose(f);
+					return false;
+				}
+				if (strcmp(p, "short_press_power=true") == 0) {
+					fclose(f);
+					return true;
+				}
+			}
+			fclose(f);
+		}
+	}
+	return true;
+}
+
 static void apply_baseos_config_fast_to(const char *cfg_path,
 					const char *release_path,
 					const char *shadow_default,
@@ -483,6 +510,7 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 	snprintf(name, sizeof(name), "%s", default_name);
 	bool mdns = true;
 	bool headphone_pop_fix = false;
+	bool short_press_power = true;
 
 	if (cfg_path && strcmp(cfg_path, "/dev/null") != 0) {
 		FILE *cf = fopen(cfg_path, "r");
@@ -511,6 +539,8 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 						snprintf(name, sizeof(name), "%s", val);
 				} else if (strcmp(key, "headphone_pop_fix") == 0) {
 					headphone_pop_fix = (strcmp(val, "true") == 0);
+				} else if (strcmp(key, "short_press_power") == 0) {
+					short_press_power = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
 				} else if (strcmp(key, "mdns") == 0) {
 					mdns = (strcmp(val, "false") != 0);
 				}
@@ -544,9 +574,10 @@ static void apply_baseos_config_fast_to(const char *cfg_path,
 
 	snprintf(path, sizeof(path), "%s/fluxos.conf", run_dir);
 	snprintf(content, sizeof(content),
-		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\n",
+		 "hostname=%s\nmdns=%s\nheadphone_pop_fix=%s\nshort_press_power=%s\n",
 		 name, mdns ? "true" : "false",
-		 headphone_pop_fix ? "true" : "false");
+		 headphone_pop_fix ? "true" : "false",
+		 short_press_power ? "true" : "false");
 	write_new_file(path, content, 0644);
 
 	char part_buf[64];
@@ -769,14 +800,23 @@ static void spawn_deferred_services(void)
 	}
 
 	/* Deferred hardware housekeeping (moved out of pre-first-frame spawn_hw_prep). */
-	const char *const pmic_argv[] = {
-		"/usr/sbin/fluxos-rk817-poweroff-prep", "--clear-only", NULL
-	};
 	const char *const fan_argv[] = {
 		"/usr/sbin/fluxos-fan", "apply", NULL
 	};
-	run_cmd(pmic_argv, false, false);
 	run_cmd(fan_argv, false, false);
+
+	const char *const pmic_argv[] = {
+		"/usr/sbin/fluxos-rk817-poweroff-prep", "--clear-only", NULL
+	};
+	run_cmd(pmic_argv, false, true);
+
+	bool short_press = resolve_short_press_power("/data/short-press-power", "/run/fluxos.conf");
+	const char *const pwron_argv[] = {
+		"/usr/sbin/fluxos-rk817-poweroff-prep",
+		short_press ? "--short-press" : "--long-press",
+		NULL
+	};
+	run_cmd(pwron_argv, false, true);
 
 	/* Setup 512 MiB LZ4 ZRAM after first frame so mkswap never competes with boot. */
 	if (access("/sys/block/zram0/comp_algorithm", F_OK) == 0) {
@@ -940,6 +980,7 @@ static int run_self_test(void)
 		       "hostname = my-ais # inline comment\n"
 		       "mdns = false\n"
 		       "headphone_pop_fix = true\n"
+		       "short_press_power = true\n"
 		       "frontend_id = fluxui--pocket-ais\n"
 		       "selector_key = L1,R2,START\n",
 		       0644);
@@ -956,10 +997,36 @@ static int run_self_test(void)
 	snprintf(out_path, sizeof(out_path), "%s/fluxos.conf", run_dir);
 	if (read_trimmed_file(out_path, out_buf, sizeof(out_buf)) <= 0 ||
 	    strcmp(out_buf,
-		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true") != 0) {
+		   "hostname=my-ais\nmdns=false\nheadphone_pop_fix=true\nshort_press_power=true") != 0) {
 		fprintf(stderr, "FAIL: fluxos.conf output mismatch:\n%s\n", out_buf);
 		return 1;
 	}
+
+	/* 7b. short_press_power resolver (default true + conf false + flag override) */
+	{
+		char flag_path[512];
+		snprintf(flag_path, sizeof(flag_path), "%s/short-press-power", dir);
+		if (!resolve_short_press_power(flag_path, "/nonexistent")) {
+			fprintf(stderr, "FAIL: resolve_short_press_power should default to true\n");
+			return 1;
+		}
+		if (!resolve_short_press_power(flag_path, out_path)) {
+			fprintf(stderr, "FAIL: resolve_short_press_power should honor fluxos.conf=true\n");
+			return 1;
+		}
+		write_new_file(flag_path, "0\n", 0644);
+		if (resolve_short_press_power(flag_path, out_path)) {
+			fprintf(stderr, "FAIL: resolve_short_press_power flag=0 should override conf\n");
+			return 1;
+		}
+		write_new_file(flag_path, "1\n", 0644);
+		if (!resolve_short_press_power(flag_path, "/nonexistent")) {
+			fprintf(stderr, "FAIL: resolve_short_press_power flag=1 should enable\n");
+			return 1;
+		}
+		unlink(flag_path);
+	}
+
 	unlink(out_path);
 	snprintf(out_path, sizeof(out_path), "%s/hostname", run_dir);
 	unlink(out_path);
