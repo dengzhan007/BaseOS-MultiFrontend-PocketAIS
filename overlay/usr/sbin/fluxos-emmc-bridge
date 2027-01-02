@@ -16,6 +16,11 @@ EMMC_BOOT_MNT=/run/emmc-boot
 SYS_ROOT=/run/emmc-sys
 STATE_FILE=/run/emmc-bridge.state
 SD_ROOT=/mnt/sdcard
+PM_RUNTIME_SQFS="$SD_ROOT/Mods/portmaster-runtime/runtime.sqfs"
+if [ "${FLUXOS_PM_RUNTIME:-0}" = "1" ] && [ -f "$PM_RUNTIME_SQFS" ]; then
+	SYS_ROOT=/run/pm-runtime
+	STATE_FILE=/run/pm-runtime.state
+fi
 LOCK_DIR=/run/emmc-bridge.lock
 LOCK_HELD=0
 
@@ -105,6 +110,15 @@ do_mount() {
 	if is_mounted "$SYS_ROOT"; then
 		return 0
 	fi
+	if [ "${FLUXOS_PM_RUNTIME:-0}" = "1" ] && [ -f "$PM_RUNTIME_SQFS" ]; then
+		mkdir -p "$SYS_ROOT"
+		if mount -t squashfs -o loop,ro,nodev,nosuid "$PM_RUNTIME_SQFS" "$SYS_ROOT" 2>/dev/null; then
+			echo "ready:$PM_RUNTIME_SQFS" > "$STATE_FILE"
+			return 0
+		fi
+		echo "mount_failed" > "$STATE_FILE"
+		return 1
+	fi
 	attempt=0
 	while [ "$attempt" -lt 6 ]; do
 		if is_mounted "$SYS_ROOT"; then
@@ -137,15 +151,36 @@ do_mount() {
 }
 
 bind_runtime_dirs() {
+	# Ensure /dev/fd and stdio symlinks exist on devtmpfs so bash process substitution (< <(...))
+	# works inside both host and eMMC chroot (required by PortMaster pm_launch.txt).
+	[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd 2>/dev/null || :
+	[ -e /dev/stdin ] || ln -s /proc/self/fd/0 /dev/stdin 2>/dev/null || :
+	[ -e /dev/stdout ] || ln -s /proc/self/fd/1 /dev/stdout 2>/dev/null || :
+	[ -e /dev/stderr ] || ln -s /proc/self/fd/2 /dev/stderr 2>/dev/null || :
 	for d in dev proc sys run tmp; do
 		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
 		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
 	done
+	# Expose read-only eMMC boot partition at /flash so /etc/os-release -> /flash/os-release resolves.
+	if is_mounted "$EMMC_BOOT_MNT" && [ -d "$SYS_ROOT/flash" ]; then
+		is_mounted "$SYS_ROOT/flash" || mount --bind "$EMMC_BOOT_MNT" "$SYS_ROOT/flash" 2>/dev/null || :
+	fi
 	# Redirect writable storage, ROMs, BIOS, Ports, Saves, Cheats, and Bezels to TF card (never eMMC).
 	roms_src="$SD_ROOT/Roms"
 	[ -d "$roms_src" ] || [ ! -d "$SD_ROOT/Games" ] || roms_src="$SD_ROOT/Games"
-	ports_src="$SD_ROOT/Roms/PORTS"
-	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/ports" ] || ports_src="$SD_ROOT/Roms/ports"
+	# Normalize uppercase Roms/PORTS (or mixed Roms/Ports) to lowercase Roms/ports on FAT32
+	# (mounted with iocharset=utf8,utf8) so chroot /roms/ports/PortMaster resolves reliably.
+	if [ ! -d "$SD_ROOT/Roms/ports" ]; then
+		for legacy_ports in "$SD_ROOT/Roms/PORTS" "$SD_ROOT/Roms/Ports"; do
+			if [ -d "$legacy_ports" ] && ! is_mounted "$SYS_ROOT/storage/roms/ports"; then
+				mv "$legacy_ports" "$SD_ROOT/Roms/.ports_case_tmp" 2>/dev/null \
+					&& mv "$SD_ROOT/Roms/.ports_case_tmp" "$SD_ROOT/Roms/ports" 2>/dev/null || :
+				break
+			fi
+		done
+	fi
+	ports_src="$SD_ROOT/Roms/ports"
+	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/PORTS" ] || ports_src="$SD_ROOT/Roms/PORTS"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Games/Ports" ] || ports_src="$SD_ROOT/Games/Ports"
 	bios_src="$SD_ROOT/BIOS"
 	[ -d "$bios_src" ] || [ ! -d "$SD_ROOT/Bios" ] || bios_src="$SD_ROOT/Bios"
@@ -168,7 +203,7 @@ do_unmount() {
 	for m in "$SYS_ROOT/storage/roms/ports" "$SYS_ROOT/storage/roms/bios" \
 	         "$SYS_ROOT/storage/roms" "$SYS_ROOT/storage/saves" \
 	         "$SYS_ROOT/storage/cheats" "$SYS_ROOT/storage/bezels" "$SYS_ROOT/storage" \
-	         "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
+	         "$SYS_ROOT/flash" "$SYS_ROOT/tmp" "$SYS_ROOT/run" "$SYS_ROOT/sys" "$SYS_ROOT/proc" "$SYS_ROOT/dev" \
 	         "$SYS_ROOT" "$EMMC_BOOT_MNT"; do
 		is_mounted "$m" && umount -l "$m" 2>/dev/null || :
 	done
@@ -191,7 +226,7 @@ case "${1:-}" in
 		do_mount && bind_runtime_dirs || exit 1
 		release_lock
 		trap - EXIT INT TERM
-		exec env \
+		exec env -u LD_PRELOAD \
 			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" \
 			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" \
 			HOME=/storage \
