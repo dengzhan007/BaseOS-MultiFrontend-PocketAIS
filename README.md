@@ -1,33 +1,92 @@
 # FluxOS
 
-面向 **AISLPC Pocket AIS（Rockchip RK3562 / 4.5" 1024×768 / 2GB RAM）** 的一体化掌机操作系统，内置自研 Rust 前端 [**FluxUI**](https://github.com/dengzhan007/FluxUI)（演进自原 [dengzhan007/BaseOS-MultiFrontend](https://github.com/dengzhan007/BaseOS-MultiFrontend) 项目）。
+专为 **Pocket AIS（Rockchip RK3562 / 4× Cortex-A53 / 2GB RAM / Mali-G52 / 4.5" 1024×768 4:3）** 打造的极速、轻量化、不可变 TF 卡掌机操作系统。
 
-## 核心定位与发布分层
+> **生态三仓联动**
+> - **系统底座**（本仓）：[`dengzhan007/FluxOS`](https://github.com/dengzhan007/FluxOS) — 自编译 U-Boot、裁剪版 Linux 5.10.226 内核、静态 C init/守护进程、5 分区裸 `boot_fit` A/B OTA 与 eMMC 零写入保护
+> - **掌机前端与 Web 管理台**：[`dengzhan007/FluxUI`](https://github.com/dengzhan007/FluxUI) — Rust KMSDRM/GLES2 60 FPS 前端、内置 `flux-libretro` 运行器与 `:8080` Web 管理台
+> - **按需核心与扩展商店**：[`dengzhan007/FluxOS-Extensions`](https://github.com/dengzhan007/FluxOS-Extensions) — 46 个 aarch64 `.fxp` 模拟核心 + SaveDeck / GBAStation 存档同步扩展
 
-开发测试阶段同时验证标准版与极速模式，正式发布拆分为两档产物：
+---
 
-1. **标准版（纯 TF 卡镜像 `.img.zip` + 无损 A/B 升级包 `.aisupd`）**
-   - 不改动内置 4GB eMMC，刷入 TF 卡即用；为兼容旧版镜像与升级链路，保留 `BASEOS_BOOT` / `BASEOS-AIS` 分区卷标及 `/etc/baseos-release` 中的 `BASEOS_*` 兼容字段。
-   - **默认直接进入 TF 卡 FluxOS（内置 FluxUI）**；开机按住 **Back 键（`GPIO2_A0`）** 直接切换启动 eMMC 内的原版系统。
-   - **eMMC Runtime Bridge**：首帧后按需以**只读（`ro`）**方式挂载 eMMC 中的原版 AISOS / AisRock / AURKNIX `SYSTEM` 镜像，通过轻量 `chroot` 无缝运行 **PortMaster（PORTS）**、官方核心与 `retrohandle_toolchain` 原生软件，存档与配置全部重定向到 TF 卡当前 Profile 隔离目录。
-2. **极速扩展包（可选 eMMC 开源 SPL 加速包）**
-   - 启用 Rockchip `CONFIG_SPL_KERNEL_BOOT`（Falcon Mode）跳过 U-Boot Proper，逼近 H700 4 秒级冷启；按住 Back 键或关机充电时由 SPL 自动回退 U-Boot。
-   - 配套原厂 eMMC loader 自动备份、一键还原与 RKDevTool 救砖说明。
+## 核心特性
 
-## 目录结构
+- **1.82s 冷启动直达菜单**：自编译 U-Boot 裸读 `p5 boot_fit` + 透传 SD 调谐相位（`fluxos.sd_phase`）+ 裁剪版 Linux 5.10.226 内核 + 静态 C `baseos-init` + 延迟 SDIO Wi-Fi 上电，冷启动进入主界面仅需 **1.82s**（热重启最佳 **1.79s**）。
+- **板载 eMMC 绝对零写入**：只读挂载板载 eMMC 桥接游戏核心与固件（严格 `ro,noload`），所有工具（`gptgrow` / `gptslot` / `fluxos-update`）在代码级硬拒绝写入 `/dev/mmcblk0*`，全程保持 `/sys/block/mmcblk0/stat` 写计数为 **`0 0 0 0`**，绝不破坏原厂系统。
+- **单卡双系统无损切换**：默认从 TF 卡进入 FluxOS；开机时按住 **Back 键**（或拔出 TF 卡）即可直接进入板载 eMMC 原厂系统，并支持安装 TF 卡游戏库/遮罩兼容挂钩实现双系统共用 ROM。
+- **5 分区裸 `boot_fit` + A/B 原子 OTA（`.aisupd`）**：升级过程完全不写入 FAT32 启动分区（零 FAT32 损坏风险），支持 A/B 槽位自动校验、首次启动健康提交与失败自动回滚，并配合 RK3562 `dw_wdt` 硬件看门狗防止重启卡死。
+- **深度硬件调优与低功耗休眠**：
+  - **S3 深度休眠**：离电 4 小时+ 待机耗电仅 `0–2%`，电源键瞬时唤醒且 Wi-Fi 自动重连。
+  - **零爆音双通道音频（`fluxos-rk817-audio`）**：外放与 3.5mm 耳机独立记忆音量，`<5ms` DAC 快路径消除插拔爆音与切换断音。
+  - **精细化显示与灯效**：`fluxos_panel` VPLL 实时刷新率控制（`55–60.5 Hz` 安全区间）、`fluxos-ledd` 摇杆 RGB 硬件呼吸灯与电量指示、DMC `798 MHz` 锁频防菜单抖动。
+  - **多模式 USB-C**：支持 ADB 调试与独占式 USB 大容量存储（UMS）模式（开机按住 HOME 键或菜单一键切换）。
+
+---
+
+## 5 分区 GPT 布局
+
+| 分区 | 标签 (`PARTLABEL`) | 文件系统 | 大小 | 用途 |
+| --- | --- | --- | --- | --- |
+| `p1` | `FLUXOS_BOOT` | FAT32（静态只读） | 64 MiB | 启动资源、开机 Logo、充电图标与应急 `extlinux` 回退 |
+| `p2` | `FLUXOS_ROOTA` | SquashFS (LZ4) | 256 MiB | A 槽只读根文件系统（含 `/opt/fluxui` 与 `usr-lib.sqfs`） |
+| `p3` | `FLUXOS_ROOTB` | SquashFS (LZ4) | 256 MiB | B 槽只读根文件系统（A/B OTA 镜像槽） |
+| `p4` | `FLUXOS_DATA` | FAT32（首次自动扩容） | 剩余全部空间 | 用户数据：`Roms/`、`Saves/`、`Bios/`、`Bezels/`、`Themes/`、`Extensions/`、`FluxOS/` |
+| `p5` | `FLUXOS_BOOTFIT` | Raw FIT（A/B 双槽） | 64 MiB（32 MiB × 2） | 裸内核 + DTB FIT 镜像，U-Boot `blk_dread` 直读，OTA 零 FAT32 写入 |
+
+---
+
+## 快速开始
+
+### 1. 首次刷机（全量镜像）
+1. 在 GitHub Actions（`Build Pocket AIS (RK3562)`）或 Releases 下载最新 `fluxos-pocket-ais-*.img.zip` 并解压得到 `.img`。
+2. 使用 **balenaEtcher**、**Rufus** 或 `dd` 将镜像写入一张独立的 TF 卡（不会触碰掌机内置 eMMC）。
+3. 插入 Pocket AIS 开机，首次启动会自动将 `p4 (FLUXOS_DATA)` 扩容至 TF 卡全部剩余空间并直接进入 FluxUI。
+
+### 2. 无损在线升级（`.aisupd` OTA）
+- **Web 管理台（推荐）**：连接 Wi-Fi 后在电脑/手机浏览器打开 `http://<掌机IP>:8080`，进入「系统维护 → 固件升级」上传 `.aisupd` 包，一键自动写入非活动槽并重启切换。
+- **ADB 命令行**：
+  ```sh
+  adb push fluxos-pocket-ais-*.aisupd /tmp/update.aisupd
+  adb shell fluxos-update apply /tmp/update.aisupd
+  ```
+
+---
+
+## CI 产物说明
+
+每次 `Build Pocket AIS (RK3562)` 工作流成功构建后产出三组构件：
+
+| 产物名称 | 核心内容 | 适用场景 |
+| --- | --- | --- |
+| `fluxos-pocket-ais-image-*` | 全量 TF 卡镜像 `fluxos-pocket-ais-*.img.zip` + `SHA256SUMS` | 新卡首次烧录 |
+| `fluxos-pocket-ais-update-*` | 增量/全槽 OTA 包 `fluxos-pocket-ais-*.aisupd` + `SHA256SUMS` | 日常无损 A/B 升级 |
+| `fluxos-pocket-ais-uboot-boot-*` | `rk3562-uboot-16m.bin`、独立 4 MiB `uboot.img`、`boot.fit`、内核、DTB 与 `.ko` 模块 | U-Boot 单刷与底层调试 |
+
+---
+
+## 仓库目录结构
 
 ```text
-boot/                  extlinux 启动配置模板与 DTB/Kernel 放置规范
-docs/                  移植清单、RK3562 分区与启动链文档、eMMC 桥接设计
-overlay/               BusyBox 根文件系统覆盖层（rcS / rcK / baseos-* 工具）
-src/                   C 语言原生组件（控制中心、开机动画、输入适配头文件）
-tools/                 镜像构建、GPT A/B 工具与真机信息采集脚本
-uboot/                 RK3562 开源 U-Boot（双系统按键切 eMMC + 可选 SPL 极速模式）说明
+FluxOS/
+├── boot/           # extlinux 配置与 FIT 描述模板
+├── kernel/         # Linux 5.10.226 裁剪配置、设备树与内核补丁
+├── uboot/          # RK3562 U-Boot 补丁集（裸 boot_fit、SD 相位透传、Back 键双系统、UMS）
+├── overlay/        # 根文件系统覆盖层（/etc/init.d、fluxos-* 工具、音频/网络/电源脚本）
+├── src/            # 静态 C 核心组件（baseos-init、fluxos-ledd、adbd 补丁等）
+├── tools/          # 离线打包与安全工具（mkgpt.py、gptslot.c、gptgrow.c、mkupdate.py）
+├── docs/           # 架构、验收交接单与唯一待办清单（SSOT）
+└── build-all.sh    # 一键构建全量镜像与 .aisupd 升级包
 ```
 
-## 文档入口
+---
 
-- [移植清单与里程碑（PORTING-CHECKLIST.md）](docs/PORTING-CHECKLIST.md)
-- [RK3562 启动链与单卡 A/B 分区布局](docs/00-rk3562-boot-and-partitions.md)
-- [eMMC 官方系统只读复用桥接设计（PORTS / 核心 / Toolchain）](docs/01-emmc-runtime-bridge.md)
-- [U-Boot 双系统按键与 SPL 极速模式说明](uboot/README.md)
+## 项目文档与协作规范
+
+- **唯一待办清单（SSOT）**：[`docs/TODO.md`](docs/TODO.md)（`FluxOS` 与 `FluxUI` 双仓所有任务与验收状态的唯一事实源）
+- **最新实机验收交接**：[`docs/HANDOFF.md`](docs/HANDOFF.md)
+- **功能演进与复盘**：[`docs/COMPLETION_REPORT_2026-12-31.md`](docs/COMPLETION_REPORT_2026-12-31.md)
+
+## 致谢
+
+- 架构灵感与底座参考：[pvaibhav/BaseOS](https://github.com/pvaibhav/BaseOS)
+- RK3562 U-Boot 与内核源码上游：[lcdyk0517/rk-u-boot](https://github.com/lcdyk0517/rk-u-boot)
