@@ -78,15 +78,15 @@ echo "$out_tc" | grep -qx "RETROHANDLE_DEVICE=pocket-ais"
 
 echo "=== ALL OFFLINE RUNTIME TESTS PASSED ==="
 
-echo "=== 4. Verify BASEOS-AIS label consistency & strict matching ==="
-grep -q '"BASEOS-AIS"' "$HERE/tools/mkgpt.py"
-grep -q 'mkfs.vfat -F 32 -n BASEOS-AIS ' "$HERE/build-image.sh"
-grep -q 'BASEOS_LABEL="BASEOS-AIS"' "$HERE/tools/emmc-rocknix-autostart.sh"
+echo "=== 4. Verify FLUXOS-AIS label consistency & strict matching ==="
+grep -q '"FLUXOS-AIS"' "$HERE/tools/mkgpt.py"
+grep -q 'mkfs.vfat -F 32 -n FLUXOS-AIS ' "$HERE/build-image.sh"
+grep -q 'FLUXOS_LABEL="FLUXOS-AIS"' "$HERE/tools/emmc-rocknix-autostart.sh"
 if grep -q '/dev/mmcblk1p4' "$HERE/tools/emmc-rocknix-autostart.sh"; then
   echo "emmc-rocknix-autostart.sh must not fall back to generic /dev/mmcblk1p4" >&2
   exit 1
 fi
-echo "BASEOS-AIS label consistency OK"
+echo "FLUXOS-AIS label consistency OK"
 
 echo "=== 5. Verify baseos-emmc-roms-hook lifecycle (prompt / install / idempotent / uninstall) ==="
 HOOK="$HERE/overlay/usr/sbin/baseos-emmc-roms-hook"
@@ -147,8 +147,8 @@ chmod +x "$UMS"
 # Must accept TF card BASEOS-AIS partition
 out_ums="$("$UMS" --start --dry-run /dev/mmcblk1p4)"
 echo "$out_ums" | grep -qx "DEVICE=/dev/mmcblk1p4"
-# Must detect baseos.usb_storage=1 from cmdline
-printf 'root=/dev/mmcblk1p2 baseos.usb_storage=1 quiet\n' > "$TMP/fake-cmdline"
+# Must detect fluxos.usb_storage=1 (and legacy baseos.usb_storage=1) from cmdline
+printf 'root=/dev/mmcblk1p2 fluxos.usb_storage=1 quiet\n' > "$TMP/fake-cmdline"
 BASEOS_CMDLINE_FILE="$TMP/fake-cmdline" BASEOS_USB_NEXT_BOOT_FLAG="$TMP/no-flag" "$UMS" --should-enter
 # Must detect /data/usb-storage-next-boot flag
 printf 'root=/dev/mmcblk1p2 quiet\n' > "$TMP/fake-cmdline-normal"
