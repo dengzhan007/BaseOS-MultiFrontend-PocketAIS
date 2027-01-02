@@ -57,6 +57,13 @@ ln -sfn /mnt/sdcard "$STAGE/mnt/SDCARD"
 cp -a "$HERE/overlay/." "$STAGE/"
 [ ! -f "$STAGE/usr/sbin/baseos-migrate-bootfit" ] || chmod 0755 "$STAGE/usr/sbin/baseos-migrate-bootfit"
 
+# Pre-create runtime-writable /etc symlinks on the read-only rootfs so DNS (udhcpc
+# -> /run/resolv.conf), /etc/hosts, /etc/hostname, and /etc/mtab resolve immediately.
+ln -sfn /run/resolv.conf "$STAGE/etc/resolv.conf"
+ln -sfn /run/hosts "$STAGE/etc/hosts"
+ln -sfn /run/hostname "$STAGE/etc/hostname"
+ln -sfn /proc/mounts "$STAGE/etc/mtab"
+
 # Promote /usr/share/baseos -> /usr/share/fluxos and keep compat symlink for FluxUI/legacy callers.
 if [ -d "$STAGE/usr/share/baseos" ] && [ ! -L "$STAGE/usr/share/baseos" ]; then
   cp -a "$STAGE/usr/share/baseos/." "$STAGE/usr/share/fluxos/"
