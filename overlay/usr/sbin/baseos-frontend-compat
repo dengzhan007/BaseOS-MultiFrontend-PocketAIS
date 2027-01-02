@@ -271,10 +271,10 @@ launch_compat() {
         # Never expand a card-root zip through another frontend's active alias
         # symlink or bind mount at $lc_card/.system.
         if [ -L "$lc_card/.system" ] || grep -F -q " $lc_card/.system " /proc/mounts 2>/dev/null; then
-          echo "baseos: refusing to expand ${lc_zip##*/} over an active .system alias at $lc_card" >&2
+          echo "fluxos: refusing to expand ${lc_zip##*/} over an active .system alias at $lc_card" >&2
           return 126
         fi
-        echo "baseos: installing ${lc_zip##*/} at the card root (one-off)" >&2
+        echo "fluxos: installing ${lc_zip##*/} at the card root (one-off)" >&2
         expand_card_payload "$lc_zip" "$lc_card" || return 126
         archive_card_payload "$lc_zip" || return 126
         write_payload_manifest "$lc_zip" "$lc_card" "$lc_payload_id" "$lc_stat" \
