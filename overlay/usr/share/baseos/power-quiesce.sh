@@ -101,7 +101,7 @@ power_quiesce() {
 		*) sleep "$POWER_DELAY" 2>/dev/null || : ;;
 	esac
 
-	: > "${BASEOS_SHUTDOWN_GUARD:-/run/baseos-shutting-down}" 2>/dev/null || :
+	: > "${FLUXOS_SHUTDOWN_GUARD:-/run/fluxos-shutting-down}" 2>/dev/null || :
 	echo 'fluxos: power_quiesce start' > /dev/kmsg 2>/dev/null || :
 
 	# Hard 8s failsafe watchdog: guarantees reboot/poweroff can never wedge forever.
