@@ -82,10 +82,12 @@ CONFIG_FIT=y
 # CONFIG_DRM_ROCKCHIP_LVDS is not set
 # CONFIG_DRM_ROCKCHIP_RGB is not set
 
-# Skip avoidable boot-time probes (RNG seed, nonexistent security partition, minidump).
+# Skip avoidable boot-time probes (RNG seed, nonexistent security partition, minidump)
+# and skip full heap zero-fill on init (calloc still zeroes allocations).
 # CONFIG_BOARD_RNG_SEED is not set
 # CONFIG_OPTEE_ALWAYS_USE_SECURITY_PARTITION is not set
 # CONFIG_ROCKCHIP_MINIDUMP is not set
+# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
 
 # Trim unused Android Verified Boot (AVB) and USB gadget/UMS stack from U-Boot Proper
 # (Keep CONFIG_CMD_BOOT_ANDROID=y for Back-key stock eMMC dual-boot; HOME-key UMS runs in Linux).
