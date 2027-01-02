@@ -17,16 +17,18 @@ if awk '$2 == "/storage/roms" && $3 == "tmpfs" { found=1 } END { exit !found }' 
   exit 0
 fi
 
-FLUXOS_LABEL="FLUXOS-AIS"
+FLUXOS_LABEL="FLUXOS"
 BASEOS_DEV=""
 _tries=0
 while [ "$_tries" -lt 6 ]; do
   if [ -b "/dev/disk/by-label/$FLUXOS_LABEL" ]; then
     BASEOS_DEV="$(readlink -f "/dev/disk/by-label/$FLUXOS_LABEL" 2>/dev/null || echo "/dev/disk/by-label/$FLUXOS_LABEL")"
+  elif [ -b "/dev/disk/by-label/FLUXOS-AIS" ]; then
+    BASEOS_DEV="$(readlink -f "/dev/disk/by-label/FLUXOS-AIS" 2>/dev/null || echo "/dev/disk/by-label/FLUXOS-AIS")"
   elif [ -b "/dev/disk/by-label/BASEOS-AIS" ]; then
     BASEOS_DEV="$(readlink -f "/dev/disk/by-label/BASEOS-AIS" 2>/dev/null || echo "/dev/disk/by-label/BASEOS-AIS")"
   elif command -v blkid >/dev/null 2>&1; then
-    BASEOS_DEV="$(blkid -L "$FLUXOS_LABEL" 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
+    BASEOS_DEV="$(blkid -L "$FLUXOS_LABEL" 2>/dev/null || blkid -L FLUXOS-AIS 2>/dev/null || blkid -L BASEOS-AIS 2>/dev/null || true)"
   fi
   [ -n "$BASEOS_DEV" ] && [ -b "$BASEOS_DEV" ] && break
   _tries=$((_tries + 1))
