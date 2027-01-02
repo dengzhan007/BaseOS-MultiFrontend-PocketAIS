@@ -31,11 +31,11 @@
 ### 1. 烧录 TF 卡（首次使用）
 1. 前往 GitHub Actions（`Build Pocket AIS (RK3562)`）或 Releases 下载最新 `fluxos-pocket-ais-*.img.zip` 并解压得到 `.img`。
 2. 使用 **balenaEtcher**、**Rufus** 或 `dd` 将镜像烧录到一张独立 TF 卡。
-3. 插入 Pocket AIS 开机，首次启动会自动将用户数据分区（`FLUXOS_DATA`）扩展至 TF 卡全部剩余空间并进入主界面。
+3. 插入 Pocket AIS 开机，首次启动会自动将用户数据分区（`FLUXOS`）扩展至 TF 卡全部剩余空间并进入主界面。
 
 ### 2. 无线传游戏与管理
 - 在掌机「设置」连接 Wi-Fi 后，用电脑或手机浏览器打开 **`http://<掌机IP>:8080`**，无需拔卡即可上传 ROM / 整合包、在线安装 46 个核心、配置热键、体检 BIOS 与开启云存档。
-- 也可以在开机时按住 **HOME 键**进入读卡器模式，插上 USB-C 线直接向 `FLUXOS_DATA` 盘符拷贝游戏。
+- 也可以在开机时按住 **HOME 键**进入读卡器模式，插上 USB-C 线直接向 `FLUXOS` 盘符拷贝游戏。
 
 ### 3. 一键无损升级（`.aisupd`）
 - **浏览器升级（推荐）**：下载最新 `.aisupd` 升级包，在 `:8080` Web 管理台「文件与维护 → OTA 与日志」上传即可自动完成 A/B 槽切换升级。
@@ -49,13 +49,13 @@
 
 ## TF 卡 5 分区一览
 
-| 分区 | 标签 (`PARTLABEL`) | 文件系统 | 大小 | 说明 |
+| 分区 | `PARTLABEL` / 卷标 | 文件系统 | 大小 | 说明 |
 | --- | --- | --- | --- | --- |
-| `p1` | `FLUXOS_BOOT` | FAT32（只读） | 64 MiB | 启动资源、开机 Logo 与充电图标 |
-| `p2` | `FLUXOS_ROOTA` | SquashFS (LZ4) | 256 MiB | A 槽只读系统分区 |
-| `p3` | `FLUXOS_ROOTB` | SquashFS (LZ4) | 256 MiB | B 槽只读系统分区（OTA 备用槽） |
-| `p4` | `FLUXOS_DATA` | FAT32（自动扩容） | 剩余全部空间 | 你的游戏、存档、BIOS、遮罩、主题与扩展都在这里 |
-| `p5` | `FLUXOS_BOOTFIT` | Raw FIT（A/B） | 64 MiB | 内核与设备树双槽引导区，升级不碰 FAT32 |
+| `p1` | `boot` / `FLUXOS_BOOT` | FAT32（只读） | 64 MiB | 启动资源、开机 Logo 与充电图标 |
+| `p2` | `rootfs` | ext4（只读，A/B 双槽） | 256 MiB（另预留 256 MiB 备用槽） | 系统只读根分区，OTA 原子切槽 |
+| `p3` | `userdata` | ext4 | 256 MiB | 系统内部数据分区（`/data`） |
+| `p4` | `FLUXOS` / `FLUXOS` | FAT32（首次自动扩容） | 剩余全部空间 | **桌面唯一可见盘符**：游戏、存档、BIOS、遮罩、主题与扩展都在这里 |
+| `p5` | `boot_fit` | Raw FIT（A/B 双槽） | 32 MiB（另预留 32 MiB 备用槽） | 内核与设备树裸引导区，OTA 零 FAT32 写入 |
 
 ---
 
