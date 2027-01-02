@@ -322,7 +322,7 @@ static void log_kmsg_selector(const char *keys, const char *source,
     if (fd < 0) return;
     char msg[192];
     int n = snprintf(msg, sizeof(msg),
-                     "baseos: boot-selector-held keys=%s src=%s nfds=%d held=%d waited=%dms\n",
+                     "fluxos: boot-selector-held keys=%s src=%s nfds=%d held=%d waited=%dms\n",
                      keys ? keys : "", source ? source : "", nfds, held, waited_ms);
     if (n > 0) {
         if ((size_t)n >= sizeof(msg)) n = (int)sizeof(msg) - 1;
@@ -1588,7 +1588,7 @@ static void render_diagnostics(void)
     snprintf(line, sizeof(line), "%s%%", battery);
     draw_text(s_px(185), y0 + row_step * 4, line, s_font(15), colour(236,242,247));
     draw_text(s_px(28), y0 + row_step * 5, ui_chinese ? "启动日志" : "Boot log", s_font(15), colour(123,192,180));
-    draw_line(s_px(185), y0 + row_step * 5, "/mnt/sdcard/baseos-boot.log", s_font(15),
+    draw_line(s_px(185), y0 + row_step * 5, "/mnt/sdcard/fluxos-boot.log", s_font(15),
               colour(236,242,247), w - s_px(215));
 
     draw_line(s_px(28), y0 + row_step * 5 + ((fb_lh() >= 700) ? 42 : 30), ui_chinese ?
