@@ -137,6 +137,12 @@ do_mount() {
 }
 
 bind_runtime_dirs() {
+	# Ensure /dev/fd and stdio symlinks exist on devtmpfs so bash process substitution (< <(...))
+	# works inside both host and eMMC chroot (required by PortMaster pm_launch.txt).
+	[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd 2>/dev/null || :
+	[ -e /dev/stdin ] || ln -s /proc/self/fd/0 /dev/stdin 2>/dev/null || :
+	[ -e /dev/stdout ] || ln -s /proc/self/fd/1 /dev/stdout 2>/dev/null || :
+	[ -e /dev/stderr ] || ln -s /proc/self/fd/2 /dev/stderr 2>/dev/null || :
 	for d in dev proc sys run tmp; do
 		mkdir -p "$SYS_ROOT/$d" 2>/dev/null || :
 		is_mounted "$SYS_ROOT/$d" || mount --bind "/$d" "$SYS_ROOT/$d" 2>/dev/null || :
@@ -144,8 +150,19 @@ bind_runtime_dirs() {
 	# Redirect writable storage, ROMs, BIOS, Ports, Saves, Cheats, and Bezels to TF card (never eMMC).
 	roms_src="$SD_ROOT/Roms"
 	[ -d "$roms_src" ] || [ ! -d "$SD_ROOT/Games" ] || roms_src="$SD_ROOT/Games"
-	ports_src="$SD_ROOT/Roms/PORTS"
-	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/ports" ] || ports_src="$SD_ROOT/Roms/ports"
+	# Normalize uppercase Roms/PORTS (or mixed Roms/Ports) to lowercase Roms/ports on FAT32
+	# (mounted with iocharset=utf8,utf8) so chroot /roms/ports/PortMaster resolves reliably.
+	if [ ! -d "$SD_ROOT/Roms/ports" ]; then
+		for legacy_ports in "$SD_ROOT/Roms/PORTS" "$SD_ROOT/Roms/Ports"; do
+			if [ -d "$legacy_ports" ] && ! is_mounted "$SYS_ROOT/storage/roms/ports"; then
+				mv "$legacy_ports" "$SD_ROOT/Roms/.ports_case_tmp" 2>/dev/null \
+					&& mv "$SD_ROOT/Roms/.ports_case_tmp" "$SD_ROOT/Roms/ports" 2>/dev/null || :
+				break
+			fi
+		done
+	fi
+	ports_src="$SD_ROOT/Roms/ports"
+	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Roms/PORTS" ] || ports_src="$SD_ROOT/Roms/PORTS"
 	[ -d "$ports_src" ] || [ ! -d "$SD_ROOT/Games/Ports" ] || ports_src="$SD_ROOT/Games/Ports"
 	bios_src="$SD_ROOT/BIOS"
 	[ -d "$bios_src" ] || [ ! -d "$SD_ROOT/Bios" ] || bios_src="$SD_ROOT/Bios"
@@ -191,7 +208,7 @@ case "${1:-}" in
 		do_mount && bind_runtime_dirs || exit 1
 		release_lock
 		trap - EXIT INT TERM
-		exec env \
+		exec env -u LD_PRELOAD \
 			SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}" \
 			SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}" \
 			HOME=/storage \
