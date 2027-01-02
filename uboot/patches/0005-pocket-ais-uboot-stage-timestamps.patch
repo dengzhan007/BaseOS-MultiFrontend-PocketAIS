@@ -60,7 +60,7 @@
  
  	clks_probe();
 @@ -1593,6 +1615,28 @@
- 		snprintf(arg, sizeof(arg), "baseos.uboot_gpio=%s", env_get("baseos_uboot_gpio"));
+ 		snprintf(arg, sizeof(arg), "fluxos.uboot_gpio=%s", env_get("fluxos_uboot_gpio"));
  		env_update("bootargs", arg);
  	}
 +	{
@@ -69,8 +69,8 @@
 +
 +		baseos_ts_boot = baseos_cntvct_ms();
 +		snprintf(ts_arg, sizeof(ts_arg),
-+			 "baseos.uboot_ts=%u,%u,%u,%u,%u,%u,%u,%u,%u "
-+			 "baseos.uboot_abs_bi=%u baseos.uboot_kdtb_ts=%u,%u",
++			 "fluxos.uboot_ts=%u,%u,%u,%u,%u,%u,%u,%u,%u "
++			 "fluxos.uboot_abs_bi=%u fluxos.uboot_kdtb_ts=%u,%u",
 +			 (u32)(baseos_ts_bi - base),
 +			 (u32)(baseos_ts_kdtb - base),
 +			 (u32)(baseos_ts_bli - base),
