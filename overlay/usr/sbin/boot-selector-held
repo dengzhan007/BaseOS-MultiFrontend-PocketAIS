@@ -5,8 +5,8 @@
 # dynamic-linker startup of baseos-control-center on normal boots.
 # HOME (USB Mass Storage) and BACK (U-Boot eMMC switch) are never matched here.
 
-CONFIG="${BASEOS_FRONTEND_CONFIG:-/run/baseos.conf}"
-CC="${BASEOS_CONTROL_CENTER:-/usr/sbin/baseos-control-center}"
+CONFIG="${FLUXOS_FRONTEND_CONFIG:-/run/fluxos.conf}"
+CC="${FLUXOS_CONTROL_CENTER:-/usr/sbin/fluxos-control-center}"
 
 SELECTOR_KEYS="L1,R1"
 if [ -r "$CONFIG" ]; then
@@ -54,11 +54,11 @@ if [ -r /sys/kernel/debug/gpio ]; then
 			esac
 		done < /sys/kernel/debug/gpio
 		if [ "$_held" -eq 1 ]; then
-			echo "baseos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=1 waited=0ms" > /dev/kmsg 2>/dev/null || :
+			echo "fluxos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=1 waited=0ms" > /dev/kmsg 2>/dev/null || :
 			exit 0
 		fi
 		if [ "$_seen" -ge "$_want" ]; then
-			echo "baseos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=0 waited=0ms" > /dev/kmsg 2>/dev/null || :
+			echo "fluxos: boot-selector-held keys=$SELECTOR_KEYS src=gpio-fast nfds=0 held=0 waited=0ms" > /dev/kmsg 2>/dev/null || :
 			exit 1
 		fi
 	fi
