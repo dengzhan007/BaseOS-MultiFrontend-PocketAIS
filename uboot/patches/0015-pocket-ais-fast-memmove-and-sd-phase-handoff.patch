@@ -1,0 +1,100 @@
+diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
+index ae9e4c4..8507c89 100644
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -1550,10 +1550,16 @@ char *board_fdt_chosen_bootargs(void *fdt)
+ #if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
+ 	{
+ 		extern char baseos_sd_uhs_status[64];
+-		char uhs_arg[96];
++		extern int baseos_sd_tuned_phase;
++		char uhs_arg[128];
+ 
+-		snprintf(uhs_arg, sizeof(uhs_arg), "fluxos.uboot_sd_uhs=%s",
+-			 baseos_sd_uhs_status);
++		if (baseos_sd_tuned_phase >= 0 && baseos_sd_tuned_phase < 360)
++			snprintf(uhs_arg, sizeof(uhs_arg),
++				 "fluxos.uboot_sd_uhs=%s fluxos.sd_phase=%d",
++				 baseos_sd_uhs_status, baseos_sd_tuned_phase);
++		else
++			snprintf(uhs_arg, sizeof(uhs_arg), "fluxos.uboot_sd_uhs=%s",
++				 baseos_sd_uhs_status);
+ 		env_update("bootargs", uhs_arg);
+ 	}
+ #endif
+diff --git a/drivers/mmc/rockchip_dw_mmc.c b/drivers/mmc/rockchip_dw_mmc.c
+index e8ce822..1f02e3d 100644
+--- a/drivers/mmc/rockchip_dw_mmc.c
++++ b/drivers/mmc/rockchip_dw_mmc.c
+@@ -20,6 +20,10 @@
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++int baseos_sd_tuned_phase = -1;
++#endif
++
+ #define USRID_INTER_PHASE	0x20230001
+ #define SDMMC_TIMING_CON0	0x130
+ #define SDMMC_TIMING_CON1	0x134
+@@ -367,6 +371,10 @@ static int rockchip_dwmmc_execute_tuning(struct dwmci_host *host, u32 opcode)
+ 	else
+ 		clk_set_phase(&priv->sample_clk, real_middle_phase);
+ 
++#if defined(CONFIG_ROCKCHIP_RK3562) && !defined(CONFIG_SPL_BUILD)
++	if (IS_SD(mmc))
++		baseos_sd_tuned_phase = real_middle_phase;
++#endif
+ 	return ret;
+ }
+ #else
+diff --git a/lib/string.c b/lib/string.c
+index 9634d1d..770511d 100644
+--- a/lib/string.c
++++ b/lib/string.c
+@@ -548,6 +548,45 @@ void * memmove(void * dest,const void *src,size_t count)
+ 	} else {
+ 		tmp = (char *) dest + count;
+ 		s = (char *) src + count;
++#if !defined(CONFIG_SPL_BUILD)
++		/*
++		 * Copy overlapping upward moves (e.g. libfdt tree insertions)
++		 * in aligned 8-byte/4-byte words when both ends share alignment.
++		 */
++		if (!(((ulong)tmp ^ (ulong)s) & (sizeof(ulong) - 1))) {
++			ulong *dl;
++			const ulong *sl;
++
++			while (count && ((ulong)s & (sizeof(ulong) - 1))) {
++				*--tmp = *--s;
++				count--;
++			}
++			dl = (ulong *)tmp;
++			sl = (const ulong *)s;
++			while (count >= sizeof(ulong)) {
++				*--dl = *--sl;
++				count -= sizeof(ulong);
++			}
++			tmp = (char *)dl;
++			s = (char *)sl;
++		} else if (!(((ulong)tmp ^ (ulong)s) & 3)) {
++			uint32_t *dw;
++			const uint32_t *sw;
++
++			while (count && ((ulong)s & 3)) {
++				*--tmp = *--s;
++				count--;
++			}
++			dw = (uint32_t *)tmp;
++			sw = (const uint32_t *)s;
++			while (count >= 4) {
++				*--dw = *--sw;
++				count -= 4;
++			}
++			tmp = (char *)dw;
++			s = (char *)sw;
++		}
++#endif
+ 		while (count--)
+ 			*--tmp = *--s;
+ 		}
