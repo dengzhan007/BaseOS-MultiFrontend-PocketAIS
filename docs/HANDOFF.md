@@ -1,6 +1,6 @@
 # Pocket AIS Real-Device Acceptance Handoff (Run #739 + Extensions v1.1.0)
 
-**当前持球方**: Antigravity（实机自动化验收）
+**当前持球方**: Gemini（实机验收完成：T2 发现真实 BUG，T1/T4/T5/文档有附注项，请拍板修复；未修改源码）
 **发起时间**: 2027-01-02
 **目标设备**: Pocket AIS (`RK3562 / 4×Cortex-A53 / 2GB RAM / Mali-G52 / aarch64`)
 **基线前提**: 实机已处于 Pure `FluxOS`（Run #709+，5 分区 raw `boot_fit` + `fluxos-update` CLI + `/mnt/sdcard/.fluxos`）
@@ -234,13 +234,33 @@ adb shell '
 
 | 验收项 | 结果 (`PASS`/`FAIL`/`BLOCKED`) | 关键实测证据（摘要） |
 | :--- | :--- | :--- |
-| T0: Run #739 OTA 升级 + slot 切换 + eMMC `0 0 0 0` | | |
-| T1: Web UI 首页 + 新掌机 SVG Favicon + 面板标记 | | |
-| T2: `/api/bios/scan` 全范围扫描 + `/api/bios/upload?subdir=auto` | | |
-| T3: `/api/pack-import/browse` + `/api/pack-import/scan-dir` | | |
-| T4: `v1.1.0` `catalog.json` (46+2) + `sync-gbastation.fxp` 安装/配置/卸载 | | |
-| T5: Batch 5 `core-freeintv.fxp` 安装 + `missing_bios` + 扩展核心入扫 + ELF 校验 | | |
-| T6: 临时文件清理 + 最终 eMMC `0 0 0 0` | | |
+| T0: Run #739 OTA 升级 + slot 切换 + eMMC `0 0 0 0` | `PASS` | 实机 `fluxos-update apply` 不接受路径参数而是扫描 `/mnt/sdcard/*.aisupd`；暂存至 `/mnt/sdcard/update-739.aisupd`（139,898,880 B，SHA-256 `75729384...14544`）并 `fluxos-reboot` 后，成功由 slot `A`（`0470b50b...`）切至 slot `B`（`active LBA 819200`、`1c6b98118c0e0d5bf27a30b617c7f2ddc21f094d`），`trial: none (committed)`，OTA 包自动清理，`/data/update/last-failure` 不存在，`fluxui` 正常（PID 258），`/sys/block/mmcblk0/stat` 第 5–8 列 `0 0 0 0` |
+| T1: Web UI 首页 + 新掌机 SVG Favicon + 面板标记 | `PASS`（附注） | `/api/status` 返回 `200 OK`（`platform_count: 46`, `game_count: 2`, `version: "0.1.0"`）；`GET /favicon.ico` 返回 `200 OK`、`Content-Type: image/svg+xml`、`Content-Length: 978` 且正文为 `<svg...`；首页含 `/api/bios/scan`、`/api/sync-ext/installed`、`/api/pack-import/browse` 及批量安装 UI（`批量安装已选`、`installExtensionsBatch`、`uploadCoresBatch`）。**附注**：`HEAD /favicon.ico` 返回 `404 Not Found`（`Content-Type: application/json; charset=utf-8`，路由仅匹配 `GET`） |
+| T2: `/api/bios/scan` 全范围扫描 + `/api/bios/upload?subdir=auto` | **`FAIL`** | `GET /api/bios/scan` 返回 `200 OK`（`bios_dir: "/mnt/sdcard/Bios"`, `builtin_cores_count: 131`, `extension_cores_count: 0`, `scanned_cores_total: 131`, `required_missing_count: 9`, `optional_missing_count: 14`, `invalid_count: 0`）。**失败项**：`POST /api/bios/upload?filename=flux_accept_dummy_bios.bin&subdir=auto`（省略 `subdir` 与 `subdir=` 同理）均返回 **HTTP 500**：`{"error":"write BIOS failed: No such file or directory (os error 2)"}`。**根因**：`fluxui` 进程环境为 `FLUXUI_BIOS_DIR=/mnt/sdcard/Bios`（`BASEOS_BIOS_DIR=/mnt/sdcard/Bios`），而 TF 卡实际目录为大写 `/mnt/sdcard/BIOS`（Inode 176）；在当前 vfat 挂载选项（`codepage=936,iocharset=utf8,shortname=mixed,utf8`）下 `stat /mnt/sdcard/Bios` 与 `stat /mnt/sdcard/bios` 均报 `No such file or directory`，且上传接口未创建/回退到实际存在的 `/mnt/sdcard/BIOS` |
+| T3: `/api/pack-import/browse` + `/api/pack-import/scan-dir` | `PASS` | `/api/pack-import/browse` 返回 `200 OK`、`"ok":true` 及 TF 卡目录列表；`/api/pack-import/scan-dir` 正确识别 `/tmp/flux_pack_accept/GBA` 为 `gba`（`matched_platforms: 1`, `total_games: 1`, `unmatched_platforms: 0`, `sample_titles: ["accept_smoke"]`），临时目录已清理 |
+| T4: `v1.1.0` `catalog.json` (46+2) + `sync-gbastation.fxp` 安装/配置/卸载 | `PASS`（附注） | `FluxOS-Extensions` Run #34（`53260304156`）`success` 发布 `v1.1.0`（49 资产）；`catalog.json` 校验通过（`schema=1 total=48 cores=46 syncs=2`，`sync-gbastation`/`sync-savedeck-bridge`）。**附注**：掌机直连 `github.com` 报 `curl: (6) Could not resolve host: github.com` 且实际资产文件名为 `fluxos-sync-gbastation-v1.0.0.fxp`；按备注改为宿主机 `gh release download` + `adb push` + `POST /api/fxp/install`，安装成功（`files_installed: 2`, `kind: "sync"`），`/api/sync-ext/installed` 返回 `driver: "gbastation_http"`，配置保存（`base_url: "http://127.0.0.1:18080"`, `mode: "diagnose"`）返回 `"ok":true` 且回读一致，`DELETE /api/fxp/sync-gbastation` 卸载干净（`removed_files: 2`） |
+| T5: Batch 5 `core-freeintv.fxp` 安装 + `missing_bios` + 扩展核心入扫 + ELF 校验 | `PASS`（附注） | **附注**：`v1.1.0` Release 及 `catalog.json` 中不存在 `core-freeintv`，按备注改测同样依赖 BIOS 的 `fluxos-core-swanstation-v1.0.0-aarch64.fxp`（1,324,027 B，宿主机下载 + `adb push` + `POST /api/fxp/install`）。安装返回 `200 OK`、`"ok":true`、`bios_dir: "/mnt/sdcard/Bios"`、`missing_bios` 含 `ps1_bios`（`scph5501.bin` 等，`"source":"extension"`）；`/api/bios/scan` 纳入扩展核心（`extension_cores_count: 1`, `scanned_cores_total: 133`）；`swanstation_libretro.so`（3,733,576 B）ELF 头 `7f 45 4c 46 02 01 01 ... 03 00 b7 00`（ELF64 LE `ET_DYN` `EM_AARCH64`）；设备无 `ldd`/`readelf`，宿主机解析 `DT_NEEDED` 仅依赖 `libc.so.6` 与 `ld-linux-aarch64.so.1` 且均存在于设备（`/usr/lib/aarch64-linux-gnu/libc.so.6`、`/lib/ld-linux-aarch64.so.1`）；`DELETE /api/fxp/core-swanstation` 卸载干净（`removed_files: 1`） |
+| T6: 临时文件清理 + 最终 eMMC `0 0 0 0` | `PASS` | `/tmp/update-739.aisupd`、`/tmp/fluxos-*.fxp`、`/tmp/flux_pack_accept` 与 `/mnt/sdcard/*.aisupd` 均已清理；`/api/fxp/installed` 与 `/api/sync-ext/installed` 均为空；`/data/audio.conf` 保持 `VOLUME=59` / `VOLUME_SPK=59`；`perf_profile = "auto"` 未变动；最终 `/sys/block/mmcblk0/stat` 第 5–8 列为 `0 0 0 0`，`/dev/mmcblk0p3` 仅只读挂载于 `/run/emmc-boot` |
+
+### 实测阻塞 / 待修复问题汇总（未改动任何源码）
+
+1. **[P1 / T2 FAIL] `/api/bios/upload` 在实机返回 HTTP 500 `write BIOS failed: No such file or directory (os error 2)`**：
+   - 复现请求（`subdir=auto`、`subdir=`、省略 `subdir` 均稳定复现）：
+     ```
+     HTTP/1.1 500 Internal Server Error
+     {"error":"write BIOS failed: No such file or directory (os error 2)"}
+     ```
+   - 运行环境证据：
+     - `fluxui` environ: `BASEOS_BIOS_DIR=/mnt/sdcard/Bios`, `FLUXUI_BIOS_DIR=/mnt/sdcard/Bios`
+     - `/proc/mounts`: `/dev/mmcblk1p4 /mnt/sdcard vfat rw,noatime,fmask=0022,dmask=0022,codepage=936,iocharset=utf8,shortname=mixed,utf8,errors=remount-ro 0 0`
+     - `stat /mnt/sdcard/BIOS` → 存在（`Inode: 176`）
+     - `stat /mnt/sdcard/Bios` / `stat /mnt/sdcard/bios` → 均返回 `No such file or directory`
+   - 建议上游排查：`FluxOS` 侧统一 `BASEOS_BIOS_DIR`/`FLUXUI_BIOS_DIR` 大小写为 `/mnt/sdcard/BIOS`（与 TF 卡目录一致），并在 `FluxUI` 侧 `/api/bios/upload` 写入前确保目录存在或兼容 `BIOS`/`Bios` 大小写。
+2. **[P3 / T1 附注] `HEAD /favicon.ico` 返回 `404 Not Found`**：`GET /favicon.ico` 正常返回 `200 OK` + `image/svg+xml` SVG 正文，但 `HEAD` 返回 `404` JSON，建议 `flux-web` 路由同步支持 `HEAD`。
+3. **[文档附注]**：
+   - `fluxos-update apply` 不接收文件路径参数，需先将 `.aisupd` 置于 `/mnt/sdcard/` 后 `fluxos-reboot`（或无参执行 `fluxos-update apply`）；
+   - `FluxOS-Extensions v1.1.0` Release 资产为带版本号文件名（如 `fluxos-sync-gbastation-v1.0.0.fxp`），且不包含 `core-freeintv`；
+   - 实机未联网/DNS 未配时 `github.com` 不可解析，需走宿主机下载 + `adb push` + `/api/fxp/install`。
 
 **回传要求**：
 - 若全部 `PASS`，将本文件顶部的 `当前持球方` 改为 `已完成（等待用户确认）`，并附上简短实测摘要；
