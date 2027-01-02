@@ -5,6 +5,6 @@ PMIC_BIN="${BASEOS_RK817_PMIC:-/usr/sbin/fluxos-rk817-pmic}"
 if [ -x "$PMIC_BIN" ]; then
 	exec "$PMIC_BIN" "$@"
 fi
-echo "baseos: rk817-poweroff-prep missing $PMIC_BIN" > /dev/kmsg 2>/dev/null || :
-echo "baseos-rk817-poweroff-prep: missing $PMIC_BIN" >&2
+echo "fluxos: rk817-poweroff-prep missing $PMIC_BIN" > /dev/kmsg 2>/dev/null || :
+echo "fluxos-rk817-poweroff-prep: missing $PMIC_BIN" >&2
 exit 1

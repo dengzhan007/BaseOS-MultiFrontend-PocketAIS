@@ -100,7 +100,7 @@ rebind_adb_after_replug() {
 	if ! gadget_is_bound; then
 		ensure_ewdbd || true
 		if bind_udc "$udc_name"; then
-			echo "baseos: usb adb re-bound to $udc_name (cleared UDC)" > /dev/kmsg 2>/dev/null || true
+			echo "fluxos: usb adb re-bound to $udc_name (cleared UDC)" > /dev/kmsg 2>/dev/null || true
 			return 0
 		fi
 	fi
@@ -113,7 +113,7 @@ rebind_adb_after_replug() {
 		echo connect > "$sc" 2>/dev/null || true
 		sleep 2
 		[ "$(read_udc_state "$udc_name")" = "configured" ] && {
-			echo "baseos: usb adb recovered via soft_connect on $udc_name" > /dev/kmsg 2>/dev/null || true
+			echo "fluxos: usb adb recovered via soft_connect on $udc_name" > /dev/kmsg 2>/dev/null || true
 			return 0
 		}
 	fi
@@ -125,7 +125,7 @@ rebind_adb_after_replug() {
 	sleep 0.2 2>/dev/null || true
 	ensure_ewdbd || true
 	if bind_udc "$udc_name"; then
-		echo "baseos: usb adb re-bound to $udc_name after replug" > /dev/kmsg 2>/dev/null || true
+		echo "fluxos: usb adb re-bound to $udc_name after replug" > /dev/kmsg 2>/dev/null || true
 		return 0
 	fi
 	return 1
@@ -266,7 +266,7 @@ do_setup() {
 
 	ensure_ewdbd || true
 	if bind_udc "$udc"; then
-		echo "baseos: usb adb (ewdbd) bound to $udc" > /dev/kmsg 2>/dev/null || true
+		echo "fluxos: usb adb (ewdbd) bound to $udc" > /dev/kmsg 2>/dev/null || true
 	fi
 
 	# Start background unplug/replug watcher so RK3562 DWC3 recovers ADB after cable replug.

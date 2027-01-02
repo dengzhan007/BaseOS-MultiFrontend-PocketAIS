@@ -5,7 +5,7 @@
 > - **禁止在 `dengzhan007/FluxUI/docs/BACKLOG.md` 或其它文档中另起/维护待办**（`FluxUI/docs/BACKLOG.md` 仅保留指向本文件的重定向声明，规则同 `docs/HANDOFF.md`）。
 > - 所有更新待办的改动均需在 `dengzhan007/FluxOS` 仓库通过分支与 PR 合入 `main`。
 
-- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #691（`54b81ec5` slot `A` `committed`，5 分区裸 `boot_fit` + `dw_wdt`）+ U-Boot Run #118 + PR #263 回执 + `dengzhan007/FluxUI` PR #216（`94c47743`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
+- **校对基线**：2027-01-02 · RK3562 Linux `5.10.226` + `dengzhan007/FluxOS` Run #709（`d6b2223e` slot `B` `committed`，5 分区裸 `boot_fit` + `dw_wdt` + 全仓 `fluxos` 命名重构完结）+ `dengzhan007/FluxUI` PR #219（`b78ebe0a`）+ `dengzhan007/FluxOS-Extensions` Run #18（`5db27cae`）
 - **汇总报告与交接**：详见 [`docs/HANDOFF_2026-12-31_RUN603.md`](HANDOFF_2026-12-31_RUN603.md)（Run #605 实机验收交接单与回执）、[`docs/HANDOFF.md`](HANDOFF.md)（历史第 1–12 节）、[`docs/COMPLETION_REPORT_2026-12-31.md`](COMPLETION_REPORT_2026-12-31.md) 与 [`docs/FEATURE_GAP_ANALYSIS_2026-12-31.md`](FEATURE_GAP_ANALYSIS_2026-12-31.md)。
 - **战略原则**：留在稳定成熟的 `5.10.226` 底座与 eMMC 只读桥接路线，不做全量 6.12 重写；保持 **`FluxOS` + `FluxUI` 双仓协同构建**（不做物理合单仓），按 ROI 推进底层打磨与体验补全。
 - **明确不做（Out of Scope）**：蓝牙支持（原厂 DTB 取证确认 Pocket AIS 无板载蓝牙硬件，已从 `FluxOS` 内核/用户态与 `FluxUI` 全量移除）、在线刮削器（Scraper）、成就系统（全局 / 单游戏 / RetroAchievements）、Web 端浏览器游玩、物理合并单仓。
@@ -21,7 +21,7 @@
 ## ⬜ 未做（待修代码 / 待开发 / 待拍板）
 
 ### P1 · 下一步主线（已拍板启动）
-- [ ] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（独立 PR）**：在 Run #691 原位 5 分区 `boot_fit` + `dw_wdt` 实机全过的基础上，单独清理代码内遗留的 `baseos` 字样（~1,583 行 / ~40 文件），保持对既有设备路径与兼容软链的平滑过渡。
+- [x] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（已完成归档，见下方 Run #709 验收批次）**
 - [ ] **可选增强：`CONFIG_WATCHDOG_SYSFS` 与 SPL Falcon Mode**：如需在用户态读取 `/sys/class/watchdog/watchdog0/{identity,timeout}` 可在下次内核改动时顺带打开 `CONFIG_WATCHDOG_SYSFS=y`；SPL Falcon Mode 按需评估。
 
 ### P2 · 核心扩展生态按需维护
@@ -30,11 +30,16 @@
 ### P3 · 中远期加分项
 - [ ] **（硬件/BL31 阻塞）RK3562 `2.16 / 2.21 GHz` 超频解锁**：`FluxUI` PR #210 已隐藏超频入口并保持 `2.016 GHz`（满频）上限（底层代码保留），待未来出现支持 `>2.016 GHz` 的 RK3562 BL31 固件或内核直写 CRU 时钟驱动后再开放。
 - [ ] **5.10 内核 + `mali_kbase` 跑 Vulkan 1.3（Mesa PanVK）**：参考 `pvaibhav/BaseOS` v1.7.1 `docs/13-vulkan.md`（`OursCodeur/mali-panvk` + `VK_KHR_display`），验证 Mali-G52 Bifrost (`g25p0`) 用户态 ICD 与原厂 GLES blob 共存，沿用 `/data/cache` 32 MiB shader cache 上限及启动剩余 `< 24 MiB` 自动清理策略。
-- [ ] **冷启动 U-Boot / 内核段极限深挖（可选）**：当前冷启 `1239–1245ms` / `3.25–3.28s`（Run #454 断电重开 `2.01–2.06s`）；若后续还需压榨，可排查偶发 `mmc1`/`mmcblk1p2` `+0.85s` 挂载抖动与 TF `p4` 脏卷标记。
+- [ ] **冷启动 U-Boot / 内核 / FluxUI 深挖（进行中）**：5 分区裸 `boot_fit` 稳态冷启已达 `1.28–1.31s` / 整机进菜单 `2.47s`；Run #709 日志进一步定位到 `FluxUI` 启动态默认动态着色器开启时仍同步解码未用静态壁纸（`wp=1192ms`，并与 `preupload=1452ms` 争抢 4 核 A53），先由 `FluxUI` PR 跟进按需延迟壁纸解码，后续可继续压榨 `sdl_open`（`dlopen=560ms`）、`scan=327ms` 与内核挂载抖动。
 
 ---
 
 ## ✅ 已做且已实机验收（已完成归档）
+
+### Run #709（`d6b2223e`）全仓 `baseos` → `fluxos` 命名重构 + U-Boot `boot_fit` 真解验收批次（2027-01-01，T1–T5 5/5 PASS，eMMC `0 0 0 0`）
+- [x] **Step 2 · 全仓 `baseos` → `fluxos` 命名重构（Pure OTA #2 零历史兼容软链）+ `bootm` 3 参数真解实机验收 PASS**（`FluxOS` PR #265–#269 `d6b2223e` + `FluxUI` PR #219 `b78ebe0a`）：
+  - 根因修复 `lcdyk0517/rk-u-boot` `board_do_bootm()` 对单参 `bootm` 的劫持及 `fit_misc.c` 覆盖 `fdt-1` 问题（`bootm ${kernel_addr_r} - ${kernel_addr_r}` + 清 `GD_FLG_KDTB_READY`），实机确认真从 `p5 boot_fit` 启动新内核（`#1 SMP Fri Jan 1 18:43:26 UTC 2027`）。
+  - **T1–T5 5/5 全过**：slot `B` `committed`、`BASEOS_` 残余 `0`；`/etc/baseos-release`、`/usr/share/baseos`、`/data/baseos`、`/run/baseos.conf`、`/run/baseos-led.sock`、`/usr/sbin/baseos-*`、`/usr/bin/baseos-*` 全部清零；`/sys/kernel/fluxos_panel`（`stock=59851 mHz`，`safe_min=55000`/`safe_max=60500`）、`fluxos-led`（`SOCK=/run/fluxos-led.sock`）、`/dev/watchdog0`（`245:0`）全部正常；`FluxUI` Mali-G52 GLES 3.2、刷新率菜单无 `"50"` 字样、FTP/SMB 正常；`/sys/block/mmcblk0/stat` 严格 `0 0 0 0`。
 
 ### Run #682（`2c2703da`）联合复验批次（2027-01-01，3/3 OTA PASS + `melondsds` PASS，eMMC `0 0 0 0`）
 - [x] **R3 · OTA `baseos-update apply` 免覆写同校验 `uImage.lz4` 3/3 自动重启全过 + `led-3562` 红灯真解查明**（`FluxOS` PR #254 + PR #257 `2c2703da` + PR #259 回执）：升入 Run #682（`A → B` `13.1s`）、新槽 T1（`B → A` `9.7s`）与 T2（`A → B` `10.4s`）三次 OTA 切槽 **3/3 全一次自动重启通过**（对比 Run #669+#675 覆写 `uImage.lz4` 时 `2/5` PASS），`/mnt/sdcard/baseos-boot.log` 两次确认命中 `uImage.lz4 on /dev/mmcblk1p1 already matches ...; skipping boot partition write`；T0 实测查明 `battery_threshold` 上限 `100`（`101` 返回 `EINVAL`）并验证 3 行真解（`battery_threshold=0` 解锁后写 `red=1` / `green=0` 立即 `red=255 green=0`），已同步修入 `power-quiesce.sh`。全程及终检 `mmcblk0/stat` 严格 `0 0 0 0`。
